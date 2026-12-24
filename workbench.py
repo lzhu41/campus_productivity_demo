@@ -100,7 +100,15 @@ def validate(data, indexes, limit):
         raise InputError("无效任务 / Invalid job")
     kind = data.get("kind")
     if kind == "probe":
-        if set(data) != {"kind", "role"} or not isinstance(data["role"], str) or data["role"] not in SPECS:
+        if "mode" in data:
+            n = data.get("parallel")
+            if (set(data) != {"kind", "role", "mode", "parallel"} or type(n) is not int
+                    or n not in (1, 2, 3, 4) or n > limit or data["mode"] not in ("latency", "throughput")
+                    or (data["mode"] == "latency" and n != 1)):
+                raise InputError("并发参数无效 / Invalid concurrency")
+        elif set(data) != {"kind", "role"}:
+            raise InputError("无效测速参数 / Invalid probe options")
+        if not isinstance(data.get("role"), str) or data["role"] not in SPECS:
             raise InputError("无效测速节点 / Invalid probe")
         return None
     if kind == "pipeline":
@@ -147,7 +155,8 @@ class Job:
     def __init__(self, data):
         self.id = secrets.token_hex(10)
         self.kind = data["kind"]
-        self.options = {k: data[k] for k in ("index", "parallel", "warm", "total", "sample", "role") if k in data}
+        self.options = {k: data[k] for k in ("index", "parallel", "warm", "total", "sample", "role", "mode") if k in data}
+        self.reused = False
         self.phase = "等待 / Waiting"
         self.submitted = time.monotonic()
         self.setup = {}
@@ -162,7 +171,7 @@ class Job:
         self.created = None
         self.route = {}
 
-    def view(self):
+    def view(self, export=False):
         offline = self.kind == "build"
         rows = list(self.rows)
         for_metrics = [r for r in rows if not r["warm"] and r["finished"]]
@@ -181,11 +190,17 @@ class Job:
             keys = (key, "ttft") if key in ("plan", "terms", "answer") else (key,)
             measured = [r["trace"] for r in for_metrics if r["ok"]]
             counts = [t.counts.get(key, t.usage.get(key, {}).get("completion_tokens")) for t in measured]
-            duration = sum(t[key] for t in measured)
+            timed = "mode" in self.options
+            duration = elapsed*1000 if timed else sum(t[key] for t in measured)
             summary.update(unit=UNITS[key], rate=round(sum(counts)*1000/duration, 2)
-                           if duration and None not in counts else None,
+                           if counts and duration and None not in counts else None,
+                           inflight=sum(not r["finished"] and not r["warm"] for r in rows),
+                           warm_ms=rows[0]["trace"].get("total") if rows and rows[0]["warm"] else None,
+                           tail_s=round(max(0, elapsed-60), 3) if timed else None,
                            ttft=round(sum(t["ttft"] for t in measured)/len(measured), 2)
                            if measured and all("ttft" in t for t in measured) else None)
+            if timed and not export:
+                rows = [r for r in rows if not r["finished"]] + for_metrics[-5:]
         for row in rows:
             trace = row["trace"]
             details.append(dict(warm=row["warm"], ok=row["ok"], finished=row["finished"],
@@ -197,8 +212,11 @@ class Job:
             t = self.offline
             build = dict(ms=t.copy(), ts=t.timestamps.copy(), counts=t.counts.copy(),
                          nodes=snapshot(t, OFFLINE, "total" in t))
-        return dict(id=self.id, kind=self.kind, status=self.status, problem=self.problem,
-                    phase=self.phase, offline=build, profile=self.profile, setup_ms=self.setup.copy(),
+        phase = self.phase
+        if self.status == "running" and (self.cancel.is_set() or ("mode" in self.options and elapsed >= 60)):
+            phase = "等待在途请求 / Draining"
+        return dict(id=self.id, kind=self.kind, status=self.status, problem=self.problem, reused=self.reused,
+                    phase=phase, offline=build, profile=self.profile, setup_ms=self.setup.copy(),
                     options=self.options, created=self.created, rows=details, summary=summary, route=self.route)
 
     async def execute(self, api, session, sample, text, files):
@@ -233,12 +251,14 @@ class Job:
             if api.model.endswith(":FP16"):
                 raise InputError("内置索引为 INT8，请启动整个 Pipeline / Rebuild FP16")
             search = sample
+            self.reused = True
         else:
             try:
                 search = load(session.root / index, api)
             except ValueError as exc:
                 raise InputError("索引不兼容，请重新建库 / Incompatible index") from exc
             self.phase = "复用索引 / Reuse index"
+            self.reused = True
         args = Namespace(text=text, audio=None, wav=files, calendar=Path("samples/office.json"))
 
         async def request(warm):
@@ -318,6 +338,8 @@ class Workbench:
             raise BlockingIOError
         try:
             files = validate(data, session.indexes, self.limit)
+            if data["kind"] == "probe" and data.get("parallel", 1) > 1 and route[data["role"]] in catalog.native:
+                raise InputError("原生 GenAI 仅支持并发 1 / Native: single worker only")
             job = Job(data)
             job.route = route.copy()
             job.profile = metadata or {}

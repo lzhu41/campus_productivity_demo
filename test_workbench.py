@@ -6,6 +6,7 @@ from pathlib import Path
 from campus import Trace, stage
 from catalog import Catalog
 from ir_worker import rank_pairs
+from probe import drive
 from ingest import InputError, decode_files
 from routing import freeze
 from services import Demo, record_usage
@@ -13,6 +14,50 @@ from workbench import Job, Workbench, profile, snapshot, validate
 
 
 class DeskTests(unittest.IsolatedAsyncioTestCase):
+    async def test_deadline_and_drain(self):
+        job = Job(dict(kind="probe", role="doc", mode="latency", parallel=1))
+        now = [1]
+        issued = []
+
+        async def invoke(warm):
+            if not warm:
+                issued.append(now[0])
+            now[0] += 3 if warm else 23
+
+        await drive(job, invoke, lambda: now[0])
+        self.assertEqual(issued, [4, 27, 50])
+        self.assertEqual(job.end-job.start, 69)
+
+    async def test_stop_before_refill(self):
+        job = Job(dict(kind="probe", role="doc", mode="throughput", parallel=2))
+        issued = []
+
+        async def invoke(warm):
+            issued.append(warm)
+            if not warm:
+                job.cancel.set()
+
+        await drive(job, invoke)
+        self.assertEqual(issued, [True, False])
+
+    def test_timed_throughput(self):
+        spec = dict(kind="probe", role="doc", mode="throughput", parallel=2)
+        validate(spec, {}, 2)
+        for patch in (dict(mode="latency"), dict(parallel=3), dict(duration_s=120)):
+            with self.assertRaises(InputError):
+                validate(dict(spec, **patch), {}, 2)
+        job = Job(spec)
+        job.start, job.end = 10, 71
+        for i in range(10):
+            t = Trace()
+            t.update(total=12000, doc=11900)
+            t.counts["doc"] = 8
+            job.rows.append(dict(trace=t, ok=i!=1, finished=True, warm=i==0))
+        s = job.view()["summary"]
+        self.assertEqual((s["ok"], s["failed"], s["rate"], s["tail_s"]), (8, 1, round(64/61, 2), 1))
+        self.assertEqual(len(job.view(export=True)["rows"]), 10)
+        self.assertEqual(len(job.view()["rows"]), 5)
+
     def test_rank_pairs(self):
         def rerank(query, texts):
             self.assertEqual(len(texts), 1)

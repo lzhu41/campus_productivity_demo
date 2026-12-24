@@ -12,10 +12,37 @@ SPECS = dict(doc="8 chunks", query_embedding="1 query", rerank="10 pairs",
              plan="1 date prompt", terms="1 search prompt", answer="1 answer prompt")
 
 
+async def drive(job, request, clock=time.monotonic):
+    job.phase = "预热 / Warm-up"
+    if job.cancel.is_set():
+        return
+    await request(True)
+    if job.cancel.is_set():
+        return
+    timed = "mode" in job.options
+    job.phase = "测量 / Measuring"
+    job.start = clock()
+    deadline = job.start + 60
+
+    async def worker():
+        issued = 0
+        while not job.cancel.is_set() and (clock() < deadline if timed else issued < 3):
+            issued += 1
+            await request(False)
+
+    await asyncio.gather(*(worker() for _ in range(job.options["parallel"])))
+    job.end = clock()
+    job.phase = "停止 / Stopped" if job.cancel.is_set() else "测量结束 / Finished"
+
+
 async def measure(job, api):
     import httpx
     key = job.options["role"]
-    job.options.update(spec=SPECS[key], total=3, warm=1, parallel=1)
+    job.options.update(spec=SPECS[key], warm=1)
+    if "mode" not in job.options:
+        job.options.update(total=3, parallel=1)
+    else:
+        job.options["duration_s"] = 60
     if key in ("det", "rec"):
         import numpy as np
         from ocr import infer
@@ -27,14 +54,7 @@ async def measure(job, api):
             raise InputError("缺少合成音频 / No fixture")
         audio = (api.assets/"synthetic.wav").read_bytes()
     with httpx.Client(timeout=60, trust_env=False) as client:
-        for i in range(4):
-            if job.cancel.is_set():
-                return
-            if i == 1:
-                job.start = time.monotonic()
-            trace = Trace(job.cancel)
-            row = dict(trace=trace, warm=i == 0, finished=False, ok=False)
-            job.rows.append(row)
+        async def invoke(trace):
             with stage(trace, "total"), stage(trace, key):
                 if key in ("doc", "query_embedding"):
                     texts = DOCS[:8] if key == "doc" else [QUESTION]
@@ -58,5 +78,21 @@ async def measure(job, api):
                     instruction = {"plan": "只输出问题中的日期。", "terms": "只输出一个检索词。",
                                    "answer": "根据资料简答并标记[1]。"}[key]
                     await api.chat(instruction, ms=trace, question=QUESTION, evidence={"1": DOCS[0]})
-                trace.check()
-            row.update(ok=True, finished=True)
+
+        async def request(warm):
+            trace = Trace()
+            row = dict(trace=trace, warm=warm, finished=False, ok=False)
+            job.rows.append(row)
+            try:
+                await invoke(trace)
+                row["ok"] = True
+            except (httpx.HTTPError, ValueError, RuntimeError, OSError, TypeError, KeyError, IndexError) as exc:
+                row["error"] = type(exc).__name__
+                if warm:
+                    raise InputError(f"预热失败 / Warm-up failed: {row['error']}") from exc
+            finally:
+                row["finished"] = True
+            if not row["ok"]:
+                await asyncio.sleep(.1)
+
+        await drive(job, request)

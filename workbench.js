@@ -4,7 +4,7 @@ const labels={asr:'语音 ASR',plan:'日期解析 Plan',calendar:'日程查询 C
  query_embedding:'向量编码 Query embedding',recall:'召回 Recall',rerank:'重排 Rerank',answer:'回答与引用 Answer',ttft:'↳ 回答首字 TTFT',
  parse:'文件解析 Parse',ocr:'图文识别 OCR',det:'↳ 检测 Detection',rec:'↳ 识别 Recognition',chunk:'分块 Chunk',
  doc:'文档编码 Doc embedding',index:'向量索引 Index',save:'持久化 Persist'};
-const states={waiting:'等待',running:'运行',done:'完成',skipped:'跳过',failed:'失败',stopped:'已停止'};
+const states={waiting:'等待',running:'运行',done:'完成',skipped:'跳过',failed:'失败',stopped:'已停止',reuse:'复用'};
 const keys=Object.keys(labels),online=keys.slice(0,9),offline=keys.slice(9);
 const val=x=>x??'N/A',error=e=>{$('#error').textContent=e.message;$('#error').scrollIntoView({block:'nearest'})};
 let token=sessionStorage.workspace||'',info,current,trace,selected=-1;
@@ -48,6 +48,7 @@ function topology(job){
 function describe(){
  for(const n of document.querySelectorAll('.probeResult'))n.textContent='';
  if(current?.kind==='probe'&&current.status!=='running'){
+  $('#runPanel').hidden=true;
   $('#summary').textContent='';$('#rows').replaceChildren();$('tbody').replaceChildren();$('output').textContent='';
   flow(online);flow(offline);current=null;$('#export').disabled=true;$('#history').selectedIndex=-1;
  }
@@ -80,8 +81,11 @@ function routes(saved){
   m.fill();m.onchange=()=>{m.fill();describe()};s.onchange=describe;
   row.append(el('span',labels[k]),m,s);
   if(entries[0][1].model){
-   const b=el('button','测速 / Test','run'),result=el('small','','probeResult');
-   b.id='test-'+k;result.id='result-'+k;b.onclick=()=>start('probe',k);row.append(b,result);
+   const b=el('button','快测 Test','run'),result=el('small','','probeResult');
+   const actions=el('div','','actions'),minute=el('button','基准 60s','run');
+   minute.id='minute-'+k;minute.onclick=()=>start('probe',k,true);
+   b.id='test-'+k;result.id='result-'+k;b.onclick=()=>start('probe',k);
+   actions.append(b,minute);row.append(actions,result);
   }else row.append(el('span','工具 / Tool'));
   $('#routes').append(row);
  }
@@ -97,11 +101,32 @@ function indexes(items,chosen){
  s.replaceChildren(new Option('内置样例 / Sample','sample'),...Object.entries(items).map(([id,name])=>new Option(name,id)));
  s.value=previous;
 }
-function flow(list,nodes={}){
- $(list===online?'#online':'#offline').replaceChildren(...list.map(k=>{
-  const n=nodes[k],state=n?.state||'waiting';
-  return el('span',`${labels[k]} › ${states[state]} ${state} ${n?.ms!=null?n.ms+' ms':''}`,state);
- }));
+function flow(list,nodes={},reuse=false){
+ const net=list===online,steps=net?online.slice(0,-1):offline;
+ const titles=net?['文本 / 语音|Text / ASR','日期规划|Plan','日程工具|Calendar','检索词|Terms','查询向量|Embedding','召回|Recall','重排|Rerank','回答引用|Answer']:
+  ['文档解析|Parse','图像处理|OCR','检测|Detection','识别|Recognition','切块|Chunk','文档向量|Embedding','索引|FAISS','持久化|Persist'];
+ let done=0,skip=0;
+ const cards=steps.map((k,i)=>{
+  const n=nodes[k],state=reuse?(k==='index'?'reuse':'skipped'):n?.state||'waiting';
+  const node=el('article','',state),[cn,en]=titles[i].split('|');
+  node.style.setProperty('--reverse',8-i);
+  const text=k==='asr'&&state==='skipped'&&nodes.plan&&nodes.plan.ts;
+  if(state==='done'||text)done++;
+  else if(state==='skipped')skip++;
+  node.append(el('strong',cn),el('small',en),el('em',text?'文本 · Text':`${states[state]} ${state}`));
+  if(n?.ms!=null)node.lastChild.append(el('br',''),`${+n.ms.toFixed(2)} ms`);
+  if(i<7){
+   const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+   svg.setAttribute('viewBox','0 0 20 12');svg.setAttribute('aria-hidden','true');
+   const path=document.createElementNS(svg.namespaceURI,'path');
+   path.setAttribute('d','M0 6H18 M12 1L18 6L12 11');path.setAttribute('fill','none');
+   path.setAttribute('stroke','currentColor');path.setAttribute('stroke-width','1.7');svg.append(path);node.append(svg);
+  }
+  return node;
+ });
+ $(net?'#online':'#offline').replaceChildren(...cards);
+ $(net?'#onProgress':'#offProgress').textContent=reuse?'复用索引 / Reused':`${done} 完成 · ${skip} 跳过 / 8`+
+  (net&&nodes.ttft?.ms!=null?` · TTFT ${nodes.ttft.ms} ms`:'');
 }
 function details(list,row){
  trace=row;
@@ -123,17 +148,22 @@ function render(job){
  topology(job);
  const {summary:s,rows,options:o,status}=job,build=job.kind==='build';
  const row=rows[selected]||rows.find(r=>!r.finished)||rows.at(-1),c=row?.counts||{};
- flow(offline,build||offline.includes(o.role)?row?.nodes:job.offline?.nodes);
+ flow(offline,build||offline.includes(o.role)?row?.nodes:job.offline?.nodes,job.reused);
  flow(online,build?{}:row?.nodes);
+ $('#runPanel').hidden=!o.mode;
  $('#summary').textContent=`${states[status]} / ${status} · ${job.kind==='pipeline'?`整链路 ${s.wall_ms} ms · 在线`:''} ${s.seconds} s · `+(build?
   `${c.files||0} 文件 · ${c.parse||0} 页 · ${c.chunk||0} 块 · 已编码 ${c.doc||0}`:
   `预热 ${s.warmed}/${o.warm} · 完成 ${s.ok+s.failed}/${o.total} · 成功 ${s.ok} / 失败 ${s.failed} · ${val(s.rps)} req/s · P50 ${val(s.p50)} / P95 ${val(s.p95)} ms`)+
   '\n'+Object.entries(job.route).filter(([k])=>(build?offline:online).includes(k)).map(([k,d])=>`${labels[k]} ${d}`).join(' · ');
  if(job.kind==='probe'){
   const p=job.profile[o.role],desc=`${labels[o.role]} · ${modelName(p)} · ${p[4]} · ${p[5]} · ${o.spec||job.phase}`;
-  const stats=`${job.route[o.role].includes(':')?'加载 Load '+val(job.setup_ms[o.role])+' ms':'常驻 / Resident'} · 预热 ${s.warmed}/1 · ${s.ok}/3 · P50 ${val(s.p50)} / P95 ${val(s.p95)} ms · ${val(s.rate)} ${s.unit}/s`+
+  const stats=`${job.route[o.role].includes(':')?'加载 Load '+val(job.setup_ms[o.role])+' ms':'常驻 / Resident'} · 预热 ${s.warmed}/1 (${val(s.warm_ms)} ms) · ${o.mode?`${o.mode} ×${o.parallel} · ${s.seconds} s · 在途 ${s.inflight} · 成功 ${s.ok} / 失败 ${s.failed} · ${val(s.rps)} req/s`:`${s.ok}/3`} · P50 ${val(s.p50)} / P95 ${val(s.p95)} ms · ${val(s.rate)} ${s.unit}/s`+
    (s.unit==='output tokens'?` · TTFT ${val(s.ttft)} ms`:'');
   $('#summary').textContent=desc+'\n'+stats;
+  if(o.mode){
+   $('#minuteStats').textContent=`${desc}\n${stats} · 尾时 ${s.tail_s} s`;
+   $('progress').value=Math.min(60,s.seconds);
+  }
   if(route()[o.role]===job.route[o.role])$('#result-'+o.role).textContent=`${states[status]} · ${desc} · ${stats}`;
  }
  $('#summary').textContent+='\n'+Object.entries(job.setup_ms).filter(([k])=>k!==o.role).map(([k,t])=>`${k==='preflight'?'服务检查 Preflight':'加载 Load '+labels[k]} ${t} ms`).join(' · ');
@@ -170,10 +200,15 @@ function encoded(file){
   reader.onload=()=>resolve(reader.result.split(',')[1]);reader.readAsDataURL(file);
  });
 }
-async function start(kind,role){
+async function start(kind,role,timed=false){
  busy(true);$('#stop').disabled=true;$('#error').textContent='';
  try{
   const data={kind,route:route()};
+  if(timed){
+   data.mode=$('#metric').value;
+   data.parallel=data.mode==='latency'?1:+$('#workers').value;
+   if(data.parallel>1&&data.route[role].includes(':'))throw Error('原生 GenAI 仅支持并发 1 / Native ×1');
+  }
   if(kind==='probe')data.role=role;
   else if(kind==='sample'){data.kind='build';data.sample=true}
   else if(kind!=='build'){
@@ -188,7 +223,9 @@ async function start(kind,role){
    if(!$('#auth').checked||!files.length||files.length>4||files.reduce((a,f)=>a+f.size,0)>4194304)throw Error('请确认授权、文件数和大小');
    data.authorized=true;data.files=await Promise.all(files.map(async f=>({name:f.name,data:await encoded(f)})));
   }
-  const {id}=await post('start',data);await watch(id,true);
+  const {id}=await post('start',data);
+  if(timed||kind==='build')$('#overview').scrollIntoView();
+  await watch(id,true);
  }catch(e){error(e);busy(false)}
 }
 async function init(){
@@ -201,45 +238,105 @@ async function init(){
   catch(e){error(e)}finally{busy(false)}
  };
  for(const c of [1,2,4])if(c<=info.limit)$('#parallel').add(new Option(c,c));
+ for(let n=1;n<=info.limit;n++)$('#workers').add(new Option(n,n));
+ $('#metric').onchange=()=>{
+  const single=$('#metric').value==='latency';
+  $('#workers').disabled=single;$('#workers').value=single?1:Math.min(2,info.limit);
+ };
  $('form').onsubmit=e=>{e.preventDefault();start('ask')};
  for(const k of ['sample','bench','upload'])$('#'+k).onclick=()=>start(k==='upload'?'build':k);
  $('#history').onchange=e=>watch(e.target.value);
  $('#stop').onclick=()=>{if(current)post('stop',{id:current.id}).catch(error)};
- $('#export').onclick=()=>{
-  const a=el('a','');a.download=`${current.kind}-${current.id}.json`;
-  a.href=URL.createObjectURL(new Blob([JSON.stringify(current,null,2)],{type:'application/json'}));
-  a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+ $('#export').onclick=async()=>{
+  try{
+   const {job}=await post('export',{id:current.id});
+   const a=el('a','');a.download=`${job.kind}-${job.id}.json`;
+   a.href=URL.createObjectURL(new Blob([JSON.stringify(job)],{type:'application/json'}));
+   a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+  }catch(e){error(e)}
  };
  if(info.jobs.length)await watch(info.jobs[0].id);else busy(false);
 }
+const fmt=(n,d=1)=>Number.isFinite(n)?n.toFixed(d):'N/A';
+const clock=t=>new Date(t).toLocaleTimeString('en-GB',{hour12:false});
+let cursor=null,windowData;
+const charts=[
+ ['CPU · P','#58f4c1',[],p=>p.source==='cpu',p=>p.P.percent],
+ ['CPU · E','#83baff',[6,3],p=>p.source==='cpu',p=>p.E.percent],
+ ['UHD 770','#ffd060',[],p=>p.pci==='0000:00:02.0',p=>p.percent],
+ ['B70','#ff96d2',[10,3],p=>p.pci==='0000:03:00.0',p=>p.percent]
+].map(([name,color,dash,filter,value],i)=>{
+ const fig=el('figure',''),caption=el('figcaption',name),reading=el('strong',''),canvas=el('canvas','');
+ reading.style.color=color;caption.append(reading);fig.append(caption,canvas);$('#plots').append(fig);
+ canvas.ariaLabel=name+' utilization %';
+ return {name,color,dash,filter,value,canvas,reading,gap:i<2?500:2200};
+});
+function surface(canvas,now){
+ const w=canvas.clientWidth,h=canvas.clientHeight,dpr=window.devicePixelRatio||1;
+ canvas.width=w*dpr;canvas.height=h*dpr;
+ const ctx=canvas.getContext('2d');ctx.scale(dpr,dpr);
+ const x=t=>29+(w-34)*(1+(t-now)/30000);
+ if(cursor!=null){ctx.fillStyle='#ffffff80';ctx.fillRect(x(cursor),0,1,h)}
+ return {ctx,x,w,h};
+}
+function plots(){
+ const {now,points}=windowData;
+ const target=cursor??now;
+ for(const {canvas,color,dash,value,filter,reading,gap} of charts){
+  const {ctx,x,w}=surface(canvas,now),rows=points.filter(filter);
+  ctx.font='10px system-ui';ctx.fillStyle='#c1d7e9';
+  for(const v of [0,50,100]){
+   const y=49-.42*v;
+   ctx.fillText(v,1,y+3);ctx.fillRect(29,y,w-34,.25);
+  }
+  ctx.fillText('−30s',29,66);ctx.fillText('−15s',x(now-15000)-10,66);ctx.fillText('0s',w-16,66);
+  ctx.strokeStyle=color;ctx.lineWidth=2.3;ctx.setLineDash(dash);ctx.beginPath();
+  let prev,near;
+  for(const p of rows){
+   if(!near||Math.abs(p.ts-target)<Math.abs(near.ts-target))near=p;
+   if(value(p)==null){prev=null;continue}
+   const px=x(p.ts),y=49-.42*value(p);
+   if(!prev||p.ts-prev.ts>gap)ctx.moveTo(px,y);else ctx.lineTo(px,y);
+   prev=p;
+  }
+  ctx.stroke();
+  reading.textContent=!near||Math.abs(target-near.ts)>gap?'断流':value(near)==null?'N/A':fmt(value(near))+'%';
+ }
+ const {ctx,x}=surface($('#band'),now),active=[];
+ const traces=[...new Set([current?.offline,trace].filter(Boolean))];
+ for(const t of traces){
+  keys.filter(k=>k in t.ts&&!['ttft','det','rec'].includes(k)).forEach((k,i)=>{
+   const begin=t.ts[k],end=t.ms[k]!=null?begin+t.ms[k]:now;
+   if(begin<=target&&target<=end)active.push(labels[k]);
+   if(end<now-30000)return;
+   ctx.fillStyle=`hsl(${47*i} 70% 65%)`;ctx.fillRect(Math.max(29,x(begin)),4,Math.max(1,x(end)-Math.max(29,x(begin))),12);
+  });
+ }
+ $('#cursor').textContent=`${clock(target)} · ${active.join(' / ')||'阶段轨 / Hover to inspect'}`;
+}
+for(const canvas of [...charts.map(c=>c.canvas),$('#band')]){
+ canvas.onpointermove=e=>{
+  if(!windowData)return;
+  cursor=windowData.now-30000*Math.min(1,Math.max(0,(canvas.clientWidth-5-e.offsetX)/(canvas.clientWidth-34)));
+  plots();
+ };
+ canvas.onpointerleave=()=>{cursor=null;if(windowData)plots()};
+}
 function resources({now,points}){
- const last=s=>points.findLast(p=>p.source===s&&now-p.ts<3500);
- const cpu=last('cpu'),ram=last('dram'),ctx=$('canvas').getContext('2d'),x=t=>660-(now-t)*.022;
- ctx.clearRect(0,0,660,240);
- if(!cpu){$('#cores').replaceChildren();$('#numbers').textContent='N/A · CPU 采集断流';return}
- const lines=[`${new Date(cpu.ts).toLocaleTimeString()} · CPU ${cpu.interval_ms} ms`,
-  ...['P','E'].map(k=>`${k} 核 ${val(cpu[k].percent)}% · ${val(cpu[k].mhz)} MHz`),
-  `内存 ${val(cpu.ram_gb)} GB · DRAM 读/写/总 GB/s\n${val(ram?.read)} / ${val(ram?.write)} / ${ram?.read!=null&&ram.write!=null?(ram.read+ram.write).toFixed(3):'N/A'}`];
- for(const [pci,name] of [['0000:00:02.0','UHD 770 · 共享'],['0000:03:00.0','Arc Pro B70']]){
-  const g=points.findLast(p=>p.pci===pci&&now-p.ts<3500);
-  lines.push(`\n${name} · ${g&&!g.error?val(g.interval_ms)+' ms':'N/A 断流'}`,
-   `${val(g?.percent)}% · ${val(g?.mhz)} MHz · ${val(g?.gb)} GB`,
-   `读/写 ${val(g?.read)} / ${val(g?.write)} GB/s`,
-   `PCIe RX/TX ${val(g?.rx)} / ${val(g?.tx)} GB/s`);
- }
- $('#numbers').textContent=lines.join('\n');
- $('#cores').replaceChildren(...cpu.cores.map(c=>el('div',`${c.kind}[${c.ids}] ${val(c.percent)}% · ${val(c.mhz)}`)));
- for(const p of points){
-  const dot=(v,color)=>{if(v!=null){ctx.fillStyle=color;ctx.fillRect(x(p.ts),232-1.98*v,5,5)}};
-  if(p.source==='cpu'){dot(p.P.percent,'#53e2af');dot(p.E.percent,'#6aafff')}
-  if(p.pci==='0000:00:02.0')dot(p.percent,'#ffce57');
-  if(p.pci==='0000:03:00.0')dot(p.percent,'#fa8cb7');
- }
- if(trace){
-  const stages=keys.filter(k=>k in trace.ts&&!['ttft','det','rec'].includes(k));
-  $('canvas').title=stages.map(k=>`${labels[k]} ${val(trace.ms[k])} ms`).join(' · ');
-  stages.forEach((k,i)=>{ctx.fillStyle=`hsl(${47*i} 70% 65%)`;ctx.fillRect(x(trace.ts[k]),4,Math.max(2,(trace.ms[k]??now-trace.ts[k])*.022),19)});
- }
+ windowData={now,points};if(cursor<now-30000)cursor=null;
+ const last=filter=>points.findLast(p=>filter(p)&&now-p.ts<3500);
+ const [cpu,,u,b]=charts.map(c=>last(c.filter)),ram=last(p=>p.source==='dram');
+ $('#sampleClock').textContent=cpu?`更新 ${clock(cpu.ts)} · 原始采样 / Live`:'CPU 断流 · No signal';
+ $('#memory').replaceChildren(...[['内存 RAM',cpu?.ram_gb],['UHD 共享',u?.gb],['B70 VRAM',b?.gb]].map(([name,n])=>{
+  const tile=el('div',name);tile.append(el('strong',fmt(n)+' GB'));return tile;
+ }));
+ $('#freq').textContent=[['P 核',cpu?.P,cpu],['E 核',cpu?.E,cpu],['UHD 770',u,u],['B70',b,b]]
+  .map(([name,d,p])=>`${name}　${fmt(d?.mhz,0)} MHz · ${fmt(p?.interval_ms,0)} ms`).join('\n');
+ const total=ram?.read!=null&&ram.write!=null?ram.read+ram.write:null;
+ $('#numbers').textContent=[`DRAM 总计 ${fmt(total,2)} GB/s`,...[['DRAM',ram],['UHD',u],['B70',b]].map(([name,p])=>
+  `${name} 读 / 写　${fmt(p?.read,2)} / ${fmt(p?.write,2)}`+(name==='DRAM'?'':`\nPCIe RX / TX　${fmt(p?.rx,2)} / ${fmt(p?.tx,2)}`))].join('\n');
+ $('#cores').replaceChildren(...(cpu?.cores||[]).map(c=>el('div',`${c.kind}[${c.ids}] ${fmt(c.percent)}% · ${fmt(c.mhz,0)}`)));
+ plots();
 }
 async function refresh(){
  try{const r=await fetch('/samples',{signal:AbortSignal.timeout(3500)});if(!r.ok)throw Error();resources(await r.json())}

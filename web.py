@@ -120,10 +120,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(404, error="任务不存在 / Job unavailable")
         if self.path == "/stop":
             job.cancel.set()
-        return self.respond(200, job=job.view(), indexes=session.indexes.copy())
+        export = self.path == "/export"
+        if export and job.status == "running":
+            raise BlockingIOError
+        return self.respond(200, job=job.view(export), indexes=session.indexes.copy())
 
     def do_POST(self):
-        if self.path not in ("/ask", "/session", "/start", "/poll", "/stop", "/refresh"):
+        if self.path not in ("/ask", "/session", "/start", "/poll", "/stop", "/refresh", "/export"):
             return self.send(404)
         if self.headers.get_content_type() != "application/json":
             return self.send(415)

@@ -44,24 +44,52 @@ td:last-child,td:nth-last-child(2){text-align:right}td,th{border-color:var(--lin
 @media(max-width:750px){#topology{grid-template-columns:1fr;gap:5px}.chip+.chip:before{display:none}#q{width:100%;min-width:0;flex-basis:100%}section{padding:10px}.task{display:flex;flex-wrap:wrap;justify-content:space-between}.task select{order:2}.task small{order:3}input,select{max-width:calc(100% - 6px)}.chip div{margin:3px 0}#cores{font-size:11px}h1{font-size:18px}aside{max-height:22vh}main{padding:7px}button{padding:6px 9px}}
 @media(max-width:750px){aside{position:relative;top:auto;max-height:none}#topology{grid-template-columns:1fr}tbody tr{display:grid;grid-template-columns:1fr 1fr;border-bottom:1px solid var(--line)}td:first-child{grid-column:1/-1;font-weight:600}td{border:0;overflow-wrap:anywhere}td:nth-last-child(2){text-align:left}td:nth-last-child(2):after{content:" ms"}thead{display:none}table,tbody{display:block}}
 @media(min-width:1900px){#config{align-self:start}.chip{display:grid;grid-template-columns:1fr 1fr;align-content:start}.chip h3{grid-column:1/-1}}
+#flows{grid-column:1/-1;display:grid;gap:18px}
+.chain{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:18px;position:relative}
+.chain article{display:flex;flex-direction:column;justify-content:center;position:relative;min-width:0;border:1px solid var(--line);border-radius:9px;background:var(--paper);padding:8px 3px;text-align:center;line-height:1.35}
+.chain svg{position:absolute;left:100%;top:calc(50% - 6px);width:20px;height:12px;color:var(--muted)}
+.chain .done,.chain .reuse{border-color:var(--accent);background:var(--tint)}
+.chain .running,.chain .failed{outline:2px solid var(--alert);background:var(--warn);color:var(--alert)}
+.chain small{font-size:12px;overflow-wrap:anywhere}.chain strong{font-weight:550}
+.chain .skipped{border-style:dashed;opacity:1;color:var(--muted)}
+.chain em{font-size:12px;font-style:normal;margin-top:6px}
+#flows h2{display:flex;justify-content:space-between;align-items:center;font-size:16px}#flows h2 small{font-weight:400}
+.task{grid-template-columns:1fr 1.8fr 2fr 162px}.task .actions{display:flex}.actions button{padding:5px 7px;white-space:nowrap}
+#runPanel{background:var(--tint);padding:10px;border-radius:8px;white-space:pre-line}progress{width:100%;accent-color:var(--accent)}
+aside details{margin-top:10px;border-top:1px solid #476074;padding-top:8px;white-space:pre-line}
+aside summary{color:#e6f2ff}aside h2{margin:0}#plots figure{margin:6px 0}#plots figcaption{display:flex;justify-content:space-between;align-items:baseline}
+#plots strong{font-size:19px}#plots canvas{height:68px;display:block;background:transparent;cursor:crosshair}
+#memory{display:flex;justify-content:space-between;margin:10px 0}#memory div{display:grid;font-size:12px;color:#c1d7e9}#memory strong{color:white;font-size:16px}
+#cursor{display:block;min-height:24px;font-size:12px;color:#fff}#band{display:block;height:21px;background:transparent}
+@media(max-width:1200px){.chain{grid-template-columns:repeat(4,minmax(0,1fr))}.chain article:nth-child(4) svg{transform:rotate(90deg);left:calc(50% - 10px);top:calc(100% + 4px)}.chain article:nth-child(n+5){grid-row:2;grid-column:var(--reverse)}.chain article:nth-child(n+5) svg{transform:rotate(180deg);left:-20px}.task{grid-template-columns:1fr 1fr}.task .actions{grid-area:1/2;justify-self:end}}
+@media(max-width:980px){aside{position:relative;max-height:none;top:auto}main{display:flex;flex-direction:column}main>div{display:contents}header{order:-4}#overview{order:-3}aside{order:-2;width:100%}#flows{order:-1}#plots{display:grid;grid-template-columns:1fr 1fr;gap:8px}#plots figure{min-width:0}}
+@media(max-width:600px){#plots figcaption,#plots strong{font-size:13px}.chain{grid-template-columns:1fr;gap:16px}.chain article:nth-child(n){grid-row:auto;grid-column:auto;display:grid;grid-template-columns:1fr 1fr 1.1fr;align-items:center;min-height:45px;padding:5px}.chain article:nth-child(n) svg{transform:rotate(90deg);left:calc(50% - 10px);top:calc(100% + 3px)}.chain em{margin:0}#memory strong{font-size:14px}#flows h2{flex-wrap:wrap}}
 </style>
 <main><div>
 <header><h1>星舟 · 会议助手　<small>{{label}}</small></h1>
 <nav hidden><a href="/report" target="_blank" rel="noopener">历史实测报告</a>　<a href="/download" download>下载报告 HTML</a></nav></header>
 <section id="overview">
-<div class="toolbar"><h2>硬件拓扑 / Topology</h2><span id="live" aria-live="polite">加载中 / Loading</span></div>
+<div class="toolbar"><h2>运行控制 / Pipeline</h2><span id="live" aria-live="polite">加载中 / Loading</span></div>
 <form><input id="q" aria-label="会议问题" maxlength="200" required value="2030-04-08 的项目评审会议几点开始，需要准备什么？"><select id="index" aria-label="索引"></select>
 <button class="run" id="pipeline" type="button">启动整个 Pipeline</button><button class="run" id="ask">仅问答 / Ask</button><button id="stop" type="button" disabled>停止 / Stop</button></form>
 <div role="alert" id="error"></div>
-<div id="topology"></div><output></output>
-<div class="flow" id="offline"></div><div class="flow" id="online"></div>
+<div id="runPanel" hidden><div id="minuteStats"></div><progress max="60" value="0"></progress></div>
+<output></output>
 </section>
+<section id="flows">
+<div><h2>离线建库 / Offline <small id="offProgress"></small></h2><div class="chain" id="offline"></div></div>
+<div><h2>在线问答 / Online <small id="onProgress"></small></h2><div class="chain" id="online"></div></div>
+</section>
+<section style="grid-column:1/-1"><h2>硬件拓扑 / Topology</h2><div id="topology"></div></section>
 <section id="config"><div class="toolbar"><h2>任务编排 / Routing</h2>
 <button id="base">基线 / Baseline</button><button id="mix">异构 / Hybrid</button>
 <button id="save">保存自定义 / Save</button><button id="restore">复用 / Restore</button>
 <button class="run" id="refresh">刷新 / Discover</button></div>
 <details><summary id="preset"></summary><div id="inventory"></div></details>
-<div id="routes"></div><small>固定合成输入 / Synthetic · 1 预热 + 3 次测量 · P50 / P95</small></section>
+<div class="toolbar">单模型基准 / 60 s
+<select id="metric" aria-label="基准模式"><option value="latency">延迟 / Latency ×1</option><option value="throughput">吞吐 / Throughput</option></select>
+并发 N <select id="workers" disabled aria-label="单模型并发"></select></div>
+<small>合成输入 · 预热 1 次 · 快测 3 次 · 原生 GenAI 仅单并发 / Native ×1</small><div id="routes"></div></section>
 <section><h2>输入 / Input</h2>
 <small>合成日程 · 可选语音替代文字 / WAV 16 kHz PCM16 单声道 ≤30s</small><input id="wav" type="file" accept=".wav">
 <h2>并发测试 / Benchmark</h2>
@@ -80,10 +108,12 @@ td:last-child,td:nth-last-child(2){text-align:right}td,th{border-color:var(--lin
 <small>实测数量 ÷ 阶段秒数；输出 token 取自服务。↳ 子指标已包含在上级。— 不适用，N/A 未提供。GB = 10⁹ 字节。</small>
 <div class="scroll"><table><thead><tr><th>阶段 / Stage</th><th>模型或算法 · 精度<br>参数量 · 权重 GB</th><th>引擎 / Device</th><th>时间 ms</th><th>吞吐 / Rate</th></tr></thead><tbody></tbody></table></div></section>
 </div>
-<aside hidden><h2>实时资源 / P1 · 30 s</h2>
-<small>CPU 目标 200 ms · 每秒批量刷新 · 原始点<br>绿 P / 蓝 E / 黄 UHD / 粉 B70 · 0–100%<br>顶栏与所选请求阶段对齐，悬停查看</small>
-<canvas width="660" height="240"></canvas><div id="numbers"></div>
-<small>物理核 100% · SMT 取平均 · 当前 MHz</small><div id="cores"></div>
-<small>N/A：IMC 无读取权限或无样本；GPU 以 xpu-smi 实际间隔为准，未提供的带宽计数器不补零。共享内存不与系统用量相加。</small></aside></main>
+<aside hidden><h2>实时负载 / P1 · 30 s</h2><small id="sampleClock">等待采样 / Waiting</small>
+<div id="memory"></div><div id="plots"></div>
+<canvas id="band" aria-label="阶段时间轴"></canvas><span id="cursor"></span>
+<details><summary>频率与采样 / MHz · ms</summary><div id="freq"></div></details>
+<details><summary>内存与 PCIe 带宽 / GB/s</summary><div id="numbers"></div></details>
+<details><summary>逐核负载与频率 / Cores · MHz</summary><small>物理核 100% · SMT 取平均</small><div id="cores"></div></details>
+<details><summary>不可用指标 / N/A</summary><small>DRAM：IMC 无读取权限或无样本。GPU：驱动未提供部分带宽计数器。UHD 共享内存不累加。断流处不补零。</small></details></aside></main>
 <script>const mode='{{mode}}',report={{report}},samples={{samples}};</script>
 <script src="/workbench.js"></script></html>
