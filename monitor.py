@@ -1,0 +1,188 @@
+"""Linux P1 host sampler. No process, prompt or document data."""
+import argparse
+import json
+import os
+import queue
+import signal
+import subprocess
+import threading
+import time
+from pathlib import Path
+from statistics import mean
+
+
+CPU = Path("/sys/devices/system/cpu")
+
+
+def cpus(text):
+    result = set()
+    for item in text.strip().split(","):
+        ends = item.split("-")
+        result.update(range(int(ends[0]), int(ends[-1])+1))
+    return result
+
+
+def topology():
+    types = {}
+    for kind, pmu in (("P", "cpu_core"), ("E", "cpu_atom")):
+        path = Path("/sys/devices") / pmu / "cpus"
+        if path.exists():
+            types.update({i: kind for i in cpus(path.read_text())})
+    groups = {}
+    for n in sorted(cpus((CPU / "online").read_text())):
+        base = CPU / f"cpu{n}" / "topology"
+        key = tuple((base / item).read_text().strip() for item in ("physical_package_id", "core_id"))
+        groups.setdefault(key, []).append(n)
+    return [(types.get(ids[0], "?"), ids) for ids in groups.values()]
+
+
+def counters():
+    rows = {}
+    for line in Path("/proc/stat").read_text().splitlines():
+        if line.startswith("cpu") and line[3].isdigit():
+            name, *ticks = line.split()
+            values = list(map(int, ticks[:8]))
+            rows[int(name[3:])] = (sum(values), sum(values[3:5]))
+    return rows
+
+
+def load_percent(before, after):
+    total = after[0] - before[0]
+    idle = after[1] - before[1]
+    return round(100 * (total-idle)/total, 2) if total > 0 and 0 <= idle <= total else None
+
+
+def average(values):
+    return round(mean(values), 2) if values and None not in values else None
+
+
+def cpu_sample(groups, old, now):
+    cores = []
+    for kind, ids in groups:
+        usage = [load_percent(old[i], now[i]) if i in old and i in now else None for i in ids]
+        freq = []
+        for i in ids:
+            try:
+                freq.append(int((CPU / f"cpu{i}/cpufreq/scaling_cur_freq").read_text()) / 1000)
+            except (ValueError, OSError):
+                freq.append(None)
+        cores.append(dict(kind=kind, ids=ids, logical=usage, percent=average(usage), mhz=average(freq)))
+    mem = {k: int(v.split()[0]) for k, v in
+           (line.split(":", 1) for line in Path("/proc/meminfo").read_text().splitlines())}
+    row = {"cores": cores, "ram_gb": round((mem["MemTotal"]-mem["MemAvailable"])*1024/1e9, 4)}
+    for kind in ("P", "E"):
+        row[kind] = {k: average([c[k] for c in cores if c["kind"] == kind])
+                     for k in ("percent", "mhz")}
+    return row
+
+
+def dram(out, perf, interval, stop):
+    events = ",".join(f"uncore_imc_free_running_*/data_{name}/" for name in ("read", "write"))
+    cmd = [perf, "stat", "-a", "-x,", "-I", str(interval), "-e", events]
+    try:
+        with subprocess.Popen(cmd, stderr=subprocess.PIPE, text=True, env={**os.environ, "LC_ALL": "C"}) as proc:
+            last = 0.
+            previous = {}
+            try:
+                for line in proc.stderr:
+                    if stop.is_set():
+                        break
+                    fields = line.strip().split(",")
+                    if len(fields) < 6 or fields[2] != "MiB":
+                        continue
+                    elapsed = float(fields[0])
+                    if elapsed != last:
+                        previous = {}
+                        delta = elapsed - last
+                        last = elapsed
+                    if delta <= 0 or float(fields[5]) < 99.9:
+                        continue
+                    key = "read" if "data_read" in fields[3] else "write"
+                    previous[key] = round(float(fields[1])*1048576/1e9/delta, 5)
+                    if len(previous) == 2:
+                        out.put(dict(source="dram", ts=time.time_ns()//1000000,
+                                     interval_ms=round(delta*1000, 3), **previous))
+            finally:
+                proc.terminate()
+    except (OSError, ValueError):
+        out.put(dict(source="dram", error="perf/IMC unavailable", ts=time.time_ns()//1000000))
+
+
+def gpu_values(data):
+    def value(group, key, scale=1):
+        channels = data.get(group, {}).get(key, {})
+        if not isinstance(channels, dict) or len(channels) != 1:
+            return None
+        val = next(iter(channels.values()))
+        if isinstance(val, dict):
+            val = val.get("current")
+        return round(val * scale, 6) if isinstance(val, (int, float)) else None
+    return dict(percent=value("utilization", "gpu_percent"), mhz=value("frequency", "gpu_frequency_mhz"),
+                gb=value("memory", "used_mib", 1048576/1e9), read=value("memory", "read_kbps", 1e-6),
+                write=value("memory", "write_kbps", 1e-6), rx=value("pcie", "rx_kbps", 1e-6),
+                tx=value("pcie", "tx_kbps", 1e-6), window_s=data.get("timestamps", {}).get("elapsed_seconds"))
+
+
+def gpu(out, device, stop):
+    last = None
+    while not stop.is_set():
+        begin = time.monotonic()
+        try:
+            raw = subprocess.check_output(["xpu-smi", "stats", "-d", str(device), "-j"],
+                                          timeout=5, stderr=subprocess.DEVNULL)
+            values = gpu_values(json.loads(raw))
+        except (OSError, subprocess.SubprocessError, ValueError):
+            values = dict(error="xpu-smi unavailable")
+        now = time.monotonic()
+        out.put(dict(source=f"GPU{device}", ts=time.time_ns()//1000000,
+                     interval_ms=round((now-last)*1000, 3) if last else None, **values))
+        last = now
+        stop.wait(max(0, 1-(now-begin)))
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--interval", type=int, default=200)
+    parser.add_argument("--perf", default="perf")
+    parser.add_argument("--gpu", type=int, action="append")
+    parser.add_argument("--output", type=Path, default=Path(".local/host.jsonl"))
+    args = parser.parse_args()
+    if args.interval < 100:
+        parser.error("interval must be at least 100 ms")
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    stop = threading.Event()
+    signal.signal(signal.SIGTERM, lambda *_: stop.set())
+    signal.signal(signal.SIGINT, lambda *_: stop.set())
+    rows = queue.SimpleQueue()
+    jobs = [threading.Thread(target=dram, args=(rows, args.perf, args.interval, stop))]
+    jobs.extend(threading.Thread(target=gpu, args=(rows, n, stop)) for n in (args.gpu or [0]))
+    groups = topology()
+    before = counters()
+    prev = time.monotonic()
+    target = prev
+    with args.output.open("a", encoding="utf-8") as log:
+        for job in jobs:
+            job.start()
+        try:
+            while not stop.is_set():
+                target += args.interval / 1000
+                if stop.wait(max(0, target-time.monotonic())):
+                    break
+                current = counters()
+                now = time.monotonic()
+                rows.put(dict(source="cpu", ts=time.time_ns()//1000000,
+                              interval_ms=round((now-prev)*1000, 3), **cpu_sample(groups, before, current)))
+                prev, before = now, current
+                if now-target >= args.interval/1000:
+                    target = now
+                while not rows.empty():
+                    print(json.dumps(rows.get(), separators=(",", ":")), file=log)
+                log.flush()
+        finally:
+            stop.set()
+            for job in jobs:
+                job.join(timeout=6)
+
+
+if __name__ == "__main__":
+    main()

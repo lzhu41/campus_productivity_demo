@@ -9,6 +9,9 @@
 !/deploy.sh
 !/ocr.py
 !/metrics.py
+!/monitor.py
+!/compare.py
+!/report.py
 !/web.py
 !/index.html
 !/requirements-ocr.txt

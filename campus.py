@@ -109,8 +109,16 @@ def calendar(path, plan):
     return [e for e in json.loads(path.read_text("utf-8-sig")) if e["date"] == day]
 
 
+class Trace(dict):
+    def __init__(self):
+        super().__init__()
+        self.timestamps = {}
+
+
 @contextmanager
 def stage(metrics, name):
+    if isinstance(metrics, Trace):
+        metrics.timestamps[name] = time.time_ns() / 1e6
     start = time.perf_counter()
     try:
         yield
@@ -169,7 +177,8 @@ async def run(args, api):
     with (store / "timings.jsonl").open("a", encoding="utf-8") as log:
         async def request():
             async with limit:
-                record = dict(id=uuid.uuid4().hex, mode=args.mode, ms={}, ok=False,
+                trace = Trace()
+                record = dict(id=uuid.uuid4().hex, mode=args.mode, ms=trace, ts=trace.timestamps, ok=False,
                               start_ms=round((time.perf_counter()-start)*1000, 3))
                 records.append(record)
                 try:
@@ -191,6 +200,7 @@ async def run(args, api):
     print(json.dumps(stats))
     if stats["failed"] or any(isinstance(r, BaseException) for r in results):
         raise SystemExit(1)
+    return stats
 
 
 async def main():

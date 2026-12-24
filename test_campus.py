@@ -8,6 +8,8 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import campus
+import monitor
+import report
 from services import Demo, External, Extractive
 
 
@@ -94,3 +96,25 @@ class CaseOne(unittest.IsolatedAsyncioTestCase):
         api.post = AsyncMock(return_value={"results": [{"index": -1}]})
         with self.assertRaises(ValueError):
             await api.rank("评审", ["材料"])
+
+    def test_sampling_and_missing_counters(self):
+        self.assertEqual(monitor.cpus("0-2,5"), {0, 1, 2, 5})
+        siblings = [monitor.load_percent((0, 0), (20, idle)) for idle in (0, 20)]
+        self.assertEqual(monitor.average(siblings), 50)
+        self.assertIsNone(monitor.load_percent((3, 0), (3, 0)))
+        sample = monitor.gpu_values({"memory": {"read_kbps": {"tile_0": {"current": 1000000}}}})
+        self.assertEqual(sample["read"], 1)
+        self.assertIsNone(sample["rx"])
+        self.assertEqual(report.pct(11, 10), "+10.0%")
+
+    def test_trace_and_report(self):
+        trace = campus.Trace()
+        with campus.stage(trace, "answer"):
+            pass
+        self.assertGreater(trace.timestamps["answer"], 0)
+        self.assertEqual(report.pair({}, "ttft"), "N/A")
+        html = report.timeline({"start": 100, "end": 200, "requests": []},
+                               [{"source": "cpu", "ts": 150, "interval_ms": 200,
+                                 "P": {"percent": 31}, "ram_gb": 5}])
+        self.assertIn("+50ms · 31", html)
+        self.assertIn("PCIe RX", html)

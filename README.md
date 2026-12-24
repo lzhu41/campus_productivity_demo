@@ -82,3 +82,27 @@ python campus.py ask --mode external --calendar samples/office.json --ocr questi
 `--store` 可替换 `.local`。仅加载可信本地索引；清单包含原文和来源，旧 FAISS 文件在重建后保留。
 不要同时对同一目录建库，语料或模型改变后重建。终端可能显示原文和文件名。
 外部模式会发送文档、问题、日程或音频到配置的服务，仅在获授权后使用。真实数据、服务配置、凭据、输出、索引及日志均应留在版本库外，不要覆盖受跟踪的合成样例。
+
+## P1 主机监控和固定案例报告
+
+先在 Linux 宿主机选择能够读取 `uncore_imc_free_running_*` 计数器的 `perf`，设置环境变量 `PERF` 为其可执行文件路径。不要改系统权限。运行对照时先停止常驻采集器，依次执行：
+
+```sh
+umask 077
+python compare.py --mode extract --samples 12 --store ../private/retrieval --perf "$PERF"
+python compare.py --mode external --samples 8 --store ../private/full --perf "$PERF"
+python report.py ../private/retrieval ../private/full --output ../reports/report.html
+```
+
+每个目录必须是新目录。固定办公样例和问题，先预热两次，再按关闭、200 ms、1 s 三档各跑并发 1、2、4。程序保留逐请求阶段的本机 Unix 毫秒时间戳、实际耗时、资源 JSONL、批次统计和回答。`report.py` 生成此次 P1 配置的中文自包含 HTML，含固定实验背景说明，仅用于该配置；移植到其他设备前须更新说明。不要把非合成输入或不可信日志传给报告生成器。
+
+常驻采集和页面分别在两个终端运行：
+
+```sh
+python monitor.py --perf "$PERF" --interval 200 --gpu 0 --output ../private/host.jsonl
+python web.py --mode external --port 8837 --report ../reports/report.html --samples ../private/host.jsonl
+```
+
+`/report` 在线查看，`/download` 下载同一文件。`/samples` 只返回最近 30 秒的主机指标；请只指定本项目采集器生成的专用文件。原始点在磁盘追加保存，长期运行请监控空间并定期归档。页面每秒刷新，将最近一次请求与同机时间戳对齐。不跨机器比较绝对时钟。
+
+Linux `/proc/stat` 差分计算逻辑线程占用，SMT 兄弟平均为物理核百分比，再按物理核计算 P/E 组均值。频率为 `scaling_cur_freq` 读数，不是标称频率。已用内存按 `MemTotal - MemAvailable`，IMC 由 perf 实际间隔换算，单位为十进制 GB、GB/s。重复 `--gpu` 可指定多个 XPU ID；每个设备通过 `xpu-smi stats -j` 约每秒独立采一次，保留工具观测窗口与采集间隔。未提供的计数器为 N/A，不用理论带宽替换。
