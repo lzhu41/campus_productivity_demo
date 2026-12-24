@@ -1,0 +1,291 @@
+"""Bounded P1 web jobs. Only server-created workspace/index IDs reach disk."""
+import asyncio
+import base64
+import io
+import math
+import secrets
+import shutil
+import tempfile
+import threading
+import time
+import wave
+from argparse import Namespace
+from pathlib import Path
+
+from campus import Trace, ask, load, stage
+from ingest import InputError, decode_files, ingest
+
+
+ONLINE = ("asr", "plan", "calendar", "terms", "query_embedding", "recall", "rerank", "answer", "ttft")
+OFFLINE = ("parse", "ocr", "det", "rec", "chunk", "doc", "index", "save")
+UNITS = dict(plan="output tokens", calendar="queries", terms="output tokens",
+             query_embedding="queries", recall="queries", rerank="pairs", answer="output tokens",
+             parse="pages", ocr="pages", det="pages", rec="regions", asr="clips",
+             chunk="chunks", doc="chunks", index="vectors", save="chunks")
+
+
+def profile(mode, config, weights=None):
+    cpu = "Intel Core i7-13700 CPU" if weights else "CPU"
+
+    def model(role, expected, precision, params, pattern, engine, device):
+        actual = config.get(role, {}).get("model", "N/A")
+        files = list(weights.glob(pattern)) if weights and actual == expected else []
+        size = sum(p.stat().st_size for p in files)
+        return [actual, precision if size else "N/A", params if size else "N/A",
+                round(size/1e9, 9) if size else "N/A", engine if size else "HTTP", device if size else "N/A"]
+
+    def algorithm(name, engine="Python"):
+        return [name, "—", "—", "—", engine, cpu]
+
+    rule = algorithm("规则 / Rules")
+    demo = mode == "demo"
+    llm = model("llm", "Qwen3.6-35B-A3B-AWQ", "AWQ INT4 g32", "35B · A3B (nominal)",
+                "Qwen3.6-35B-A3B-AWQ/*.safetensors", "vLLM XPU 0.35.0", "Intel Arc Pro B70")
+    ov = "OVMS 2026.5.0"
+    result = dict(plan=llm if mode == "external" else rule, calendar=algorithm("JSON 日期过滤 / Date filter"),
+                  recall=algorithm("二元组余弦 / Bigram cosine") if demo else algorithm("IndexFlatIP · FP32", "FAISS CPU"),
+                  index=algorithm("二元组 / Bigrams") if demo else algorithm("IndexFlatIP · FP32", "FAISS CPU"),
+                  save=algorithm("本地写入 / Local write", "JSON" if demo else "FAISS + JSON"),
+                  parse=algorithm("UTF-8 · PDF 文本层 / Text layer", "Python + Poppler"),
+                  chunk=algorithm("空段切分 / Paragraphs · 400/40"))
+    result.update(terms=result["plan"], answer=result["plan"], ttft=result["plan"])
+    for key, folder in (("query_embedding", "query"), ("doc", "embedding")):
+        result[key] = algorithm("二元组 / Bigrams") if demo else model(
+            "query" if key == "query_embedding" else "doc", "bge-large-zh-v1.5", "INT8", "325,522,944",
+            f"{folder}/openvino_model.bin", ov, cpu)
+    result["rerank"] = algorithm("字符重合 / Overlap") if demo else model(
+        "rerank", "bge-reranker-large", "INT8", "559,891,971", "rerank/openvino_model.bin", ov, cpu)
+    result["ocr"] = algorithm("图像处理 + det/rec / OCR aggregate", "OpenCV + OVMS")
+    for key in ("det", "rec"):
+        result[key] = model("ocr", "PP-OCRv5", "FP16 mixed IR", "N/A", f"{key}/1/model.bin", ov, cpu)
+        if result[key][3] != "N/A":
+            result[key][0] = "PP-OCRv5 mobile " + key
+    result["asr"] = model("asr", "whisper-large-v3-turbo", "FP16", "N/A",
+                          "whisper/openvino_*coder_model.bin", ov, cpu)
+    for key in ("doc", "query_embedding", "rerank"):
+        if result[key][3] not in ("—", "N/A"):
+            result[key][0] = "BAAI/" + result[key][0]
+    return result
+
+
+def snapshot(trace, keys, finished):
+    nodes = {}
+    for key in keys:
+        duration = trace.get(key)
+        usage = trace.usage.get(key, {})
+        count = trace.counts.get(key, usage.get("completion_tokens"))
+        if key in ("query_embedding", "calendar", "recall") and duration is not None:
+            count = 1
+        state = "waiting"
+        if key == trace.failed:
+            state = "failed"
+        elif key == trace.running:
+            state = "running"
+        elif duration is not None:
+            state = "done"
+        elif finished or key in trace.skipped:
+            state = "skipped"
+        elif key in trace.timestamps or (key == "ttft" and "answer" in trace.timestamps):
+            state = "running"
+        rate = round(1000*count/duration, 3) if duration and count is not None and state == "done" else None
+        nodes[key] = dict(state=state, ms=duration, count=count, unit=UNITS.get(key),
+                          rate=rate, usage=usage, ts=trace.timestamps.get(key))
+    return nodes
+
+
+def validate(data, indexes, limit):
+    if not isinstance(data, dict):
+        raise InputError("无效任务 / Invalid job")
+    kind = data.get("kind")
+    if kind == "build":
+        if len(indexes) >= 4:
+            raise InputError("每会话最多 4 个索引 / Index limit")
+        if data == {"kind": "build", "sample": True}:
+            return {p.name: p.read_bytes() for p in Path("samples/office").glob("*.md")}
+        if set(data) != {"kind", "files", "authorized"} or data["authorized"] is not True:
+            raise InputError("请确认文件授权 / Authorization required")
+        return decode_files(data["files"])
+    if kind not in ("ask", "bench") or set(data)-{"wav"} != {"kind", "question", "index", "total", "warm", "parallel"}:
+        raise InputError("无效参数 / Invalid fields")
+    if not isinstance(data["index"], str) or (data["index"] != "sample" and data["index"] not in indexes):
+        raise InputError("索引不可用 / Index unavailable")
+    text = data["question"]
+    if not isinstance(text, str) or not 1 <= len(text.strip()) <= 200:
+        raise InputError("问题长度 1–200 / Question length")
+    n, w, c = data["total"], data["warm"], data["parallel"]
+    if (any(type(x) is not int for x in (n, w, c)) or c not in (1, 2, 4) or c > limit
+            or not 1 <= n <= 24 or not 0 <= w <= 3 or (kind == "ask" and (n, w, c) != (1, 0, 1))):
+        raise InputError("请求或并发越界 / Request limit")
+    if "wav" in data:
+        try:
+            raw = base64.b64decode(data["wav"], validate=True)
+            with wave.open(io.BytesIO(raw)) as stream:
+                if stream.getparams()[:3] != (1, 2, 16000) or not 0 < stream.getnframes() <= 480000 or len(raw) > 1000000:
+                    raise InputError("需要 16 kHz 单声道 PCM16，最多 30 秒 / Invalid WAV")
+        except (wave.Error, EOFError, TypeError, ValueError) as exc:
+            raise InputError("需要 16 kHz 单声道 PCM16，最多 30 秒 / Invalid WAV") from exc
+        return raw
+    return None
+
+
+class Job:
+    def __init__(self, data):
+        self.id = secrets.token_hex(10)
+        self.kind = data["kind"]
+        self.options = {k: data[k] for k in ("index", "parallel", "warm", "total", "sample") if k in data}
+        self.cancel = threading.Event()
+        self.rows = []
+        self.start = self.end = None
+        self.status = "running"
+        self.problem = None
+        self.created = None
+        self.route = {}
+
+    def view(self):
+        offline = self.kind == "build"
+        rows = list(self.rows)
+        for_metrics = [r for r in rows if not r["warm"] and r["finished"]]
+        times = sorted(r["trace"]["total"] for r in for_metrics if r["ok"])
+        elapsed = ((self.end or time.monotonic()) - self.start) if self.start else 0
+        summary = dict(ok=len(times), failed=len(for_metrics)-len(times),
+                       warmed=sum(r["warm"] and r["finished"] for r in rows),
+                       seconds=round(elapsed, 3), rps=round(len(times)/elapsed, 3) if elapsed else None)
+        for p in (50, 95):
+            summary[f"p{p}"] = times[math.ceil(len(times)*p/100)-1] if times else None
+        details = []
+        for row in rows:
+            trace = row["trace"]
+            details.append(dict(warm=row["warm"], ok=row["ok"], finished=row["finished"],
+                                error=row.get("error"), answer=row.get("answer"),
+                                ms=trace.copy(), ts=trace.timestamps.copy(), counts=trace.counts.copy(),
+                                nodes=snapshot(trace, OFFLINE if offline else ONLINE, row["finished"])))
+        return dict(id=self.id, kind=self.kind, status=self.status, problem=self.problem,
+                    options=self.options, created=self.created, rows=details, summary=summary, route=self.route)
+
+    async def execute(self, api, session, sample, text, files):
+        if self.kind == "build":
+            self.start = time.monotonic()
+            trace = Trace(self.cancel)
+            row = dict(trace=trace, warm=False, finished=False, ok=False)
+            self.rows.append(row)
+            target = session.root / self.id
+            with stage(trace, "total"):
+                await ingest(files, target, api, trace)
+                trace.check()
+                load(target, api)
+            self.created = self.id
+            session.indexes[self.id] = f"{'样例' if self.options.get('sample') else '上传'} · {len(session.indexes)+1} · {trace.counts['chunk']} chunks"
+            row.update(ok=True, finished=True)
+            return
+        index = self.options["index"]
+        search = sample if index == "sample" else load(session.root / index, api)
+        args = Namespace(text=text, audio=None, wav=files, calendar=Path("samples/office.json"))
+
+        async def request(warm):
+            trace = Trace(self.cancel)
+            if not files:
+                trace.skipped.add("asr")
+            if not getattr(api, "config", {}).get("llm", {}).get("stream") or type(api).__name__ != "External":
+                trace.skipped.add("ttft")
+            row = dict(trace=trace, warm=warm, finished=False, ok=False)
+            self.rows.append(row)
+            try:
+                with stage(trace, "total"):
+                    answer = await ask(args, api, search, trace)
+                    trace.check()
+                if self.kind == "ask":
+                    row["answer"] = answer
+                row["ok"] = True
+            except (ValueError, RuntimeError, OSError, KeyError, TypeError, IndexError) as exc:
+                row["error"] = type(exc).__name__
+            finally:
+                row["finished"] = True
+
+        for _ in range(self.options["warm"]):
+            if self.cancel.is_set():
+                return
+            await request(True)
+            if not self.rows[-1]["ok"]:
+                raise InputError("预热失败 / Warm-up failed")
+        pending = iter(range(self.options["total"]))
+
+        async def worker():
+            while not self.cancel.is_set() and next(pending, None) is not None:
+                await request(False)
+
+        self.start = time.monotonic()
+        await asyncio.gather(*(worker() for _ in range(self.options["parallel"])))
+
+
+class Workspace:
+    def __init__(self, root):
+        self.tmp = tempfile.TemporaryDirectory(dir=root)
+        self.root = Path(self.tmp.name)
+        self.used = time.monotonic()
+        self.indexes = {}
+        self.jobs = []
+
+
+class Workbench:
+    def __init__(self, root, limit):
+        self.root = root
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.limit = limit
+        self.sessions = {}
+        self.lock = threading.RLock()
+        self.slot = threading.Lock()
+
+    def session(self, token, create=False):
+        with self.lock:
+            now = time.monotonic()
+            for key, session in list(self.sessions.items()):
+                if now-session.used > 7200 and not any(j.status == "running" for j in session.jobs):
+                    session.tmp.cleanup()
+                    del self.sessions[key]
+            if token not in self.sessions:
+                if not create:
+                    raise PermissionError
+                if len(self.sessions) >= 64:
+                    raise InputError("会话已满 / Workspace limit")
+                token = secrets.token_urlsafe(32)
+                self.sessions[token] = Workspace(self.root)
+            session = self.sessions[token]
+            session.used = now
+            return token, session
+
+    def start(self, session, data, operation, sample, route):
+        if not self.slot.acquire(blocking=False):
+            raise BlockingIOError
+        try:
+            files = validate(data, session.indexes, self.limit)
+            job = Job(data)
+            job.route = route.copy()
+            with self.lock:
+                session.jobs = [job, *session.jobs[:7]]
+            threading.Thread(target=self.run, args=(job, operation, session, sample,
+                                                    data.get("question"), files), daemon=True).start()
+            return job.id
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError):
+            self.slot.release()
+            raise
+
+    def run(self, job, operation, session, sample, text, files):
+        async def work(api):
+            await job.execute(api, session, sample, text, files)
+        status = "failed"
+        try:
+            asyncio.run(operation(work))
+            status = "done" if all(r["ok"] for r in job.rows) else "failed"
+        except InputError as exc:
+            job.problem = str(exc)
+        except (OSError, ValueError, TypeError, RuntimeError, KeyError, IndexError, ImportError) as exc:
+            job.problem = type(exc).__name__
+        finally:
+            job.end = time.monotonic()
+            if job.kind == "build" and not job.created and (session.root / job.id).exists():
+                shutil.rmtree(session.root / job.id, ignore_errors=True)
+            for row in job.rows:
+                if not row["finished"]:
+                    row.update(finished=True, error=job.problem or "Interrupted")
+            job.status = "stopped" if job.cancel.is_set() else status
+            self.slot.release()

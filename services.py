@@ -3,7 +3,25 @@ import json
 import os
 import re
 import time
+from contextvars import ContextVar
 from datetime import date
+
+try:
+    from httpx import HTTPError as TransportError
+except ImportError:  # Standard-library demo and mock clients
+    TransportError = ConnectionError
+
+
+active_stage = ContextVar("active_stage", default=None)
+
+
+def record_usage(data):
+    current = active_stage.get()
+    usage = data.get("usage")
+    if current and usage:
+        trace, name = current
+        trace.usage[name] = {k: usage[k] for k in ("prompt_tokens", "completion_tokens")
+                             if type(usage.get(k)) is int}
 
 
 def grams(text):
@@ -61,7 +79,10 @@ class External:
 
     async def transcribe(self, path):
         audio = await asyncio.to_thread(path.read_bytes)
-        data = await self.post("asr", files={"file": ("audio" + path.suffix, audio)})
+        return await self.transcribe_bytes(audio, path.suffix)
+
+    async def transcribe_bytes(self, audio, suffix):
+        data = await self.post("asr", files={"file": ("audio" + suffix, audio)})
         return data["text"]
 
     async def embed(self, role, texts):
@@ -84,7 +105,8 @@ class External:
             headers = {"Authorization": "Bearer " + key} if key else {}
             start = time.perf_counter()
             async with self.client.stream("POST", service["url"], headers=headers,
-                                          json=dict(params, model=service["model"], stream=True)) as resp:
+                                          json=dict(params, model=service["model"], stream=True,
+                                                    stream_options={"include_usage": True})) as resp:
                 resp.raise_for_status()
                 chunks = []
                 async for line in resp.aiter_lines():
@@ -95,14 +117,19 @@ class External:
                         if not chunks:
                             raise ValueError("空回答")
                         return "".join(chunks)
-                    choices = json.loads(body)["choices"]
+                    packet = json.loads(body)
+                    record_usage(packet)
+                    choices = packet["choices"]
                     token = choices and choices[0]["delta"].get("content")
                     if token:
                         if not chunks:
                             ms["ttft"] = round((time.perf_counter() - start) * 1000, 3)
+                            if active_stage.get():
+                                ms.timestamps["ttft"] = time.time_ns()/1e6 - ms["ttft"]
                         chunks.append(token)
                 raise ValueError("流未完成")
         data = await self.post("llm", **params)
+        record_usage(data)
         text = data["choices"][0]["message"]["content"].strip()
         if not text:
             raise ValueError("LLM 返回为空")
@@ -127,10 +154,13 @@ class External:
         return ids
 
     async def answer(self, question, events, evidence, ms):
-        return await self.chat(
-            "仅据日程和证据中文作答，日程标[日程]，文档按证据键逐项标[1]等，"
-            "证据不足明确说明，不编造。",
-            ms=ms, question=question, events=events, evidence=evidence)
+        try:
+            return await self.chat(
+                "仅据日程和证据中文作答，日程标[日程]，文档按证据键逐项标[1]等，"
+                "证据不足明确说明，不编造。",
+                ms=ms, question=question, events=events, evidence=evidence)
+        except TransportError as exc:
+            raise RuntimeError("LLM stream failed") from exc
 
 
 class Extractive(External):

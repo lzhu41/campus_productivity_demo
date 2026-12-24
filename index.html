@@ -3,115 +3,54 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>星舟 · 会议助手</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#f3f6f9;color:#152c45;font:16px/1.65 system-ui,sans-serif}
-main{width:min(1050px,92%);margin:5vh auto}header,form,.row{display:flex;align-items:center;gap:12px}
-header{justify-content:space-between;border-bottom:1px solid #d6dfe6;padding-bottom:18px}
-strong{letter-spacing:2px}b{color:#915400;background:#fff1cc;padding:5px 14px;border-radius:20px;font-size:14px}
-h1{font-size:clamp(28px,4vw,44px);margin:30px 0 0;letter-spacing:-1px}p,small{color:#536981}
-section{background:white;padding:24px;border:1px solid #dce5eb;border-radius:18px;min-width:0}
-input,button{font:inherit;border-radius:11px;padding:13px 16px}input{flex:1;min-width:0;border:1px solid #a6b9cc}
-button{background:#075c55;color:white;border:0;cursor:pointer}button:disabled{opacity:.5}
-article{display:grid;grid-template-columns:1.12fr 1fr;gap:18px;margin:18px 0}
-h2{font-size:18px;margin:0 0 15px}output{display:block;white-space:pre-wrap;overflow-wrap:anywhere;line-height:2}
-.row{font-size:14px;margin:10px 0}.row span{width:84px}.row em{font:13px monospace;text-align:right;width:82px}
-meter{flex:1;min-width:0;height:17px}meter::-webkit-meter-optimum-value{background:#128978}
-#total{float:right;color:#05776a}#ref{border-left:3px solid #148879;padding-left:12px;overflow-wrap:anywhere}
-nav{margin-top:12px}a{color:#066b62;margin-right:20px}#host{margin:20px 0}
-#cores{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px}
-#cores div{background:#eef6f6;border-radius:9px;padding:8px;font-size:14px}
-canvas{width:100%;height:175px}#numbers{white-space:pre-line;font-variant-numeric:tabular-nums}
-@media(max-width:700px){article{grid-template-columns:1fr}form{align-items:stretch;flex-direction:column}section{padding:16px}}
+*{box-sizing:border-box}body{background:#f1f5f8;color:#17334a;font:14px/1.65 system-ui,sans-serif;margin:0}
+main{max-width:1600px;margin:auto;display:grid;grid-template-columns:minmax(0,1fr) 365px;gap:18px;padding:18px}
+section,aside{background:white;padding:17px;border:1px solid #dae4ec;border-radius:15px;margin-bottom:12px;min-width:0}
+aside{position:sticky;top:12px;align-self:start;max-height:96vh;overflow:auto;background:#102c40;color:#eef7fa}
+h1,h2{margin:0 0 8px;font-size:18px}h1{font-size:24px}small,summary{color:#49657c}aside small{color:#bdd6e6}
+button,input,select{font:inherit;border-radius:7px;border:1px solid #bacbd8;padding:6px;margin:3px;max-width:100%}
+button{background:#08695d;color:white;border:none;padding:7px 13px;cursor:pointer}button:disabled{opacity:.5}
+button:hover:enabled{background:#08433e}a{color:#006358}input[type=number]{width:63px}#q{width:min(98%,600px)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:5px}.grid select{display:block;width:96%}
+#cores{display:grid;grid-template-columns:1fr 1fr;gap:3px;font-size:12px}#cores div{background:#1c4057;padding:3px}
+canvas{width:100%;background:#193b50}output,#numbers,#summary{white-space:pre-line;display:block;margin:8px 0;overflow-wrap:anywhere}
+.flow{display:flex;flex-wrap:wrap;gap:5px}.flow span{border-radius:7px;padding:6px;background:#edf2f6;font-size:12px}
+.flow .running{background:#ffda87}.flow .done{background:#cdf4e6}.flow .failed,#error{color:#a52d20;background:#ffe8e6}
+.skipped{opacity:.65}table{border-collapse:collapse;width:100%;font-size:13px;text-align:left}td,th{padding:7px;border-bottom:1px solid #dae4ec;white-space:pre-line}
+.scroll{overflow:auto}#summary{color:#075e56;font-weight:600}#stop{background:#a34227}summary{cursor:pointer}
+@media(max-width:980px){main{display:block;padding:9px}aside{position:sticky;bottom:0;top:auto;max-height:28vh;margin:0}section{padding:10px}}
 </style>
-<main><header><strong>星舟　/　办公助手</strong><b>{{label}} · 合成数据</b></header>
-<nav hidden><a href="/report" target="_blank" rel="noopener">查看实测报告</a><a href="/download" download>下载离线 HTML</a></nav>
-<h1>下一场会议，要准备什么？</h1>
-<p>演示日历：2030 年 4 月 8 日 · 项目评审。仅使用合成资料，请勿输入真实工作信息。</p>
-<section><form><input aria-label="会议问题" maxlength="200" required value="2030-04-08 的项目评审会议几点开始，需要准备什么？"><button>查询会议 →</button></form>
-<small>可修改日期或问题。建议明确写出日期，例如 2030-04-08。</small></section>
-<article><section><h2>回答</h2><output aria-live="polite">提交问题后查看日程与相关资料。</output><p id="ref"></p></section>
-<section><h2>请求耗时 <span id="total"></span></h2><div id="bars">等待查询</div></section></article>
-<small id="status"></small>
-<section id="host" hidden><h2>主机资源 · 最近 30 秒</h2>
-<small>每秒批量刷新，原始点不插值。物理核 100% 为上限，SMT 兄弟取平均。频率为系统采样值。</small>
-<p id="numbers">等待采集器</p>
-<canvas width="960" height="175"></canvas>
-<small>从左到右：最近 30 秒 · 绿 P 核、蓝 E 核、橙 GPU，纵轴 0–100%。顶栏为最近一次请求的各阶段，悬停查看。</small>
-<details><summary>物理核与逻辑线程</summary><div id="cores"></div></details></section></main>
-<script>
-const $=s=>document.querySelector(s);
-const mode='{{mode}}';
-$('nav').hidden=!{{report}};
-let trace=null;
-$('#status').textContent={
- demo:'离线规则检索，不调用模型。耗时不代表模型性能。',
- extract:'真实 BGE 编码、FAISS 召回与 BGE 重排。日期和摘录使用规则，不调用大模型。',
- external:'真实模型生成查询计划、检索词和回答，使用 BGE 编码与重排、FAISS 召回。首字耗时包含在回答阶段内。'
-}[mode]+' 本页仅开放合成办公文本，不读取私有文件。';
-const labels={plan:'日期解析',calendar:'日程查询',terms:'检索词',query_embedding:mode==='demo'?'字符特征':'向量编码',recall:'召回',rerank:'重排',answer:'回答与引用',ttft:'回答首字'};
-$('form').onsubmit=async e=>{
- e.preventDefault();$('button').disabled=true;$('output').textContent='查询中…';
- $('#bars').replaceChildren();$('#total').textContent=$('#ref').textContent='';
- try{
-  const resp=await fetch('/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:$('input').value})});
-  if(!resp.ok)throw Error();
-  const {answer,ms,ts}=await resp.json(),lines=answer.split('\n');
-  trace={ms,ts};
-  const sources=lines.filter(line=>/^\[\d+\] .+#\d+ \(\d{4}-\d\d-\d\d\)$/.test(line));
-  $('#ref').textContent=sources.length?'资料来源 · '+sources.join(' · '):'来源 · 合成日程';
-  $('output').textContent=lines.filter(line=>!sources.includes(line)).join('\n');
-  $('#total').textContent=ms.total.toFixed(3)+' ms';
-  for(const [key,label] of Object.entries(labels)){
-   if(!(key in ms))continue;
-   const row=document.createElement('div');row.className='row';
-   row.innerHTML='<span></span><meter min="0"></meter><em></em>';
-   row.firstChild.textContent=label;row.children[1].max=ms.total;row.children[1].value=ms[key];
-   row.lastChild.textContent=ms[key].toFixed(3)+' ms';$('#bars').append(row);
-  }
- }catch{$('output').textContent='查询未完成，请检查日期和问题后重试。'}
- finally{$('button').disabled=false}
-};
-function resources({now,points}){
- const last=s=>points.findLast(p=>p.source===s);
- const cpu=last('cpu'),ram=last('dram');
- if(!cpu || now-cpu.ts>3500){$('#numbers').textContent='N/A · 采集已暂停或无新数据';return}
- const val=x=>x==null?'N/A':Number(x.toFixed(3));
- const lines=[`采样 ${new Date(cpu.ts).toLocaleTimeString()} · 实际间隔 ${cpu.interval_ms} ms`,
-  ...['P','E'].map(k=>`${k} 核 ${val(cpu[k].percent)}% · ${val(cpu[k].mhz)} MHz`),
-  `内存已用 ${val(cpu.ram_gb)} GB · DRAM 读 / 写 ${val(ram?.read)} / ${val(ram?.write)} GB/s`];
- const gpus=[...new Set(points.map(p=>p.source).filter(k=>k.startsWith('GPU')))];
- for(const name of gpus){
-  const g=last(name);
-  lines.push(`${name} ${val(g.percent)}% · ${val(g.mhz)} MHz · 显存 ${val(g.gb)} GB · 实际间隔 ${val(g.interval_ms)} ms`,
-    `显存读 / 写 ${val(g.read)} / ${val(g.write)} GB/s · PCIe RX / TX ${val(g.rx)} / ${val(g.tx)} GB/s`);
- }
- lines.push('N/A：驱动或系统未提供可读计数器；GPU 独立约 1 秒采样。');
- $('#numbers').textContent=lines.join('\n');
- $('#cores').replaceChildren(...cpu.cores.map(c=>{
-  const el=document.createElement('div');
-  el.textContent=`${c.kind} [${c.ids.join(', ')}] ${val(c.percent)}% · ${val(c.mhz)} MHz　线程 ${c.logical.map(val).join(' / ')}%`;
-  return el;
- }));
- const ctx=$('canvas').getContext('2d'),x=t=>960-(now-t)*.032;
- ctx.clearRect(0,0,960,175);
- ctx.fillStyle='#eef3f8';ctx.fillRect(0,25,960,145);
- for(const p of points){
-  const dot=(v,color)=>{if(v!=null){ctx.fillStyle=color;ctx.fillRect(x(p.ts),166-1.36*v,3,3)}};
-  if(p.source==='cpu'){dot(p.P.percent,'#00816d');dot(p.E.percent,'#396ac3')}
-  if(p.source.startsWith('GPU'))dot(p.percent,'#c14900');
- }
- if(trace){
-  const stages=Object.keys(labels).filter(k=>k in trace.ts);
-  $('canvas').title=stages.map(k=>`${labels[k]} ${trace.ms[k]} ms`).join(' · ');
-  stages.forEach((k,i)=>{ctx.fillStyle=`hsl(${47*i} 55% 38%)`;ctx.fillRect(x(trace.ts[k]),3,Math.max(1,trace.ms[k]*.032),17)});
- }
-}
-if({{samples}}){
- $('#host').hidden=false;
- async function refresh(){
-  try{const r=await fetch('/samples');if(!r.ok)throw Error();resources(await r.json())}
-  catch{$('#numbers').textContent='N/A · 采集器尚未就绪'}
-  finally{setTimeout(refresh,1000)}
- }
- refresh();
-}
-</script></html>
+<main><div>
+<h1>星舟 · 会议助手　<small>{{label}}</small></h1>
+<nav hidden><a href="/report" target="_blank" rel="noopener">历史实测报告</a>　<a href="/download" download>下载报告 HTML</a></nav>
+<section><h2>任务编排 / Routing</h2>
+<button id="base">基线 / Baseline</button><button id="mix">异构 / Hybrid</button>
+<button id="save">保存自定义 / Save</button><button id="restore">复用 / Restore</button>
+<details id="routing"><summary id="preset"></summary><div id="routes" class="grid"></div>
+<small>灰色：未部署或不兼容 / Unavailable. 工具与 FAISS 仅 CPU；35B 仅 B70。修改仅影响新任务。</small></details></section>
+<section><h2>在线问答 / Ask　<select id="index" aria-label="索引"></select></h2>
+<form><input id="q" aria-label="会议问题" maxlength="200" required value="2030-04-08 的项目评审会议几点开始，需要准备什么？"><button class="run" id="ask">查询会议 →</button></form>
+<small>合成日程 · 可选语音替代文字 / WAV 16 kHz PCM16 单声道 ≤30s</small><input id="wav" type="file" accept=".wav">
+<h2>并发测试 / Benchmark</h2>
+并发 <select id="parallel"></select> 请求 <input type="number" id="total" value="4" min="1" max="24">
+预热 <input type="number" id="warm" value="1" min="0" max="3"><button class="run" id="bench">运行 / Run</button>
+<div class="flow" id="online"></div></section>
+<section><h2>离线建库 / Indexing　<button class="run" id="sample">一键样例 / Sample</button></h2>
+<small>仅授权非敏感资料 · TXT/MD/PDF/PNG/JPEG · 1–4 文件共 ≤4 MiB、12 页 · 会话闲置 2 小时过期</small><br>
+<input id="files" type="file" multiple accept=".txt,.md,.pdf,.png,.jpg,.jpeg">
+<label><input type="checkbox" id="auth">已获授权</label><button class="run" id="upload">上传建库 / Build</button>
+<div class="flow" id="offline"></div></section>
+<section><h2>任务记录 / History　<select id="history"></select>
+<button id="stop" disabled>停止 / Stop</button><button id="export" disabled>下载 JSON</button></h2>
+<div role="alert" id="error"></div><div id="summary" aria-live="polite"></div><output></output>
+<div id="rows"></div><h2>请求耗时 / Stage details</h2>
+<small>实测数量 ÷ 阶段秒数；输出 token 取自服务。↳ 子指标已包含在上级。— 不适用，N/A 未提供。GB = 10⁹ 字节。</small>
+<div class="scroll"><table><thead><tr><th>阶段 / Stage</th><th>模型或算法 · 精度<br>参数量 · 权重 GB</th><th>引擎 / Device</th><th>时间 ms</th><th>吞吐 / Rate</th></tr></thead><tbody></tbody></table></div></section>
+</div>
+<aside hidden><h2>实时资源 / P1 · 30 s</h2>
+<small>CPU 目标 200 ms · 每秒批量刷新 · 原始点<br>绿 P / 蓝 E / 黄 UHD / 粉 B70 · 0–100%<br>顶栏与所选请求阶段对齐，悬停查看</small>
+<canvas width="660" height="240"></canvas><div id="numbers"></div>
+<small>物理核 100% · SMT 取平均 · 当前 MHz</small><div id="cores"></div>
+<small>N/A：IMC 无读取权限或无样本；GPU 以 xpu-smi 实际间隔为准，未提供的带宽计数器不补零。共享内存不与系统用量相加。</small></aside></main>
+<script>const mode='{{mode}}',report={{report}},samples={{samples}};</script>
+<script src="/workbench.js"></script></html>

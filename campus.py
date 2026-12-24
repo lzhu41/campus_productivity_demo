@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
 
-from services import Demo, External, Extractive
+from services import Demo, External, Extractive, active_stage
 from metrics import report
 
 
@@ -25,15 +25,18 @@ def chunks(root):
         day = date.fromisoformat(match[0]) if match else date.fromtimestamp(path.stat().st_mtime)
         flat = re.match(r"([^_]+)_\d{4}-\d\d-\d\d_", path.stem)
         category = source.parts[0] if len(source.parts) > 1 else (flat[1] if flat else "default")
-        number = 0
-        for paragraph in re.split(r"\n\s*\n", path.read_text("utf-8-sig").strip()):
-            while paragraph:
-                number += 1
-                yield dict(source=source.as_posix(), category=category, date=str(day),
-                           chunk=number, text=paragraph[:400])
-                if len(paragraph) <= 400:
-                    break
-                paragraph = paragraph[360:]
+        yield from split_text(path.read_text("utf-8-sig"), source.as_posix(), category, str(day))
+
+
+def split_text(text, source, category, day):
+    number = 0
+    for paragraph in re.split(r"\n\s*\n", text.strip()):
+        while paragraph:
+            number += 1
+            yield dict(source=source, category=category, date=day, chunk=number, text=paragraph[:400])
+            if len(paragraph) <= 400:
+                break
+            paragraph = paragraph[360:]
 
 
 def matrix(rows):
@@ -48,28 +51,39 @@ def matrix(rows):
 
 
 async def build(root, store, api):
-    docs = list(chunks(root))
+    return await persist(list(chunks(root)), store, api, Trace())
+
+
+async def persist(docs, store, api, trace):
     if not docs:
         raise ValueError("没有可索引文本")
     state = {"model": api.model, "docs": docs}
     index = None
-    for start in range(0, len(docs), 8):
-        rows = await api.embed("doc", [d["text"] for d in docs[start:start+8]])
+    vectors = []
+    with stage(trace, "doc"):
+        for start in range(0, len(docs), 8):
+            trace.check()
+            batch = docs[start:start+8]
+            vectors.extend(await api.embed("doc", [d["text"] for d in batch]))
+            trace.counts["doc"] = len(vectors)
+    with stage(trace, "index"):
         if isinstance(api, Demo):
-            state.setdefault("grams", []).extend(rows)
+            state["grams"] = vectors
         else:
             import faiss
-            data = matrix(rows)
-            if index is None:
-                index = faiss.IndexFlatIP(data.shape[1])
+            data = matrix(vectors)
+            index = faiss.IndexFlatIP(data.shape[1])
             index.add(data)
-    store.mkdir(parents=True, exist_ok=True)
-    if index is not None:
-        state["index"] = uuid.uuid4().hex + ".faiss"
-        faiss.write_index(index, str(store / state["index"]))
-    tmp = store / "manifest.tmp"
-    tmp.write_text(json.dumps(state, ensure_ascii=False), "utf-8")
-    tmp.replace(store / "manifest.json")
+        trace.counts["index"] = len(vectors)
+    with stage(trace, "save"):
+        store.mkdir(parents=True, exist_ok=True)
+        if index is not None:
+            state["index"] = uuid.uuid4().hex + ".faiss"
+            faiss.write_index(index, str(store / state["index"]))
+        tmp = store / "manifest.tmp"
+        tmp.write_text(json.dumps(state, ensure_ascii=False), "utf-8")
+        tmp.replace(store / "manifest.json")
+        trace.counts["save"] = len(docs)
     return len(docs)
 
 
@@ -110,25 +124,48 @@ def calendar(path, plan):
 
 
 class Trace(dict):
-    def __init__(self):
+    def __init__(self, stop=None):
         super().__init__()
         self.timestamps = {}
+        self.usage = {}
+        self.counts = {}
+        self.failed = None
+        self.running = None
+        self.skipped = set()
+        self.stop = stop
+
+    def check(self):
+        if self.stop and self.stop.is_set():
+            raise InterruptedError("stopped")
 
 
 @contextmanager
 def stage(metrics, name):
+    token = None
     if isinstance(metrics, Trace):
+        metrics.check()
         metrics.timestamps[name] = time.time_ns() / 1e6
+        token = active_stage.set((metrics, name))
     start = time.perf_counter()
+    done = False
     try:
         yield
+        done = True
     finally:
         metrics[name] = round((time.perf_counter() - start) * 1000, 3)
+        if token is not None:
+            active_stage.reset(token)
+            if not done and not metrics.failed:
+                metrics.failed = name
 
 
 async def ask(args, api, search, ms):
     question = args.text or "2030-04-08 有什么课，要准备什么？"
-    if args.audio:
+    if getattr(args, "wav", None):
+        with stage(ms, "asr"):
+            question = await api.transcribe_bytes(args.wav, ".wav")
+            ms.counts["asr"] = 1
+    elif args.audio:
         with stage(ms, "asr"):
             question = await api.transcribe(args.audio)
     if getattr(args, "ocr", None):
@@ -148,6 +185,8 @@ async def ask(args, api, search, ms):
     with stage(ms, "recall"):
         hits = await asyncio.to_thread(search, vector)
     with stage(ms, "rerank"):
+        if isinstance(ms, Trace):
+            ms.counts["rerank"] = len(hits)
         order = await api.rank(terms, [d["text"] for d in hits])
         selected = {str(n): hits[i] for n, i in enumerate(order, 1)}
     with stage(ms, "answer"):
@@ -157,7 +196,8 @@ async def ask(args, api, search, ms):
             raise ValueError("回答缺少有效引用")
         for key in refs:
             item = selected[key]
-            answer += f"\n[{key}] {item['source']}#{item['chunk']} ({item['date']})"
+            page = f" · p.{item['page']}" if "page" in item else ""
+            answer += f"\n[{key}] {item['source']}{page}#{item['chunk']} ({item['date']})"
     return answer
 
 
@@ -211,6 +251,9 @@ async def main():
     parser.add_argument("--store", type=Path, default=Path(".local"))
     parser.add_argument("--calendar", type=Path)
     parser.add_argument("--config", type=Path, default=Path("p1.local.toml"))
+    parser.add_argument("--uhd", nargs="+", choices=["doc", "query_embedding", "rerank", "asr", "det", "rec"])
+    parser.add_argument("--weights", type=Path)
+    parser.add_argument("--uhd-port-offset", type=int, default=100)
     parser.add_argument("--requests", type=int, default=1)
     parser.add_argument("--concurrency", type=int, default=1)
     source = parser.add_mutually_exclusive_group()
@@ -225,11 +268,17 @@ async def main():
     if min(args.requests, args.concurrency) < 1:
         parser.error("请求数与并发数必须为正")
     if args.mode == "demo":
-        if args.audio or args.ocr:
+        if args.audio or args.ocr or args.uhd:
             parser.error("离线演示只支持文本")
         print("DEMO 离线模拟，非模型性能")
         return await run(args, Demo())
     config = tomllib.loads(args.config.read_text("utf-8-sig"))
+    if args.uhd:
+        from routing import devices, freeze
+        choices = devices(args.mode, config, args.weights, args.uhd_port_offset)
+        route = {k: "UHD770" if k in args.uhd else v[0] for k, v in choices.items()}
+        config = freeze(config, choices, route, args.uhd_port_offset)
+        print(json.dumps(route))
     roles = ["doc"] if args.action == "build" else ["query", "rerank"]
     if args.action == "ask":
         if not (args.text or args.audio or args.ocr):

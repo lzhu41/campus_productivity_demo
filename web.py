@@ -10,6 +10,9 @@ from pathlib import Path
 
 from campus import Trace, ask, build, load, stage
 from services import Demo, External, Extractive
+from ingest import InputError
+from routing import devices, freeze
+from workbench import Workbench, profile
 
 
 async def office(mode, config, operation):
@@ -57,6 +60,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/":
             return self.send(200, self.server.page, "text/html")
+        if self.path == "/workbench.js":
+            return self.send(200, self.server.javascript, "text/javascript")
         if self.path in ("/report", "/download") and self.server.report:
             try:
                 return self.send(200, self.server.report.read_bytes(), "text/html", self.path == "/download")
@@ -65,7 +70,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/samples" and self.server.samples:
             try:
                 with self.server.samples.open("rb") as f:
-                    offset = max(0, f.seek(0, 2)-256000)
+                    offset = max(0, f.seek(0, 2)-512000)
                     f.seek(offset)
                     if offset:
                         f.readline()
@@ -77,16 +82,52 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(503)
         self.send(404)
 
+    def respond(self, status, **obj):
+        self.send(status, json.dumps(obj).encode())
+
+    def work(self, data):
+        srv = self.server
+        desk = srv.desk
+        if not isinstance(data, dict):
+            raise InputError("无效请求 / Invalid request")
+        token, session = desk.session(self.headers.get("X-Workspace"), self.path == "/session")
+        if self.path == "/session":
+            return self.respond(200, token=token, limit=desk.limit, choices=srv.choices,
+                                profile=srv.profile, indexes=session.indexes.copy(),
+                                jobs=[dict(id=j.id, kind=j.kind, status=j.status) for j in session.jobs])
+        if self.path == "/start":
+            route = data.pop("route", None)
+            config = freeze(srv.config, srv.choices, route, srv.offset)
+            if "wav" in data and srv.mode == "demo":
+                raise InputError("演示模式不支持语音 / ASR unavailable")
+
+            async def operation(fn):
+                return await office(srv.mode, config, fn)
+            job_id = desk.start(session, data, operation, srv.search, route)
+            return self.respond(202, id=job_id)
+        job = next((j for j in session.jobs if j.id == data.get("id")), None)
+        if not job:
+            return self.respond(404, error="任务不存在 / Job unavailable")
+        if self.path == "/stop":
+            job.cancel.set()
+        metadata = {k: list(v) for k, v in srv.profile.items()}
+        for key, device in job.route.items():
+            if device == "UHD770":
+                metadata[key][-1] = "Intel UHD 770"
+        return self.respond(200, job=dict(job.view(), profile=metadata), indexes=session.indexes.copy())
+
     def do_POST(self):
-        if self.path != "/ask":
+        if self.path not in ("/ask", "/session", "/start", "/poll", "/stop"):
             return self.send(404)
         if self.headers.get_content_type() != "application/json":
             return self.send(415)
         try:
             size = int(self.headers.get("Content-Length", "0"))
-            if not 0 < size <= 2048:
+            if not 0 < size <= (5700000 if self.path == "/start" else 2048):
                 return self.send(413)
             data = json.loads(self.rfile.read(size).decode("utf-8"))
+            if self.path != "/ask":
+                return self.work(data)
             if not isinstance(data, dict) or set(data) != {"question"}:
                 return self.send(400)
             text = data["question"]
@@ -97,7 +138,18 @@ class Handler(BaseHTTPRequestHandler):
             async def query(api):
                 with stage(ms, "total"):
                     return await ask(args, api, self.server.search, ms)
-            answer = asyncio.run(office(self.server.mode, self.server.config, query))
+            if not self.server.desk.slot.acquire(blocking=False):
+                raise BlockingIOError
+            try:
+                answer = asyncio.run(office(self.server.mode, self.server.config, query))
+            finally:
+                self.server.desk.slot.release()
+        except InputError as exc:
+            return self.respond(400, error=str(exc))
+        except PermissionError:
+            return self.respond(403, error="会话已失效，请刷新 / Refresh session")
+        except BlockingIOError:
+            return self.respond(409, error="另一任务运行中 / Server busy")
         except (ValueError, RecursionError):
             return self.send(400)
         except (RuntimeError, KeyError, IndexError, OSError, TypeError):
@@ -113,11 +165,20 @@ if __name__ == "__main__":
     parser.add_argument("--config", type=Path, default=Path("p1.local.toml"))
     parser.add_argument("--report", type=Path)
     parser.add_argument("--samples", type=Path)
+    parser.add_argument("--weights", type=Path, help="Verified P1 model root for metadata")
+    parser.add_argument("--uhd-port-offset", type=int)
+    parser.add_argument("--max-concurrency", type=int, choices=(1, 2, 4), default=4)
+    parser.add_argument("--workspaces", type=Path, default=Path(".local/workspaces"))
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer((args.host, args.port), Handler) as server:
         server.mode = args.mode
+        server.desk = Workbench(args.workspaces, args.max_concurrency)
         server.report, server.samples = args.report, args.samples
         server.config = {} if args.mode == "demo" else tomllib.loads(args.config.read_text("utf-8-sig"))
+        server.javascript = Path("workbench.js").read_bytes()
+        server.offset = args.uhd_port_offset
+        server.choices = devices(args.mode, server.config, args.weights, server.offset)
+        server.profile = profile(args.mode, server.config, args.weights)
         asyncio.run(prepare(server, Path(tmp)))
         server.page = server.page.replace(b"{{report}}", str(bool(args.report)).lower().encode())
         server.page = server.page.replace(b"{{samples}}", str(bool(args.samples)).lower().encode())

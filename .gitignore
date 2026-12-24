@@ -13,6 +13,11 @@
 !/compare.py
 !/report.py
 !/web.py
+!/workbench.py
+!/routing.py
+!/ingest.py
+!/workbench.js
+!/test_workbench.py
 !/index.html
 !/requirements-ocr.txt
 !/samples/office/

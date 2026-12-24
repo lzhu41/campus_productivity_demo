@@ -8,7 +8,42 @@
 | `extract` | OVMS BGE + FAISS + OVMS 重排 | 日期规则、日程标题、原文摘录，无 LLM |
 | `external` | 同上 | 三次真实模型调用，最后一次可用 SSE |
 
-运行 `python web.py`，打开 `http://127.0.0.1:8836/`。网页固定使用合成办公资料和日历，不能指定文件、索引或模型路径；请求只接受不超过 200 个字符的问题，不写问答日志。可通过 `--mode extract` 或 `--mode external` 启动独立页面，`--port` 改端口。没有用户认证，只在受信环境使用。页面计时是服务端问答耗时，不含浏览器往返。
+运行 `python web.py`，打开 `http://127.0.0.1:8836/`。默认 demo 为离线规则模拟，不能作为真实性能。`--mode extract` 使用真实检索和规则摘录；`--mode external` 使用完整在线链路。默认内置索引和只读日程为合成办公样例。页面不能指定服务器路径，不写问答日志。
+
+### 工作台操作
+
+1. 在「任务编排」选择基线（CPU OVMS + B70 vLLM）、异构（已上线的 UHD 770 节点 + B70），或展开逐项选择。保存自定义只在本浏览器存设备选择。OCR 检测、识别、文档编码、ASR、查询编码、重排各自独立；规划、检索词、最终回答只有 B70，工具与 FAISS 只有 CPU。每次提交冻结配置，服务失败不会换设备重试。
+2. 点击「一键样例」，或勾选授权后上传 UTF-8 TXT/MD、PDF、PNG、JPEG。每次 1–4 文件、合计 ≤4 MiB、≤12 页、8 万字、256 块；文件名用中英文、数字、空格、点、括号、下划线或短横线。PDF 需 Linux `poppler-utils` 和 `prlimit`，逐页先取文本层，空文本页与图片用 PP-OCRv5（需 OCR 依赖和服务）。预处理有资源限制，不是系统级沙箱。上传引用日期为建库日期。
+3. 成功后自动选择新索引，也可切回内置样例。提问如「2030-04-08 的项目评审会议几点开始，需要准备什么？」（1–200 字），或在真实模式选择单声道 PCM16 16 kHz WAV，最长 30 秒，语音将替代文本。上传不会修改合成日程。
+4. 「并发测试」复用当前问答输入、索引和模型链。并发 1/2/4（受 `--max-concurrency` 限制），请求 1–24、预热 0–3。每个服务进程仅允许一个重任务，停止在阶段或批次边界生效，已发出的推理可能需等待。预热不计入统计；吞吐为成功请求数除以测量窗口秒数，P50/P95 为成功延迟最近秩，失败单列。点击每条请求看流程和明细，下载 JSON 含路由、模型、计数和时间戳，单问答还包含回答与引用。
+5. 流程约每 350 ms 读取后端状态，短步骤可能直接显示完成。LLM 吞吐为服务报告的输出 token 数除以该阶段总秒数，不是纯解码速率；缺 usage 不估算。首字为第一个非空内容增量，包含在回答内。检测/识别分别累计 HTTP 推理调用时间，包含在 OCR 总耗时内。BGE 参数量按对应原始权重元素计，35B/A3B 为标称量；GB 按部署模型二进制实际字节数除以十亿，不是运行内存。
+
+仅用于受信环境和授权的非敏感材料。没有账户认证或内置 TLS；会话标识存在标签页 sessionStorage，勿分享、复制标签页或导出敏感结果。服务器只接受本会话索引 ID，按会话独立落盘，最多 64 个会话、各 4 个索引、8 条历史任务。闲置两小时后在下一次会话访问时回收，重启后不可复用，异常退出可能遗留临时目录。不要将工作区指向任何真实资料库。原 `/ask` 仍只用内置样例和默认基线。
+
+### 双设备部署与 CLI
+
+先按下文启动 CPU 服务与 B70，确认配置中的 OVMS 使用 `127.0.0.1` 和显式端口。核对 PCI、render 节点和设备全名后，在 `../models/uhd/` 下分别放置 `embedding/query/rerank/whisper/det/rec` 六份同名独立模型副本，不能与基线共用可写图目录。下列每个服务单独前台运行，使用已核实的核显节点：
+
+```bash
+export RENDER_NODE=/dev/dri/by-path/pci-0000:00:02.0-render
+bash deploy.sh doc ../models/uhd/embedding 39221 UHD770
+bash deploy.sh query ../models/uhd/query 39222 UHD770
+bash deploy.sh rerank ../models/uhd/rerank 39223 UHD770
+bash deploy.sh asr ../models/uhd/whisper 39224 UHD770
+bash deploy.sh det ../models/uhd/det 39225 UHD770
+bash deploy.sh rec ../models/uhd/rec 39226 UHD770
+```
+
+用 `docker inspect` 确认核显容器只映射核显节点、图目标为 GPU。`--weights` 仅用于已核实的 P1 模型布局和本版精度；`--uhd-port-offset 100` 启用启动时 XML/BIN 比对、就绪和模型 ID 检查，缺失组合不可选，变更部署后重启工作台。索引加载检查模型、向量数与查询维度。以下监控命令的两个设备 ID 先用 `xpu-smi` 核对；面板按样本 PCI 地址区分本机 UHD 与 B70，不按序号猜测。
+
+```bash
+python monitor.py --interval 200 --gpu 0 --gpu 1 --output ../private/host.jsonl
+python web.py --mode external --port 8837 --weights ../models --uhd-port-offset 100 --max-concurrency 4 --workspaces ../private/workspaces --samples ../private/host.jsonl --report ../reports/report.html
+python campus.py build --mode external --docs samples/office --weights ../models --uhd doc
+python campus.py ask --mode external --calendar samples/office.json --text "2030-04-08 项目评审需要什么？" --requests 4 --concurrency 2 --weights ../models --uhd query_embedding rerank
+```
+
+CLI 不加 `--uhd` 即使用原配置。实时面板每秒批量读取最近 30 秒的原始点，CPU 目标 200 ms，GPU 独立约 1 秒；顶栏对齐所选请求。物理核利用率为 SMT 线程平均，核显共享内存值来自驱动，不等于独占显存。IMC 权限不足、驱动未提供带宽或断流均显示 N/A，不自动调整系统权限。历史报告是独立文件，不随当前路由变化。
 
 ## 离线演示（纯标准库，不代表模型性能）
 

@@ -117,7 +117,7 @@ def gpu_values(data):
         if isinstance(val, dict):
             val = val.get("current")
         return round(val * scale, 6) if isinstance(val, (int, float)) else None
-    return dict(percent=value("utilization", "gpu_percent"), mhz=value("frequency", "gpu_frequency_mhz"),
+    return dict(pci=data.get("pci_bdf"), percent=value("utilization", "gpu_percent"), mhz=value("frequency", "gpu_frequency_mhz"),
                 gb=value("memory", "used_mib", 1048576/1e9), read=value("memory", "read_kbps", 1e-6),
                 write=value("memory", "write_kbps", 1e-6), rx=value("pcie", "rx_kbps", 1e-6),
                 tx=value("pcie", "tx_kbps", 1e-6), window_s=data.get("timestamps", {}).get("elapsed_seconds"))
