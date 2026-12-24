@@ -7,6 +7,8 @@ from campus import Trace, stage
 from catalog import Catalog
 from ir_worker import rank_pairs
 from probe import drive
+from web import live_point
+from monitor import average
 from ingest import InputError, decode_files
 from routing import freeze
 from services import Demo, record_usage
@@ -14,6 +16,21 @@ from workbench import Job, Workbench, profile, snapshot, validate
 
 
 class DeskTests(unittest.IsolatedAsyncioTestCase):
+    def test_live_physical_core_totals(self):
+        cores = [dict(kind="P", percent=average([100, 0])), dict(kind="P", percent=100),
+                 dict(kind="E", percent=25)]
+        raw = dict(source="cpu", P=dict(percent=75), E=dict(percent=25), cores=cores)
+        live = live_point(raw)
+        self.assertEqual(live["P"], dict(percent=150, capacity=200))
+        self.assertEqual(live["E"], dict(percent=25, capacity=100))
+        self.assertEqual(raw["P"]["percent"], 75)
+        cores[1]["percent"] = None
+        self.assertIsNone(live_point(raw)["P"]["percent"])
+        raw["cores"] = [dict(kind=k, percent=100) for k in ("P", "E") for _ in range(8)]
+        self.assertEqual([live_point(raw)[k]["percent"] for k in ("P", "E")], [800, 800])
+        gpu = dict(source="GPU0", percent=92)
+        self.assertEqual(live_point(gpu), gpu)
+
     async def test_deadline_and_drain(self):
         job = Job(dict(kind="probe", role="doc", mode="latency", parallel=1))
         now = [1]

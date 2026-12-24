@@ -18,6 +18,13 @@ async function post(path,data={}){
  return result;
 }
 const route=()=>Object.fromEntries(Object.keys(info.choices).map(k=>[k,$('#r-'+k).value]));
+function visibleProfile(){
+ if(current)return current.profile;
+ const profile={...info.profile};
+ for(const [key,id] of Object.entries(route()))profile[key]=info.options[key][id]?.profile||[...info.profile[key].slice(0,4),'未就绪 / Offline','N/A'];
+ profile.ttft=profile.answer;
+ return profile;
+}
 const modelName=p=>p.slice(0,2).join(' · ');
 function topology(job){
  const draft=route(),frozen=job?.route||draft,active=new Set();
@@ -26,11 +33,14 @@ function topology(job){
   if(job.phase.startsWith('加载'))active.add(job.phase.split(' · ')[1]);
  }
  const dirty=Object.keys(draft).some(k=>draft[k]!==frozen[k]);
+ $('#flowMode').textContent=job?`${job.status==='running'?'运行中 · 冻结配置 / Frozen':'历史结果 / History'} · ${job.id.slice(0,6)}${dirty?' · 草稿不同 / Draft differs':''}`:'编排草稿 / Draft';
+ $('#draft').hidden=!job||job.status==='running';
  $('#live').textContent=job?`${states[job.status]} / ${job.status} · ${job.phase} ${dirty?'· 新配置待应用 / Pending':''}`:'待应用 / Pending';
  $('#topology').replaceChildren(...Object.entries({CPU:'CPU · i7-13700',UHD770:'iGPU · UHD 770',B70:'dGPU · Arc Pro B70'}).map(([device,name])=>{
   const box=el('div','','chip'),groups=new Map();box.append(el('h3',name));
   for(const [k,id] of Object.entries(frozen)){
-   const choice=info.options[k][id],p=job?job.profile[k]:choice.profile;
+   const choice=info.options[k][id],p=job?job.profile[k]:choice?.profile;
+   if(!p)continue;
    if((choice?.device||id.split(':').at(-1))!==device)continue;
    const title=`${modelName(p)} · ${p[4]}`;
    if(!groups.has(title))groups.set(title,[]);
@@ -46,14 +56,13 @@ function topology(job){
  }));
 }
 function describe(){
- for(const n of document.querySelectorAll('.probeResult'))n.textContent='';
- if(current?.kind==='probe'&&current.status!=='running'){
-  $('#runPanel').hidden=true;
-  $('#summary').textContent='';$('#rows').replaceChildren();$('tbody').replaceChildren();$('output').textContent='';
-  flow(online);flow(offline);current=null;$('#export').disabled=true;$('#history').selectedIndex=-1;
- }
  $('#save').textContent='保存自定义 / Save';
- topology(current?.status==='running'?current:null);
+ if(current?.status==='running'){topology(current);return}
+ for(const n of document.querySelectorAll('.probeResult'))n.textContent='';
+ $('#runPanel').hidden=true;
+ $('#summary').textContent='';$('#rows').replaceChildren();$('output').textContent='';
+ current=null;$('#export').disabled=true;$('#history').selectedIndex=-1;
+ flow(online);flow(offline);details(online);topology(null);
 }
 function preset(saved,hybrid=false){
  const values=Object.entries(info.choices).map(([k,v])=>[k,saved?saved[k]:v[hybrid?v.length-1:0]]);
@@ -103,6 +112,7 @@ function indexes(items,chosen){
 }
 function flow(list,nodes={},reuse=false){
  const net=list===online,steps=net?online.slice(0,-1):offline;
+ const profile=visibleProfile();
  const titles=net?['文本 / 语音|Text / ASR','日期规划|Plan','日程工具|Calendar','检索词|Terms','查询向量|Embedding','召回|Recall','重排|Rerank','回答引用|Answer']:
   ['文档解析|Parse','图像处理|OCR','检测|Detection','识别|Recognition','切块|Chunk','文档向量|Embedding','索引|FAISS','持久化|Persist'];
  let done=0,skip=0;
@@ -113,7 +123,15 @@ function flow(list,nodes={},reuse=false){
   const text=k==='asr'&&state==='skipped'&&nodes.plan&&nodes.plan.ts;
   if(state==='done'||text)done++;
   else if(state==='skipped')skip++;
-  node.append(el('strong',cn),el('small',en),el('em',text?'文本 · Text':`${states[state]} ${state}`));
+  node.dataset.stage=k;
+  const [name,precision,,,engine,hardware]=profile[k];
+  const device={'Intel Core i7-13700 CPU':'CPU','Intel UHD 770':'iGPU UHD 770','Intel Arc Pro B70':'B70'}[hardware]||hardware;
+  const runtime=engine.replace(/ \d+\.\d+\.\d+(\.\d+)?$/,'');
+  const meta=el('div','','stageMeta');
+  meta.append(el('span',name));
+  if(precision!=='—')meta.append(el('span',precision));
+  meta.append(el('span',runtime),el('b',device));
+  node.append(el('strong',cn),el('small',en),meta,el('em',text?'文本 · Text':`${states[state]} ${state}`));
   if(n?.ms!=null)node.lastChild.append(el('br',''),`${+n.ms.toFixed(2)} ms`);
   if(i<7){
    const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
@@ -130,8 +148,9 @@ function flow(list,nodes={},reuse=false){
 }
 function details(list,row){
  trace=row;
+ const profile=visibleProfile();
  $('tbody').replaceChildren(...list.map(k=>{
-  const n=row?.nodes[k],[model,precision,params,size,engine,hw]=(current?.profile||info.profile)[k];
+  const n=row?.nodes[k],[model,precision,params,size,engine,hw]=profile[k];
   const tr=el('tr','',n?.state);
   const rate=n?.rate==null?'N/A':`${n.rate} ${n.unit}/s\n${n.count} / ${n.ms/1000} s`;
   for(const x of [labels[k],`${model} · ${precision}\n${params} · ${size} GB`,`${engine}\n${hw}`,val(n?.ms),
@@ -230,7 +249,8 @@ async function start(kind,role,timed=false){
 }
 async function init(){
  $('nav').hidden=!report;busy(true);info=await post('session');token=sessionStorage.workspace=info.token;
- routes();indexes(info.indexes);flow(offline);flow(online);details(online);
+ routes();indexes(info.indexes);
+ $('#draft').onclick=describe;
  $('#pipeline').onclick=()=>start('pipeline');
  $('#refresh').onclick=async()=>{
   busy(true);$('#stop').disabled=true;$('#live').textContent='刷新 / Discovering';
@@ -266,10 +286,11 @@ const charts=[
  ['UHD 770','#ffd060',[],p=>p.pci==='0000:00:02.0',p=>p.percent],
  ['B70','#ff96d2',[10,3],p=>p.pci==='0000:03:00.0',p=>p.percent]
 ].map(([name,color,dash,filter,value],i)=>{
- const fig=el('figure',''),caption=el('figcaption',name),reading=el('strong',''),canvas=el('canvas','');
+ const fig=el('figure',''),caption=el('figcaption',''),legend=el('span',name),reading=el('strong',''),canvas=el('canvas','');
+ caption.append(legend);
  reading.style.color=color;caption.append(reading);fig.append(caption,canvas);$('#plots').append(fig);
  canvas.ariaLabel=name+' utilization %';
- return {name,color,dash,filter,value,canvas,reading,gap:i<2?500:2200};
+ return {name,color,dash,filter,value,canvas,reading,legend,group:['P','E'][i],gap:i<2?500:2200};
 });
 function surface(canvas,now){
  const w=canvas.clientWidth,h=canvas.clientHeight,dpr=window.devicePixelRatio||1;
@@ -282,11 +303,14 @@ function surface(canvas,now){
 function plots(){
  const {now,points}=windowData;
  const target=cursor??now;
- for(const {canvas,color,dash,value,filter,reading,gap} of charts){
+ for(const {canvas,color,dash,value,filter,reading,gap,legend,name,group} of charts){
   const {ctx,x,w}=surface(canvas,now),rows=points.filter(filter);
+  const max=group?rows.at(-1)?.[group].capacity:100;
+  legend.textContent=group?`${name} Σ · ${max?'0–'+max+'%':'N/A'}`:name+' · 0–100%';
+  if(!max){reading.textContent=rows.length?'N/A':'断流';continue}
   ctx.font='10px system-ui';ctx.fillStyle='#c1d7e9';
-  for(const v of [0,50,100]){
-   const y=49-.42*v;
+  for(const v of [0,max/2,max]){
+   const y=49-42*v/max;
    ctx.fillText(v,1,y+3);ctx.fillRect(29,y,w-34,.25);
   }
   ctx.fillText('−30s',29,66);ctx.fillText('−15s',x(now-15000)-10,66);ctx.fillText('0s',w-16,66);
@@ -294,13 +318,14 @@ function plots(){
   let prev,near;
   for(const p of rows){
    if(!near||Math.abs(p.ts-target)<Math.abs(near.ts-target))near=p;
-   if(value(p)==null){prev=null;continue}
-   const px=x(p.ts),y=49-.42*value(p);
+   if(value(p)==null||(group&&p[group].capacity!==max)){prev=null;continue}
+   const px=x(p.ts),y=49-42*value(p)/max;
    if(!prev||p.ts-prev.ts>gap)ctx.moveTo(px,y);else ctx.lineTo(px,y);
    prev=p;
   }
   ctx.stroke();
   reading.textContent=!near||Math.abs(target-near.ts)>gap?'断流':value(near)==null?'N/A':fmt(value(near))+'%';
+  if(group&&near&&near[group].capacity!==max)reading.textContent='N/A';
  }
  const {ctx,x}=surface($('#band'),now),active=[];
  const traces=[...new Set([current?.offline,trace].filter(Boolean))];
@@ -326,6 +351,7 @@ function resources({now,points}){
  windowData={now,points};if(cursor<now-30000)cursor=null;
  const last=filter=>points.findLast(p=>filter(p)&&now-p.ts<3500);
  const [cpu,,u,b]=charts.map(c=>last(c.filter)),ram=last(p=>p.source==='dram');
+ $('#totals').textContent=['P','E'].map(k=>`${k} Σ ${fmt(cpu?.[k].percent)}% / ${val(cpu?.[k].capacity)}%`).join(' · ');
  $('#sampleClock').textContent=cpu?`更新 ${clock(cpu.ts)} · 原始采样 / Live`:'CPU 断流 · No signal';
  $('#memory').replaceChildren(...[['内存 RAM',cpu?.ram_gb],['UHD 共享',u?.gb],['B70 VRAM',b?.gb]].map(([name,n])=>{
   const tile=el('div',name);tile.append(el('strong',fmt(n)+' GB'));return tile;

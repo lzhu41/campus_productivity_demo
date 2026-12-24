@@ -64,6 +64,11 @@ aside summary{color:#e6f2ff}aside h2{margin:0}#plots figure{margin:6px 0}#plots 
 @media(max-width:1200px){.chain{grid-template-columns:repeat(4,minmax(0,1fr))}.chain article:nth-child(4) svg{transform:rotate(90deg);left:calc(50% - 10px);top:calc(100% + 4px)}.chain article:nth-child(n+5){grid-row:2;grid-column:var(--reverse)}.chain article:nth-child(n+5) svg{transform:rotate(180deg);left:-20px}.task{grid-template-columns:1fr 1fr}.task .actions{grid-area:1/2;justify-self:end}}
 @media(max-width:980px){aside{position:relative;max-height:none;top:auto}main{display:flex;flex-direction:column}main>div{display:contents}header{order:-4}#overview{order:-3}aside{order:-2;width:100%}#flows{order:-1}#plots{display:grid;grid-template-columns:1fr 1fr;gap:8px}#plots figure{min-width:0}}
 @media(max-width:600px){#plots figcaption,#plots strong{font-size:13px}.chain{grid-template-columns:1fr;gap:16px}.chain article:nth-child(n){grid-row:auto;grid-column:auto;display:grid;grid-template-columns:1fr 1fr 1.1fr;align-items:center;min-height:45px;padding:5px}.chain article:nth-child(n) svg{transform:rotate(90deg);left:calc(50% - 10px);top:calc(100% + 3px)}.chain em{margin:0}#memory strong{font-size:14px}#flows h2{flex-wrap:wrap}}
+.chain article{justify-content:flex-start;overflow-wrap:anywhere}
+.stageMeta{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:12px;margin:7px 0;padding:7px 0;border-block:1px solid var(--line);width:100%;text-wrap:balance}
+.stageMeta span:first-child{font-weight:550}.stageMeta b,#flowMode{color:var(--accent);font-weight:600}
+.chain em{min-height:32px;margin:0}#plots figcaption{flex-wrap:wrap;gap:3px}
+@media(max-width:600px){.chain article:nth-child(n){grid-template-columns:1fr 1.6fr 1fr;gap:4px}.chain strong{grid-area:1/1;align-self:end}.chain small{grid-area:2/1;align-self:start}.stageMeta{grid-area:1/2/3/3;border:0;padding:3px;margin:0}.chain em{grid-area:1/3/3/4}#plots figcaption{flex-direction:column}}
 </style>
 <main><div>
 <header><h1>星舟 · 会议助手　<small>{{label}}</small></h1>
@@ -77,6 +82,7 @@ aside summary{color:#e6f2ff}aside h2{margin:0}#plots figure{margin:6px 0}#plots 
 <output></output>
 </section>
 <section id="flows">
+<div class="toolbar"><span id="flowMode"></span><button id="draft" hidden>返回草稿 / Draft</button></div>
 <div><h2>离线建库 / Offline <small id="offProgress"></small></h2><div class="chain" id="offline"></div></div>
 <div><h2>在线问答 / Online <small id="onProgress"></small></h2><div class="chain" id="online"></div></div>
 </section>
@@ -113,7 +119,7 @@ aside summary{color:#e6f2ff}aside h2{margin:0}#plots figure{margin:6px 0}#plots 
 <canvas id="band" aria-label="阶段时间轴"></canvas><span id="cursor"></span>
 <details><summary>频率与采样 / MHz · ms</summary><div id="freq"></div></details>
 <details><summary>内存与 PCIe 带宽 / GB/s</summary><div id="numbers"></div></details>
-<details><summary>逐核负载与频率 / Cores · MHz</summary><small>物理核 100% · SMT 取平均</small><div id="cores"></div></details>
+<details><summary>逐核负载与频率 / Cores · MHz</summary><div id="totals"></div><small>Σ 物理核合计 · 单核 100% · SMT 取平均</small><div id="cores"></div></details>
 <details><summary>不可用指标 / N/A</summary><small>DRAM：IMC 无读取权限或无样本。GPU：驱动未提供部分带宽计数器。UHD 共享内存不累加。断流处不补零。</small></details></aside></main>
 <script>const mode='{{mode}}',report={{report}},samples={{samples}};</script>
 <script src="/workbench.js"></script></html>

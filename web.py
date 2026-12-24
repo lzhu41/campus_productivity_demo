@@ -15,6 +15,18 @@ from catalog import Catalog
 from workbench import Workbench, profile
 
 
+def live_point(point):
+    """Convert group averages for the live API only; each core already averages SMT."""
+    if point.get("source") != "cpu":
+        return point
+    result = point.copy()
+    for kind in ("P", "E"):
+        values = [c["percent"] for c in point["cores"] if c["kind"] == kind]
+        total = round(sum(values), 2) if values and None not in values else None
+        result[kind] = dict(point[kind], percent=total, capacity=len(values)*100)
+    return result
+
+
 async def office(mode, config, operation):
     if mode == "demo":
         return await operation(Demo())
@@ -77,7 +89,7 @@ class Handler(BaseHTTPRequestHandler):
                     now = time.time_ns()//1000000
                     points = [json.loads(line) for line in f if line.endswith(b"\n")]
                 return self.send(200, json.dumps({"now": now, "points": [
-                    p for p in points if now-30000 <= p["ts"] <= now]}).encode())
+                    live_point(p) for p in points if now-30000 <= p["ts"] <= now]}).encode())
             except FileNotFoundError:
                 return self.send(503)
         self.send(404)
