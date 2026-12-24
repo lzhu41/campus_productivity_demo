@@ -1,13 +1,18 @@
-"""P1 operator process. Ownership is process-local; never adopt surviving containers."""
+"""P1 operator process. Start and stop this project's own model containers.
+
+A container is controlled only when its name, image, command, port, model mount and
+device all match this project's definition, so containers started by deploy.sh are
+recognized, a restarted broker loses nothing and foreign containers are never touched.
+"""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from datetime import datetime, timezone
 import http.client
 import json
 import os
 from pathlib import Path
 import re
-import secrets
 import socket
 import stat
 import struct
@@ -19,19 +24,22 @@ import affinity
 from deployment_config import validate_settings
 
 
-OVMS = "sha256:9b750a5cc0cf23190830bdfb6b5ad07997b6cb69a42bf8d2e774cbaaa1d1588f"
-VLLM = "vllm/vllm-openai-xpu:v0.35.0@sha256:93ce21e9347e3087b2292dda4b3e3a64aa9b40a1d2155f658d7c4263ea376e6f"
+OVMS_IMAGE = "openvino/model_server:2026.5.0-gpu"
+OVMS_ID = "sha256:9b750a5cc0cf23190830bdfb6b5ad07997b6cb69a42bf8d2e774cbaaa1d1588f"
+VLLM_ID = "sha256:93ce21e9347e3087b2292dda4b3e3a64aa9b40a1d2155f658d7c4263ea376e6f"
+VLLM = "vllm/vllm-openai-xpu:v0.35.0@" + VLLM_ID
 LLM = "Qwen3.6-35B-A3B-AWQ"
-ORIGINAL = "case1-b70-35-39127"
-LABEL = "campus.p1.owner"
+LABEL = "campus.p1.settings"
+# Seconds a running container may stay not ready before it is reported as a fault.
+LOAD_LIMIT = dict(B70=900, CPU=240, UHD770=240)
 ROLES = {
     "doc": ("embedding", "bge-large-zh-v1.5"),
-    "query": ("query", "bge-large-zh-v1.5"),
     "rerank": ("rerank", "bge-reranker-large"),
     "asr": ("whisper", "whisper-large-v3-turbo"),
     "det": ("det", "ppocrv5_det"),
     "rec": ("rec", "ppocrv5_rec"),
 }
+PORTS = dict(doc=39121, rerank=39123, asr=39124, det=39125, rec=39126)
 
 
 @dataclass(frozen=True)
@@ -41,16 +49,23 @@ class Unit:
     port: int
     folder: str
     model: str
-
-    @property
-    def name(self):
-        return f"campus-p1-{self.device.lower()}-{self.role}-{self.port}"
+    name: str
 
 
-UNITS = {f"{device}/{role}": Unit(device, role, base+i, folder, model)
-         for device, base in (("CPU", 39321), ("UHD770", 39421))
-         for i, (role, (folder, model)) in enumerate(ROLES.items())}
-UNITS["B70/llm"] = Unit("B70", "llm", 39327, LLM, LLM)
+def units(prefix="case1", offset=0):
+    """The deploy.sh layout. A different prefix and port offset isolate test containers."""
+    result = {}
+    for device, extra in (("CPU", 0), ("UHD770", 100)):
+        for role, (folder, model) in ROLES.items():
+            port = PORTS[role] + extra + offset
+            result[f"{device}/{role}"] = Unit(device, role, port, folder, model,
+                                             f"{prefix}-{role}-{port}")
+    port = 39127 + offset
+    result["B70/llm"] = Unit("B70", "llm", port, LLM, LLM, f"{prefix}-b70-35-{port}")
+    return result
+
+
+UNITS = units()
 
 
 class Refused(Exception):
@@ -67,12 +82,12 @@ def require(condition, message):
         raise Refused(message)
 
 
-def docker(*args):
+def docker(*args, timeout=15):
     # Explicit local daemon, no inherited Docker context, proxy config or shell.
     result = subprocess.run(
         ["/usr/bin/docker", "--host=unix:///var/run/docker.sock", *args],
         env={"PATH": "/usr/bin:/bin", "HOME": "/nonexistent", "LC_ALL": "C"},
-        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout)
     if result.returncode:
         if args[:2] == ("container", "inspect") and re.fullmatch(
                 r"Error(?: response from daemon)?: No such (?:object|container): "
@@ -83,39 +98,12 @@ def docker(*args):
 
 
 def inspect(name):
-    require(name == ORIGINAL or any(u.name == name for u in UNITS.values()), "Unknown unit")
-    if name == ORIGINAL:
-        return docker("container", "inspect", "--format", "{{.Name}}", name)
     raw = docker("container", "inspect", name)
     if raw is None:
         return None
     info, = json.loads(raw)
     require(info["Name"] == "/"+name, "Container name mismatch")
     return info
-
-
-def external_b70():
-    # Compare the complete deploy.sh invocation: no extra speculative or overriding flags.
-    fields = ('[{{json .Name}},{{json .State.Status}},{{json .Config.Image}},'
-              '{{json .Config.Entrypoint}},{{json .Config.Cmd}},'
-              '{{json (index .NetworkSettings.Ports "8000/tcp")}}]')
-    try:
-        raw = docker("container", "inspect", "--format", fields, ORIGINAL)
-        if not raw:
-            return None
-        name, status, image, entrypoint, cmd, ports = json.loads(raw)
-        if (name != "/"+ORIGINAL or status != "running" or image != VLLM
-                or entrypoint != ["vllm", "serve"]
-                or ports != [{"HostIp": "127.0.0.1", "HostPort": "39127"}]
-                or cmd != ["/model", "--served-model-name", LLM, "--max-model-len", "8192",
-                           "--max-num-seqs", "4", "--language-model-only", "--enforce-eager",
-                           "--gpu-memory-utilization", "0.88"]):
-            return None
-        settings = validate_settings("B70", dict(gpu_memory_utilization=.88, max_model_len=8192,
-                                                max_num_seqs=4, mtp=False, num_speculative_tokens=0))
-        return dict(settings=settings, verified=True)
-    except OPERATION_ERRORS:
-        return None
 
 
 def vacant(port):
@@ -145,22 +133,6 @@ def render(device):
         matches.append((node, st.st_gid, pci))
     require(len(matches) == 1, "Missing or ambiguous Intel device")
     return matches[0]
-
-
-def idle(pci):
-    """Require a positive runtime suspend and no open DRM clients, not just low load."""
-    cards = [p for p in (pci/"drm").glob("card*") if re.fullmatch(r"card\d+", p.name)]
-    require(len(cards) == 1, "Cannot verify B70 card")
-    debug = Path("/sys/kernel/debug/dri")/cards[0].name[4:]
-    for _ in range(10):
-        if (pci/"power/runtime_status").read_text().strip() == "suspended":
-            break
-        time.sleep(.5)
-    lines = (debug/"clients").read_text().strip().splitlines()
-    require(pci.name in (debug/"name").read_text() and len(lines) == 1
-            and lines[0].split()[:3] == ["command", "pid", "dev"]
-            and (pci/"power/runtime_status").read_text().strip() == "suspended",
-            "B70 idle not proven")
 
 
 def model_dir(root, unit):
@@ -207,15 +179,43 @@ def cpulist(text):
     return sorted(result)
 
 
+def command(unit, settings):
+    """Container arguments after the image, identical to deploy.sh."""
+    if unit.device == "B70":
+        args = ["/model", "--served-model-name", LLM]
+        for key in ("max_model_len", "max_num_seqs"):
+            args += ["--"+key.replace("_", "-"), str(settings[key])]
+        return args + ["--language-model-only", "--enforce-eager",
+                       "--gpu-memory-utilization", str(settings["gpu_memory_utilization"])]
+    args = ["--model_path", "/model", "--model_name", unit.model]
+    if unit.role in ("det", "rec"):
+        args += ["--target_device", "CPU" if unit.device == "CPU" else "GPU"]
+    return args + ["--rest_port", "8000", "--rest_workers", "4"]
+
+
+def launch_settings(unit, info):
+    """Read the effective settings back from a running or exited container."""
+    if unit.device == "B70":
+        cmd = info["Config"]["Cmd"]
+        value = lambda flag: cmd[cmd.index(flag)+1]
+        return validate_settings("B70", dict(
+            gpu_memory_utilization=float(value("--gpu-memory-utilization")),
+            max_model_len=int(value("--max-model-len")), max_num_seqs=int(value("--max-num-seqs")),
+            mtp=False, num_speculative_tokens=0))
+    if unit.device != "CPU":
+        return {}
+    saved = (info["Config"].get("Labels") or {}).get(LABEL)
+    return validate_settings("CPU", json.loads(saved)) if saved else {"mode": "auto"}
+
+
 def verify(info, cpus):
     state = info["State"]
     require(state["Status"] == "running" and state["Pid"] > 0, "Container not running")
     if cpus:
         status = Path(f"/proc/{int(state['Pid'])}/status").read_text()
         allowed = re.search(r"^Cpus_allowed_list:\s*(\S+)", status, re.M)
-        require(allowed and cpulist(allowed[1]) == cpus
-                and cpulist(info["HostConfig"]["CpusetCpus"]) == cpus
-                and affinity.verify(state["Pid"], cpus), "CPU binding mismatch")
+        require(allowed and cpulist(allowed[1]) == cpus and affinity.verify(state["Pid"], cpus),
+                "CPU binding mismatch")
 
 
 def ready(unit):
@@ -241,151 +241,181 @@ def ready(unit):
         return False
 
 
-@dataclass
-class Owned:
-    cid: str
-    token: str
-    settings: dict
-    cpus: list
-    start_ms: float | None = None
+def age(info):
+    stamp = info["State"]["StartedAt"][:19]
+    started = datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc)-started).total_seconds()
+
+
+def gpu_free(node, own):
+    """Refuse to start while another running container already maps this GPU."""
+    ids = (docker("ps", "-q", "--no-trunc") or "").split()
+    for cid in ids:
+        raw = docker("container", "inspect", "--format",
+                     "{{.Name}} {{json .HostConfig.Devices}}", cid)
+        if raw is None:
+            continue
+        name, devices = raw.split(" ", 1)
+        if name == "/"+own:
+            continue
+        require(not any(d["PathOnHost"] == str(node) for d in json.loads(devices) or []),
+                "GPU in use by another container")
 
 
 class Broker:
-    def __init__(self, weights, allow_b70=False):
+    def __init__(self, weights, allow_b70=False, prefix="case1", offset=0):
         self.root = weights.resolve(strict=True)
         self.allow_b70 = allow_b70
-        self.owned = {}
+        self.units = units(prefix, offset)
         self.mutation = threading.Lock()
-        self.locks = {unit: threading.Lock() for unit in UNITS.values()}
+        self.locks = {unit: threading.Lock() for unit in self.units.values()}
+        self.start_ms = {}
 
-    def current(self, unit):
-        info = inspect(unit.name)
-        owned = self.owned.get(unit)
-        if info is None:
-            self.owned.pop(unit, None)
-            return None
-        require(owned and info["Id"] == owned.cid
-                and info["Config"]["Labels"].get(LABEL) == owned.token, "Unit not owned")
-        return info
+    def folder(self, unit):
+        return (self.root/"uhd" if unit.device == "UHD770" else self.root)/unit.folder
 
-    def available(self, unit, replacing=False):
+    def matches(self, unit, info):
+        try:
+            host = info["HostConfig"]
+            mounts = [m for m in info["Mounts"] if m["Destination"] == "/model"]
+            devices = [d["PathOnHost"] for d in host.get("Devices") or []]
+            expected = [] if unit.device == "CPU" else [str(render(unit.device)[0])]
+            return (info["Image"] == (VLLM_ID if unit.device == "B70" else OVMS_ID)
+                    and info["Config"]["Cmd"] == command(unit, launch_settings(unit, info))
+                    and host["PortBindings"] == {"8000/tcp": [{"HostIp": "127.0.0.1",
+                                                              "HostPort": str(unit.port)}]}
+                    and len(mounts) == 1 and mounts[0]["Source"] == str(self.folder(unit))
+                    and mounts[0]["RW"] is False and devices == expected)
+        except (Refused, *LOCAL_ERRORS):
+            return False
+
+    def startable(self, unit):
         if unit.device == "B70":
             require(self.allow_b70, "B70 disabled by operator")
-            require(inspect(ORIGINAL) is None, "Shared B70 container present")
-            vacant(39127)
-        if not replacing:
-            vacant(unit.port)
+            gpu_free(render("B70")[0], unit.name)
+        model_dir(self.root, unit)
 
     def prepare(self, unit, settings):
         folder = model_dir(self.root, unit)
-        token = secrets.token_hex(24)
-        args = ["create", "--pull=never", "--name", unit.name, "--label", f"{LABEL}={token}",
+        args = ["create", "--pull=never", "--name", unit.name,
+                "--label", LABEL+"="+json.dumps(settings, separators=(",", ":")),
                 "--user", f"{os.getuid()}:{os.getgid()}", "--cap-drop=ALL",
                 "--security-opt=no-new-privileges", "-p", f"127.0.0.1:{unit.port}:8000",
-                "--mount", f"type=bind,src={folder},dst=/model,readonly,bind-recursive=disabled"]
-        cpus = []
+                "--mount", f"type=bind,src={folder},dst=/model,readonly"]
         if unit.device == "CPU":
-            cpus = sorted(affinity.resolve(settings))
-            require(cpus and all(type(n) is int and n >= 0 for n in cpus), "Invalid affinity")
-            args += ["--cpuset-cpus", ",".join(map(str, cpus))]
+            if settings != {"mode": "auto"}:
+                cpus = sorted(affinity.resolve(settings))
+                require(cpus and all(type(n) is int and n >= 0 for n in cpus), "Invalid affinity")
+                args += ["--cpuset-cpus", ",".join(map(str, cpus))]
         else:
             node, gid, _ = render(unit.device)
             args += ["--device", str(node), "--group-add", str(gid)]
         if unit.device == "B70":
             args += ["--shm-size", "2g", "-e", "HOME=/tmp", "-e", "HF_HUB_OFFLINE=1",
-                     "-e", "VLLM_NO_USAGE_STATS=1", VLLM, "/model", "--served-model-name", LLM,
-                     "--language-model-only", "--enforce-eager"]
-            for key in ("max_model_len", "max_num_seqs", "gpu_memory_utilization"):
-                args += ["--"+key.replace("_", "-"), str(settings[key])]
+                     "-e", "VLLM_NO_USAGE_STATS=1", VLLM]
         else:
-            args += [OVMS, "--model_path", "/model", "--model_name", unit.model,
-                     "--rest_port", "8000", "--rest_workers", "4"]
-            if unit.role in ("det", "rec"):
-                args += ["--target_device", "CPU" if cpus else "GPU"]
-        return args, Owned("", token, settings, cpus)
+            args.append(OVMS_IMAGE)
+        return args + command(unit, settings)
+
+    def current(self, unit):
+        info = inspect(unit.name)
+        require(info is None or self.matches(unit, info), "Container differs from project definition")
+        return info
 
     def remove(self, unit):
-        if self.current(unit) is not None:
-            docker("rm", "-f", self.owned[unit].cid)
-            require(self.current(unit) is None, "Removal not verified")
-        vacant(unit.port)
-
-    def launch(self, unit, args, record):
-        begin = time.monotonic()
-        self.available(unit)
-        if unit.device == "B70":
-            idle(render("B70")[2])
-        record.cid = docker(*args)
-        require(re.fullmatch("[a-f0-9]{64}", record.cid), "Invalid container identity")
-        self.owned[unit] = record
+        info = self.current(unit)
+        require(info, "No container")
+        cid = info["Id"]
+        if info["State"]["Status"] == "running":
+            docker("stop", "-t", "30", cid, timeout=60)
+        # deploy.sh containers use --rm and may already be disappearing.
         try:
-            require(self.current(unit), "Created unit missing")
-            if unit.device == "B70":
-                idle(render("B70")[2])
-                self.available(unit)
-            docker("start", record.cid)
-            while time.monotonic()-begin < (145 if unit.device == "B70" else 75):
-                verify(self.current(unit), record.cpus)
-                if ready(unit):
-                    verify(self.current(unit), record.cpus)
-                    record.start_ms = round((time.monotonic()-begin)*1000, 3)
-                    return
-                time.sleep(1)
-            raise Refused("Model readiness timed out")
+            docker("rm", "-f", cid)
+        except Refused:
+            pass
+        for _ in range(40):
+            if inspect(unit.name) is None:
+                break
+            time.sleep(.5)
+        require(inspect(unit.name) is None, "Removal not verified")
+        self.start_ms.pop(unit, None)
+
+    def launch(self, unit, settings):
+        args = self.prepare(unit, settings)
+        vacant(unit.port)
+        cid = docker(*args)
+        require(re.fullmatch("[a-f0-9]{64}", cid), "Invalid container identity")
+        try:
+            docker("start", cid, timeout=60)
         except OPERATION_ERRORS:
-            self.remove(unit)
+            docker("rm", "-f", cid)
             raise
 
     def change(self, unit, action, settings):
-        info = self.current(unit)
         if action == "stop":
-            require(info, "No owned unit")
             self.remove(unit)
             return
-        require(not info or action == "apply", "Already started")
-        self.available(unit, replacing=bool(info))
-        prepared = self.prepare(unit, settings)
-        previous = self.owned.get(unit)
-        if previous:
+        info = self.current(unit)
+        running = bool(info) and info["State"]["Status"] == "running"
+        require(action == "apply" or not running, "Already started")
+        self.startable(unit)
+        previous = launch_settings(unit, info) if running else None
+        if info:
             self.remove(unit)
         try:
-            self.launch(unit, *prepared)
+            self.launch(unit, settings)
         except OPERATION_ERRORS:
-            if previous and info["State"]["Status"] == "running":
-                try:
-                    self.launch(unit, *self.prepare(unit, previous.settings))
-                except OPERATION_ERRORS:
-                    raise Refused("Apply and rollback failed; operator check required") from None
-                raise Refused("Apply failed; previous settings restored") from None
-            raise
+            if previous is None:
+                raise
+            try:
+                self.launch(unit, previous)
+            except OPERATION_ERRORS:
+                raise Refused("Apply and rollback failed; operator check required") from None
+            raise Refused("Apply failed; previous settings restored") from None
 
     def status(self, unit):
-        item = dict(state="loading", enabled=False, reason="", settings=None, cpus=[],
+        item = dict(state="loading", enabled=False, foreign=False, reason="", settings=None, cpus=[],
                     verified=False, instance=None, start_ms=None)
         lock = self.locks[unit]
         if not lock.acquire(False):
             return item
         try:
-            info = self.current(unit)
+            info = inspect(unit.name)
             if info is None:
                 item["state"] = "stopped"
-                self.available(unit)
-                model_dir(self.root, unit)
-                if unit.device != "CPU":
-                    render(unit.device)
+                try:
+                    vacant(unit.port)
+                except Refused:
+                    item.update(foreign=True, reason="端口被其他进程占用 / Port in use")
+                    return item
+                self.startable(unit)
+                item["enabled"] = True
+                return item
+            if not self.matches(unit, info):
+                item.update(state="fault", foreign=True,
+                            reason="同名容器与本项目配置不一致，不接管 / Unrecognized container")
+                return item
+            item.update(state="fault", enabled=True, settings=launch_settings(unit, info))
+            if info["State"]["Status"] != "running":
+                item["reason"] = f"容器已退出 / Exited ({info['State'].get('ExitCode')})"
+                return item
+            cpus = cpulist(info["HostConfig"]["CpusetCpus"]) if info["HostConfig"]["CpusetCpus"] else []
+            verify(info, cpus)
+            item["cpus"] = cpus
+            if ready(unit):
+                cid = info["Id"]
+                require(inspect(unit.name)["Id"] == cid, "Container replaced")
+                if age(info) < LOAD_LIMIT[unit.device]:
+                    self.start_ms.setdefault(unit, (cid, round(age(info)*1000)))
+                seen = self.start_ms.get(unit)
+                item.update(state="online", verified=True, instance=cid,
+                            start_ms=seen[1] if seen and seen[0] == cid else None)
+            elif age(info) < LOAD_LIMIT[unit.device]:
+                item["state"] = "loading"
             else:
-                record = self.owned[unit]
-                item.update(state="fault", enabled=True)
-                verify(info, record.cpus)
-                require(record.start_ms is not None and ready(unit), "Readiness not verified")
-                verify(self.current(unit), record.cpus)
-                item.update(state="online", verified=True, settings=record.settings, cpus=record.cpus,
-                            instance=record.cid, start_ms=record.start_ms)
-            item["enabled"] = True
+                item["reason"] = "模型未就绪 / Not ready"
         except OPERATION_ERRORS as exc:
-            if item["state"] == "loading":
-                item["state"] = "fault"
-            item["reason"] = str(exc) if isinstance(exc, Refused) else "Unit unavailable"
+            item.update(state="fault", reason=str(exc) if isinstance(exc, Refused) else "Unit unavailable")
         finally:
             lock.release()
         return item
@@ -393,16 +423,13 @@ class Broker:
     def request(self, data):
         try:
             if data == {"action": "list"}:
-                with ThreadPoolExecutor(max_workers=7) as pool:
-                    external = pool.submit(external_b70)
-                    items = dict(zip(UNITS, pool.map(self.status, UNITS.values())))
-                    if profile := external.result():
-                        items["external_b70"] = profile
-                    return dict(ok=True, items=items)
+                with ThreadPoolExecutor(max_workers=6) as pool:
+                    return dict(ok=True, items=dict(zip(self.units,
+                                                       pool.map(self.status, self.units.values()))))
             require(isinstance(data, dict) and data.keys() == {"action", "id", "confirm", "settings"}
                     and data["action"] in ("start", "stop", "apply") and data["confirm"] is True
-                    and isinstance(data["id"], str) and data["id"] in UNITS, "Invalid request")
-            unit = UNITS[data["id"]]
+                    and isinstance(data["id"], str) and data["id"] in self.units, "Invalid request")
+            unit = self.units[data["id"]]
             settings = validate_settings(unit.device, data["settings"])
             require(self.mutation.acquire(False), "Broker busy")
             try:
@@ -410,7 +437,8 @@ class Broker:
                     self.change(unit, data["action"], settings)
             finally:
                 self.mutation.release()
-            return dict(ok=True, message="Operation verified")
+            return dict(ok=True, message="已停止 / Stopped" if data["action"] == "stop"
+                        else "已启动，模型加载中 / Started, loading")
         except Refused as exc:
             return dict(ok=False, error=str(exc))
         except LOCAL_ERRORS:
@@ -465,5 +493,7 @@ if __name__ == "__main__":
     parser.add_argument("--socket", required=True, type=Path)
     parser.add_argument("--weights", required=True, type=Path)
     parser.add_argument("--allow-b70", action="store_true")
+    parser.add_argument("--prefix", default="case1", choices=("case1", "case1test"))
+    parser.add_argument("--port-offset", type=int, default=0)
     args = parser.parse_args()
-    serve(args.socket, Broker(args.weights, args.allow_b70))
+    serve(args.socket, Broker(args.weights, args.allow_b70, args.prefix, args.port_offset))

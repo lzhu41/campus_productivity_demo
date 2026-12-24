@@ -22,7 +22,9 @@
 
 **实时负载**：四条折线共用最近 30 秒时轴，悬停对齐原始点与阶段轨。实时接口按物理核求和：每个 P 核先平均其 SMT 线程，再分别合计 P 和 E。每核 100%，上限随物理核数变化；i7-13700 的 P、E 各为 0–800%，两块 GPU 各为 0–100%。缺任一物理核样本时该组留空。原始日志与历史报告仍保留原组均值。内存卡区分系统、共享核显与独立显存。展开可看频率、实际采样间隔、带宽、逐核明细与 N/A 原因。
 
-**常驻服务**：只探测配置允许的 P1 loopback 推理路由，展示脱敏路径与探测时间。OVMS/vLLM 状态来自就绪接口加模型元数据，不扫描其他项目。P1 使用 Docker loopback 端口发布，准备记录绑定 Linux 监听 socket inode；无法辨识实例则拒绝执行。若改用保持监听的反向代理，必须改供真实实例代际标记。原有 12 个 OVMS 和 1 个 B70 vLLM 是外部共享服务，不接管、不停止。外部服务的 Stop 禁用与当前是否空闲无关。需独立配置时，先通过 SSH 操作者入口选同一模型的「托管」项，应用并确认，再在图里显式选择该实例；基线始终指向共享端点。原生服务身份绑定子进程，受管容器还需匹配代理的实例身份。页面不提供推理凭据。
+**模型服务表**：一个「模型 × 精度 × 框架 × 设备」就是一个服务，按角色分组，CPU、UHD 770、B70 各一列，状态和启动 / 停止按钮在格内。点状态查看 URL、预热、快测和定时基准。BGE-large 的文档与查询编码在同设备共用一个端点。
+
+**启停**：输入管理密码解锁本浏览器工作区后即可启停，「锁定」立即收回。未解锁时只能查看、预热和测试。停止会影响所有正在使用该模型的人，页面会要求确认。页面是明文 HTTP，密码只用于防误操作，仅限受信内网。
 
 「测速 / Test」只调用该行模型，不使用上传资料。服务检查和原生子进程冷加载单列；预热 1 次后测量 3 次，P50/P95 取热样本最近秩，吞吐按热样本合计工作量除以合计调用时长（含本机传输），不含冷加载。LLM 单测均用独立流式提示，TTFT 为热样本平均，TPS 包括首字等待。OCR 用固定张量，ASR 使用部署方专备 `synthetic.wav`（16 kHz、单声道、43,208 帧）；这些是功能短测，不是基准报告。修改选择会清空行内旧结果，历史记录仍保留当时的模型与设备。
 
@@ -38,68 +40,39 @@
 
 仅用于受信环境和授权的非敏感材料。没有账户认证或内置 TLS；会话标识存在标签页 sessionStorage，勿分享、复制标签页或导出敏感结果。服务器只接受本会话索引 ID，按会话独立落盘，最多 64 个会话、各 4 个索引；离线、在线、单测各保留 8 条历史。闲置两小时后在下一次会话访问时回收，重启后不可复用，异常退出可能遗留临时目录。不要将工作区指向任何真实资料库。旧 `/ask` 和整链路入口已移除。
 
-### SSH 操作者入口（仅 Linux P1）
+### 启停权限与容器代理
 
-共享页没有启停权限。受保护的管理入口和共享页共用同一个服务注册表、工作槽和实例租约，但不共享浏览器会话。启动 `web.py` 时加 `--operator-socket "$PWD/../private/campus-operator.sock"`（传入前先用 `realpath -m` 规范化为绝对路径）。父目录必须由当前用户独占，socket 不得已存在。管理监听仅接受同 UID 的 Unix 对端，所有写操作校验本地 Host、Origin 和自定义请求头。未启用该选项时无管理入口。不使用网页口令、sudo、Docker socket 或任意宿主命令。
-
-有 P1 SSH 授权的操作者可在可信、单用户电脑执行以下命令，保持终端开启，再打开 `http://127.0.0.1:18837/`（不能用 `localhost`）。不要把本地端口暴露到 LAN。若使用跳板机，其 SSH 账户也必须是获授权的受信账户。
-
-```bash
-ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:18837:/home/intel/lingyun/e2e_demo_for_solution/campus_productivity/private/campus-operator.sock intel@P1
-```
-
-如 P1 登录密钥仅在跳板机，先登录跳板机，在其私有目录下转发 Unix socket（文件名须未占用），再在本地开启第二跳：
-
-```bash
-# On the jump host
-ssh -N -o ExitOnForwardFailure=yes -L /home/intel/lingyun/e2e_demo_for_solution/campus_productivity/private/campus-relay.sock:/home/intel/lingyun/e2e_demo_for_solution/campus_productivity/private/campus-operator.sock intel@P1
-# On the local computer
-ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:18837:/home/intel/lingyun/e2e_demo_for_solution/campus_productivity/private/campus-relay.sock intel@JUMP
-```
-
-操作者可启动或停止本工作台托管的原生实例。服务同一时间仅允许一个重操作，测试、预热和执行期间拒绝停止；不会终止外部共享实例。托管实例最多 4 个，空闲约 30 分钟后释放，停止会核实进程退出和端口释放；显存/内存的全机使用量受其他程序影响，并非释放凭据。页面“占用”仅反映本工作台的使用。服务预热、链路预热及试跑合计限每分钟每会话 10 次、工作台 20 次。退出 SSH 隧道会关闭管理访问，不会重启服务。若异常退出留下 socket，先确认对应服务已退出且无人使用，再由操作者清理该单个残留文件。
-
-### 独立托管与启动配置
-
-**逻辑服务与物理实例**：`/services` 的 `services` 数组按模型（含版本）、精度、框架版本和物理设备分组。每组的 `instances` 才是物理实例清单。组内任一实例在线不意味着所有角色都可用；图中按角色、实际状态和选定实例校验。详情保留各自的 URL、权限、运行/预热状态和核映射。托管槽位未启动不计为已加载，逻辑分组也不会释放已有容器。
-
-P1 上 `BAAI/bge-large-zh-v1.5` INT8 OVMS 的文档与查询在同设备默认共用一个端点：CPU `39121`、UHD `39221`。仅对已适配部署、相同 IR 和 tokenizer、启用归一化的组合合并路由。文档按原批量编码，查询在客户端加一次检索前缀。旧外部查询 `39122`、`39222` 仍为独立、仅查询的兼容项。不同设备不合并，选定实例离线时不切换到其他实例。
-
-独立 CPU/UHD 托管编码器 `39321`、`39421` 同时支持两个角色。高级详情允许另选独立查询实例、单独分配 CPU；启动或应用新容器必须由操作者显式确认独立实例。重复启动同一在线实例或重复应用相同参数直接复用。单服务预热按物理实例记账；离线和在线整链路仍须分别预热。历史导出在 `deployment` 中保留实际物理 ID、逻辑组合、角色及脱敏 URL；旧记录不回写。
-
-当前新版的 P1 私有入口为 `campus-logical.sock`，跳板机对应 `campus-controls-relay.sock`。旧会话保留原历史。授权操作者在可信单用户终端执行以下命令，再访问 `http://127.0.0.1:18839/`：
-
-```bash
-ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:18839:/home/intel/lingyun/e2e_demo_for_solution/campus_productivity/private/campus-controls-relay.sock intel@JUMP
-```
-
-代理仅承认本次进程创建且 ID、标签匹配的实例。维护前先显式停止空闲托管容器，重启代理不会接管残留容器。旧会话继续使用原后端、原索引和历史，页面顶部可另开新版空工作区。
-
-共享页可核对状态、生成 JSON 草稿，不可更改主机。`applied:false` 表示尚未应用；导出不包含目录、镜像凭据、任意命令或自由填写的端点。只有 SSH 操作者可以明确确认启停和应用；应用不是热更新，成功或回滚后都要根据实例身份重新预热。切勿把代理 socket、容器引擎或 SSH 管理面映射到公网。服务探测刷新不覆盖用户尚未提交的草稿。
-
-| 选项 | 限制与生效范围 |
-|---|---|
-| CPU | 系统自动、物理核总数、P/E 分配；使用进程可用的物理拓扑，同核心的可用 SMT 线程一起选择。不能可靠识别 P/E 时禁止分配 P/E。托管原生进程在模型加载前绑定；托管 OVMS 由容器 cpuset 限制。仅在实际核验后展示生效的逻辑 CPU。 |
-| B70 vLLM | 独立启动配置白名单：显存比例 0.50–0.90，上下文 2048/4096/8192，最大并行序列 1–4。这是本项目的保守范围，不是模型理论上限，也不保证所有组合都能装入显存。只显示已核对的当前参数。 |
-| MTP | Qwen3.6-35B-A3B-AWQ 权重含 MTP 层，不等于 vLLM v0.35.0 XPU 已可用。此部署未验证该组合，MTP 固定关闭、推测 token 固定 0；服务端拒绝开启，不静默降级。 |
-
-容器代理与 Web 分进程。由获授权的主机操作者在项目 `app` 目录启动代理，Web 仅通过 `--broker-socket` 指向同一私有 socket；不提供该选项则不注册容器托管项。固定端口只绑定 P1 的 `127.0.0.1`：CPU 39321–39326、UHD 39421–39426、B70 39327。仅使用已核实的本地镜像和已配置的只读权重，不从页面接收镜像、文件路径、端口或设备节点。
+Web 进程不直接操作 Docker。由获授权的主机操作者启动容器代理，Web 通过 `--broker-socket` 指向同一私有 socket。代理只控制本项目的 11 个容器（`deploy.sh` 的名称和端口：CPU 39121、39123–39126，UHD 770 39221、39223–39226，B70 39127）。名称、镜像、命令行、端口、模型挂载和设备全部一致才认作本项目容器，因此 `deploy.sh` 启动的实例可直接停止，代理重启后仍可控制；同名但不一致的容器不接管。页面不接收镜像、路径、端口或设备节点。
 
 ```bash
 SOCK="$(realpath ../private)/campus-managed.sock"
-../.venv/bin/python container_broker.py --socket "$SOCK" --weights "$(realpath ../models)"
+../.venv/bin/python container_broker.py --socket "$SOCK" --weights "$(realpath ../models)" --allow-b70
+umask 077; printf '%s\n' '自行设定的管理密码' > ../private/admin.pw
+../.venv/bin/python web.py --mode external --config p1.local.toml --weights ../models --uhd-port-offset 100 \
+  --broker-socket "$SOCK" --admin-password-file "$(realpath ../private/admin.pw)"
 ```
 
-默认不给予 B70 独立启动许可；即使有 SSH 操作者身份也不允许抢占现有显卡。需要管理员先协调维护窗口、确认共享实例已退出并独占资源，再显式启用代理的 `--allow-b70`。不能证明空闲时拒绝启动。不可通过工作台迁移、停止、重配原有外部实例。`--retain-previous` 用于从 P1 旧工作台 48839 平滑切换，保留旧进程与会话至过期；旧会话可读原历史，使用托管容器时需另开新会话。新会话使用独立目录。
+不加 `--allow-b70` 时 B70 只能停止、不能启动。启动 B70 前代理确认没有其他运行中的容器占用该显卡。启动请求立即返回，页面显示「加载中」直到模型就绪；大模型需数分钟。容器退出显示「故障」，可再次启动或停止清理。同一时间只执行一个启停操作，任务、测试和预热期间拒绝启停。`--prefix case1test --port-offset 1000` 用于隔离验证启停，不触碰正式容器。
+
+原生 OpenVINO 服务由 Web 进程托管，使用同一管理密码；空闲约 30 分钟后释放。SSH 操作者入口（`--operator-socket`，仅 Linux，同 UID）保留，无需密码：
+
+```bash
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:18837:/path/to/private/campus-operator.sock intel@P1
+```
+
+| 选项 | 限制与生效范围 |
+|---|---|
+| CPU | 系统自动、物理核总数、P/E 分配；同核心的 SMT 线程一起选择。应用会重启该服务。 |
+| B70 vLLM | 显存比例 0.50–0.90，上下文 2048/4096/8192，并行序列 1–4。应用会重启该服务。 |
+| MTP | 此部署未验证，固定关闭，服务端拒绝开启。 |
 
 ### 双设备部署与 CLI
 
-先按下文启动 CPU 服务与 B70，确认配置中的 OVMS 使用 `127.0.0.1` 和显式端口。核对 PCI、render 节点和设备全名后，在 `../models/uhd/` 下分别放置 `embedding/query/rerank/whisper/det/rec` 六份同名独立模型副本，不能与基线共用可写图目录。下列每个服务单独前台运行，使用已核实的核显节点：
+先按下文启动 CPU 服务与 B70，确认配置中的 OVMS 使用 `127.0.0.1` 和显式端口。核对 PCI、render 节点和设备全名后，在 `../models/uhd/` 下分别放置 `embedding/query/rerank/whisper/det/rec` 同名独立模型副本，不能与基线共用可写图目录。下列每个服务单独前台运行，使用已核实的核显节点：
 
 ```bash
 export RENDER_NODE=/dev/dri/by-path/pci-0000:00:02.0-render
 bash deploy.sh doc ../models/uhd/embedding 39221 UHD770
-bash deploy.sh query ../models/uhd/query 39222 UHD770
 bash deploy.sh rerank ../models/uhd/rerank 39223 UHD770
 bash deploy.sh asr ../models/uhd/whisper 39224 UHD770
 bash deploy.sh det ../models/uhd/det 39225 UHD770
@@ -135,14 +108,13 @@ Linux Docker 部署，每条命令分别在一个终端前台运行，只发布�
 
 ```sh
 bash deploy.sh doc ../models/embedding 39121 CPU
-bash deploy.sh query ../models/query 39122 CPU
 bash deploy.sh rerank ../models/rerank 39123 CPU
 bash deploy.sh asr ../models/whisper 39124 CPU
 bash deploy.sh det ../models/det 39125 CPU
 bash deploy.sh rec ../models/rec 39126 CPU
 ```
 
-- 文档与查询：同一 BGE-large-zh-v1.5 IR，包括 tokenizer、config 和模型，CLS、归一化。`/v3/embeddings`。
+- 文档与查询：同一 BGE-large-zh-v1.5 IR，CLS、归一化，`/v3/embeddings`。两者共用文档端点；`query/` 目录仍保留，用于核对两份权重一致，`[query].url` 填文档端口加 1，无需启动服务。
 - 精排：`/v3/rerank`。默认 `bge-reranker-large`；使用 `RERANK_MODEL=bge-reranker-base` 或 `bge-reranker-v2-m3` 时须同时换对应 IR 和客户端模型名，不会自动替换。原生 GenAI 与 OVMS 的数据不可合并。
 - ASR：`/v3/audio/transcriptions`，传 `model,file`，返回 `text`。可从已授权 Whisper large v3 turbo 权重用 `optimum-cli export openvino -m "$WHISPER" --task automatic-speech-recognition-with-past --weight-format fp16 ../models/whisper` 导出。
 - OCR：安装 `requirements-ocr.txt`，模型目录含 `1/model.xml` 和 `.bin`。在 `[ocr]` 填写 `det` 和 `rec` 完整 URL（路径分别为 `/v2/models/ppocrv5_det/infer`、`/v2/models/ppocrv5_rec/infer`），`charset` 指向识别模型对应的 `inference.yml`。适配 PP-OCRv5 mobile FP32 KServe 二进制接口，输入 `x`，输出 `fetch_name_0`，检测 960×736、识别 48×320、批量 1。客户端执行水平框裁剪与 CTC 解码，非复杂版面解析器。

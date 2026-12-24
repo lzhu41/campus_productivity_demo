@@ -13,27 +13,22 @@ except ModuleNotFoundError:
 
 @unittest.skipUnless(sync_playwright, "optional Playwright browser test")
 class OcrUi(unittest.TestCase):
-    def test_logical_instances_and_saved_bindings(self):
+    def test_one_row_per_model_unlock_and_start_stop(self):
         profiles = profile("demo", {})
-        model = ["Embedding v2", "FP16", "-", 1, "OVMS", "CPU"]
-        group = dict(id="embedding-v2", model=model[0], precision=model[1], framework=model[4],
-                     device="CPU", state="online", busy=False, roles=["doc", "query_embedding"])
-        instances = []
-        options = {k: {} for k in group["roles"]}
-        for i, choice in enumerate(("CPU", "legacy:CPU", "owned:CPU", "extra:CPU")):
-            roles = group["roles"] if i % 2 == 0 else ["query_embedding"]
-            row = dict(group, id=f"physical-{i}", name=f"Instance {i}", logical_id=group["id"],
-                       choice=choice, roles=roles, owned=i >= 2, managed=i >= 2, node="P1",
-                       url=f"http://127.0.0.1:{8000+i}", reason="Operator" if i >= 2 else "Shared",
-                       state="stopped" if i == 3 else "online")
-            if i == 3:
-                row["defaults"] = {"mode": "auto"}
-            instances.append(row)
-            for role in roles:
-                options[role][choice] = dict(device="CPU", model=True, profile=model, state="ready")
-        group["instances"] = instances
+        options = {"doc": {}, "query_embedding": {}}
+        services = []
+        for device, name in (("CPU", "CPU"), ("UHD770", "Intel UHD 770")):
+            model = ["BAAI/bge", "INT8", "-", 1, "OVMS", name]
+            for role in options:
+                options[role][device] = dict(device=device, profile=model, model=True, state="ready")
+            services.append(dict(id=f"{device}/OVMS/embedding", name=f"{device}/OVMS/embedding",
+                                 device=device, choice=device, model=model[0], precision="INT8",
+                                 framework="OVMS", roles=list(options), node="P1", state="online",
+                                 managed=True, warmed=False, busy=False, reason="",
+                                 url="http://127.0.0.1:39121/v3/embeddings"))
         session = dict(profile=profiles, options=options, inventory={}, token="fixture", limit=4,
-                       choices={k: ["CPU"] for k in options}, jobs=[], indexes={}, index_models={})
+                       choices={k: ["CPU"] for k in options}, jobs=[], indexes={}, index_models={},
+                       admin=False)
         html = Path("index.html").read_text("utf8").replace("{{mode}}", "external")
         html = html.replace("{{report}}", "false").replace("{{samples}}", "false")
         with sync_playwright() as pw:
@@ -46,7 +41,8 @@ class OcrUi(unittest.TestCase):
             page.route("**/session", lambda r: r.fulfill(json=session))
             page.route("**/topology", lambda r: r.fulfill(json=dict(total=4, p=4, e=0, cores=[])))
             page.route("**/services", lambda r: r.fulfill(json=dict(
-                services=[group], observed_at=1700000000000, operator=True)))
+                services=services, observed_at=1700000000000, operator=False)))
+            page.route("**/unlock", lambda r: r.fulfill(json={"admin": True}))
             actions = []
 
             def action(r):
@@ -56,60 +52,30 @@ class OcrUi(unittest.TestCase):
             page.route("**/service", action)
             page.goto("http://fixture/")
             page.wait_for_selector("#serviceQuick:enabled")
-            self.assertIn("1/1", page.inner_text("#serviceCounts"))
-            self.assertIn("3/4", page.inner_text("#serviceCounts"))
-            page.fill("#serviceSearch", "8003")
-            self.assertEqual(page.locator("[data-endpoint]").count(), 1)
-            page.select_option("#serviceFilter", "stopped")
-            self.assertEqual(page.locator("[data-endpoint]").count(), 0)
-            page.select_option("#serviceFilter", "online")
-            page.click("#instanceSummary")
-            self.assertEqual(page.locator("[data-instance]").count(), 4)
-            page.click('[data-instance="physical-3"]')
-            page.evaluate("refreshServices()")
-            self.assertIn("8003", page.inner_text("#endpointUrl"))
+            self.assertEqual(page.locator("#serviceList .svcRow").count(), 1)
+            self.assertEqual(page.locator("[data-endpoint]").count(), 2)
+            self.assertTrue(page.is_disabled("#serviceStop"))
             self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
-            page.evaluate("window.confirm = () => ++window.confirmations === 1; window.confirmations=0")
-            page.click("#serviceStart")
-            self.assertEqual(page.evaluate("window.confirmations"), 2)
+            page.fill("#adminPassword", "secret-1")
+            page.click("#unlock")
+            page.wait_for_selector("#serviceStop:enabled")
+            self.assertTrue(page.is_visible("#lock"))
+            page.evaluate("window.confirm = () => false")
+            page.click("#serviceStop")
             self.assertFalse(actions)
             page.evaluate("window.confirm = () => true")
-            page.click("#serviceStart")
-            page.wait_for_selector("#serviceStart:enabled")
-            self.assertEqual(actions[-1], dict(id="physical-3", action="start", confirm=True, extra=True))
-            page.click("#deployment summary")
-            page.click("#deployment button:last-of-type")
-            page.wait_for_selector("#serviceStart:enabled")
-            self.assertEqual(actions[-1], dict(id="physical-3", action="apply", confirm=True, extra=True,
-                                              settings={"mode": "auto"}))
-            page.click('[data-stage="query_embedding"]')
-            self.assertEqual(page.locator("#engine option").count(), 1)
-            page.click("#bindingDetails summary")
-            self.assertEqual(page.locator("#binding option").count(), 3)
-            page.select_option("#binding", "owned:CPU")
-            page.keyboard.press("Escape")
-            page.click("#save")
-            page.click("#base")
-            page.click("#restore")
-            self.assertEqual(page.evaluate("route()"), dict(doc="CPU", query_embedding="owned:CPU"))
-            instances[2]["state"] = "stopped"
+            page.locator(".svcAct").nth(1).click()
+            page.wait_for_selector("#serviceStop:enabled")
+            self.assertEqual(actions[-1], dict(id="UHD770/OVMS/embedding", action="stop", confirm=True))
+            services[0]["state"] = "stopped"
             page.evaluate("refreshServices()")
-            page.click('[data-stage="query_embedding"]')
-            self.assertTrue(page.is_disabled("#quick"))
-            self.assertEqual(page.evaluate("route().query_embedding"), "owned:CPU")
-            page.keyboard.press("Escape")
-            page.evaluate("localStorage.caseRoute=JSON.stringify({doc:'CPU',query_embedding:'CPU'})")
+            page.locator(".svcAct").first.click()
+            page.wait_for_selector("#serviceStart:enabled")
+            self.assertEqual(actions[-1], dict(id="CPU/OVMS/embedding", action="start", confirm=True))
+            page.click("#save")
+            page.evaluate("localStorage.caseRoute=JSON.stringify({doc:'CPU',query_embedding:'legacy:CPU'})")
             page.click("#restore")
-            self.assertEqual(page.evaluate("route().query_embedding"), "legacy:CPU")
-            self.assertIn("legacy:CPU", page.inner_text("#migration"))
-            page.click('[data-stage="doc"]')
-            self.assertEqual(page.locator("#binding option").count(), 1)
-            page.keyboard.press("Escape")
-            session["previous"] = True
-            page.reload()
-            page.wait_for_selector("[data-endpoint]")
-            self.assertTrue(page.is_disabled("#serviceQuick"))
-            self.assertEqual(page.evaluate("endpointFor('query_embedding','CPU').id"), "physical-1")
+            self.assertEqual(page.evaluate("route().query_embedding"), "CPU")
             browser.close()
 
     def test_editor_and_nested_spans(self):

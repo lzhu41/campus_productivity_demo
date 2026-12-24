@@ -10,15 +10,6 @@ VLLM = dict(gpu_memory_utilization=.88, max_model_len=8192, max_num_seqs=4,
             mtp=False, num_speculative_tokens=0)
 MTP_REASON = ("此模型含 MTP 层，但 vLLM 0.35 XPU + Qwen3.6-35B-A3B-AWQ 尚无本机验证；"
               "禁止推测解码 / Not qualified on this XPU stack")
-PORTS = dict(doc=39321, query_embedding=39322, rerank=39323, asr=39324, det=39325,
-             rec=39326, answer=39327)
-
-
-def managed_target(device, key):
-    role = {"query_embedding": "query", "answer": "llm"}.get(key, key)
-    return f"{device}/{role}", PORTS[key] + (100 if device == "UHD770" else 0)
-
-
 def defaults(device):
     if device == "CPU":
         return {"mode": "auto"}

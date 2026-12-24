@@ -24,28 +24,8 @@ async function post(path,data={}){
 }
 let draftRoute={},panelKey=null,working=false;
 const steps={offline:{},online:{}};
-let services=[],serviceTime=null,operator=false,fresh=false,endpointId,revision=0,jobs=[];
-let logicalServices=[];
-const physicalSelections=new Map(),oldWorkspace='旧会话，请打开新版 / Previous workspace';
-const ownership=s=>s.owned?'独立托管 / Owned':s.managed?'原生托管 / Native':'外部共享 / External';
-const onlineCount=rows=>rows.filter(s=>s.state==='online').length;
-function catalogue(rows){
- const groups=new Map();
- for(const row of rows){
-  const key=JSON.stringify([row.model,row.precision,row.framework,row.device]);
-  if(!groups.has(key))groups.set(key,{id:row.id,model:row.model,precision:row.precision,
-   framework:row.framework,device:row.device,instances:[]});
-  const group=groups.get(key);
-  for(const instance of row.instances||[row])group.instances.push({...instance,logical_id:group.id});
- }
- logicalServices=[...groups.values()];
- for(const g of logicalServices){
-  g.roles=[...new Set(g.instances.flatMap(s=>s.roles))];
-  g.state=['online','loading','fault','stopped'].find(state=>g.instances.some(s=>s.state===state));
-  g.busy=g.instances.some(s=>s.busy);
- }
- services=logicalServices.flatMap(g=>g.instances);
-}
+let services=[],serviceTime=null,operator=false,admin=false,fresh=false,endpointId,revision=0,jobs=[];
+const canControl=()=>operator||admin;
 const llm=['plan','terms','answer'];
 const messages=new Map(),probeResults=new Map(),serviceRows=new Map();
 let retained=null;
@@ -59,21 +39,12 @@ function text(node,value){
 }
 function nodeGates(){
  if(!panelKey||current)return;
- const reason=working?pending:!ready(panelKey,draftRoute[panelKey])||$('#binding').value!==draftRoute[panelKey]?'请选择在线实例 / Select an online instance':'';
+ const reason=working?pending:!ready(panelKey,draftRoute[panelKey])?'请选择在线服务 / Select an online service':'';
  const duration=$('#duration').validity.valid?'':invalidDuration;
- gate('quick',reason);gate('minute',info.previous?oldWorkspace:reason||duration);
- text($('#nodeHint'),info.previous?oldWorkspace:reason||duration||'计时测试 · 1–300 s');
+ gate('quick',reason);gate('minute',reason||duration);
+ text($('#nodeHint'),reason||duration||'计时测试 · 1–300 s');
 }
-function routeChoice(k,s){
- if(!s.roles.includes(k))return null;
- if(!info.previous)return s.choice;
- if(s.owned)return null;
- if(k==='query_embedding'){
-  if(s.choice.startsWith('legacy:'))return s.device;
-  if(s.choice===s.device&&s.roles.includes('doc')&&services.some(r=>r.choice==='legacy:'+s.device))return null;
- }
- return s.choice;
-}
+const routeChoice=(k,s)=>s.roles.includes(k)?s.choice:null;
 const endpointFor=(k,id)=>services.find(s=>routeChoice(k,s)===id);
 const ready=(k,id)=>{
  const option=info.options[k]?.[id];
@@ -131,7 +102,7 @@ function topology(job){
   for(const [title,tasks] of groups){
    const line=el('div',title,tasks.some(k=>active.has(k))?'live':'');
    const ids=tasks.map(k=>endpointFor(k,frozen[k])?.id);
-   const shared=tasks.length>1&&ids.every(Boolean)?(new Set(ids).size===1?' · 复用 / Shared':' · 独立服务 / Separate'):'';
+   const shared=tasks.length>1&&ids.every(Boolean)&&new Set(ids).size===1?' · 复用 / Shared':'';
    line.append(el('br',''),el('small',tasks.map(k=>(active.has(k)?'▶ ':'')+labels[k]).join(' / ')+shared));box.append(line);
   }
   return box;
@@ -149,8 +120,7 @@ function describe(){
 }
 function preset(saved,hybrid=false){
  const next=saved||defaults(hybrid);
- if(!available(next)&&(!saved||!Object.keys(info.options).every(k=>info.options[k][next[k]]&&
-   (!info.previous||!isModel(k)||endpointFor(k,next[k]))))){error(Error('配置不可用，请刷新模型 / Unavailable'));return false}
+ if(!available(next)&&(!saved||!Object.keys(info.options).every(k=>info.options[k][next[k]]))){error(Error('配置不可用，请刷新模型 / Unavailable'));return false}
  draftRoute=Object.fromEntries(Object.keys(info.options).map(k=>[k,next[k]]));
  describe();
  return true;
@@ -162,23 +132,19 @@ function routes(saved){
   '规则规划与回答 / Rules · 工具 CPU';
  $('#base').onclick=()=>preset();$('#mix').onclick=()=>preset(null,true);
  $('#save').onclick=()=>{
-  localStorage.caseRoute=JSON.stringify({version:info.previous?1:2,route:route()});
+  localStorage.caseRoute=JSON.stringify({version:3,route:route()});
   gate('restore','');$('#save').textContent='已保存 / Saved';
  };
  $('#restore').onclick=()=>{
   try{
    const saved=JSON.parse(localStorage.caseRoute),r=saved.route||saved;
-   const q=r.query_embedding;
-   if(info.previous&&saved.version===2&&['CPU','UHD770'].includes(q))throw Error(oldWorkspace);
-   let notice='';
-   if(!info.previous&&saved.version!==2&&isModel('query_embedding')){
-    const migrated={'CPU':'legacy:CPU','UHD770':'legacy:UHD770','owned:CPU':'extra:CPU','owned:UHD770':'extra:UHD770'}[q];
-    if(migrated&&info.options.query_embedding[migrated]){
-     r.query_embedding=migrated;
-     notice=`已保留旧查询实例 / Legacy query · ${migrated}`;
-    }
+   // Saved routes may still name the removed legacy, owned or extra instances.
+   const moved=[];
+   for(const [k,id] of Object.entries(r)){
+    const next=String(id).replace(/^(legacy|owned|extra):/,'');
+    if(next!==id){r[k]=next;moved.push(labels[k])}
    }
-   if(preset(r))$('#migration').textContent=notice;
+   if(preset(r))$('#migration').textContent=moved.length?`旧实例已合并为单一服务 / Merged · ${moved.join(' / ')}`:'';
   }catch(e){error(e)}
  };
  draftRoute=saved||defaults(false);
@@ -199,7 +165,7 @@ function panel(){
   (model?`参数 ${p[2]} · ${p[3]} GB`:`固定工具 / Fixed · ${tools[k]||'规则处理'}`);
  if(model){
   const id=(current?.route||draftRoute)[k],s=endpointFor(k,id);
-  $('#editorInfo').textContent+=`\n绑定 / Binding · ${id} · ${s?.name||'不可用'}\n${s?.url||''}`;
+  $('#editorInfo').textContent+=`\n服务 / Service · ${s?.name||id||'不可用'}\n${s?.url||''}`;
  }
  $('#nodeSettings').hidden=!model||!!current||working;
  $('#panelCopy').hidden=!current||working;
@@ -226,60 +192,37 @@ function openNode(k){
  $('#nodeError').textContent='';
  if(!current&&isModel(k)){
   editor.dataset.choices=choiceSignature(k);
-  const binding=$('#binding');
-  const entries=logicalServices.map(g=>{
-   const ids=g.instances.map(row=>routeChoice(k,row)).filter(id=>id&&ready(k,id));
-   if(!ids.length)return null;
-   const id=ids[0];
-   return {id,ids,option:info.options[k][id],group:g};
+  const entries=services.map(row=>{
+   const id=routeChoice(k,row);
+   return id&&ready(k,id)?{id,option:info.options[k][id]}:null;
   }).filter(Boolean);
   m.replaceChildren(...Array.from(new Set(entries.map(e=>modelName(e.option.profile))),name=>new Option(name,name)));
   const fill=()=>{
    s.replaceChildren();
-   for(const {id,option:v,ids} of entries.filter(e=>modelName(e.option.profile)===m.value)){
-    const opt=new Option(`${v.profile[4]} · ${v.device==='UHD770'?'iGPU UHD 770':v.device} · ${ids.length} 在线`,id);
-    s.add(opt);
-   }
-  };
-  const fillBindings=()=>{
-   const entry=entries.find(e=>e.id===s.value);
-   const ids=entry?.ids||[];
-   binding.replaceChildren(...ids.map(id=>{
-    const row=endpointFor(k,id);
-    return new Option(`${row.name} · ${id} · ${row.url||'—'}`,id);
-   }));
-   $('#bindingDetails').hidden=!entry||entry.group.instances.length===1;
-   if(ids.includes(draftRoute[k]))binding.value=draftRoute[k];
-   else if(entry&&(entry.group.instances.some(row=>routeChoice(k,row)===draftRoute[k])||
-    routeChoice(k,entry.group.instances[0])!==ids[0])){
-    binding.add(new Option('请明确选择在线实例 / Select instance',''),0);binding.value='';
-    $('#bindingDetails').open=true;
-   }
-   text($('#bindingInfo'),binding.value?`绑定 / Bound · ${binding.value}`:'原绑定未就绪 / Not ready');
+   for(const {id,option:v} of entries.filter(e=>modelName(e.option.profile)===m.value))
+    s.add(new Option(`${v.profile[4]} · ${v.device==='UHD770'?'iGPU UHD 770':v.device}`,id));
   };
   const apply=()=>{
-   if(!ready(k,binding.value)){
+   if(!ready(k,s.value)){
     $('#nodeError').textContent='该组合不可用 / Unavailable';
     nodeGates();return;
    }
-   for(const role of llm.includes(k)?llm:[k])draftRoute[role]=binding.value;
-   text($('#bindingInfo'),`绑定 / Bound · ${binding.value}`);
+   for(const role of llm.includes(k)?llm:[k])draftRoute[role]=s.value;
    $('#nodeError').textContent='';
    $('#quick').disabled=$('#minute').disabled=working;
    describe();panel();
   };
-  const valid=ready(k,draftRoute[k]),entry=entries.find(e=>e.group.instances.some(row=>routeChoice(k,row)===draftRoute[k]));
+  const valid=ready(k,draftRoute[k]),entry=entries.find(e=>e.id===draftRoute[k]);
   if(!entry)m.add(new Option('选择在线模型 / Select online model',''),0);
-  m.value=entry?modelName(entry.option.profile):'';fill();s.value=entry?.id||'';fillBindings();
+  m.value=entry?modelName(entry.option.profile):'';fill();s.value=entry?.id||'';
   if(!valid)$('#nodeError').textContent='原配置未就绪，请启动服务或重新选择 / Not ready';
   m.onchange=()=>{
    const device=info.options[k][s.value]?.device;fill();
-   const same=[...s.options].find(o=>!o.disabled&&info.options[k][o.value].device===device);
+   const same=[...s.options].find(o=>info.options[k][o.value].device===device);
    if(same)s.value=same.value;
-   fillBindings();apply();
+   apply();
   };
-  s.onchange=()=>{fillBindings();apply()};
-  binding.onchange=apply;
+  s.onchange=apply;
   $('#constraint').textContent=llm.includes(k)?'规划、检索词与回答共用服务 / Shared LLM':['doc','query_embedding'].includes(k)?'索引与查询模型、精度须一致 / Match index model':
    entries.length===1?'仅此部署可用 / Single backend':'选择立即写入草稿 / Applied to draft';
  }
@@ -311,41 +254,24 @@ function indexes(items,preferred){
 }
 const serviceStates={online:'在线',stopped:'已停止',fault:'故障',loading:'加载中'};
 const selectedService=()=>services.find(s=>s.id===endpointId);
-function instanceView(group){
- const root=$('#instanceList'),rows=group.instances;
- text($('#instanceSummary'),`高级 · 物理实例 / Instances · ${onlineCount(rows)}/${rows.length} 在线`);
- const signature=JSON.stringify(rows.map(s=>s.id));
- if(root.dataset.rows!==signature){
-  root.dataset.rows=signature;
-  root.replaceChildren(...rows.map(s=>{
-   const button=el('button','');button.dataset.instance=s.id;
-   button.append(el('strong',''),el('small',''),el('code',''),el('small',''));
-   button.onclick=()=>{
-    endpointId=s.id;physicalSelections.set(group.id,s.id);endpointView();
-   };
-   return button;
-  }));
- }
- rows.forEach((s,i)=>{
-  const b=root.children[i],[title,roles,url,reason]=b.children;
-  b.setAttribute('aria-pressed',s.id===endpointId);
-  title.dataset.state=s.state;
-  text(title,`${i?'':'默认 / Default · '}${s.name} · ${serviceStates[s.state]}${s.busy?' · 占用':''}`);
-  text(roles,`${ownership(s)} · ${s.roles.map(k=>labels[k]).join(' / ')} · ${s.choice}`);
-  text(url,s.url||'暂无地址 / No URL');
-  text(reason,[s.reason,s.error].filter(Boolean).join(' · '));
- });
+const deviceColumns=['CPU','UHD770','B70'];
+const groupName=s=>s.roles.includes('doc')?'向量编码 Embedding':labels[s.roles[0]==='plan'?'answer':s.roles[0]].replace('↳ ','');
+const actionOf=s=>s.state==='stopped'?'start':'stop';
+function actionBlock(s){
+ if(!fresh)return '状态过期，请刷新 / Refresh';
+ if(!s.managed)return s.reason||'此服务不可启停 / Not managed';
+ if(!canControl())return '输入管理密码解锁后可启停 / Unlock first';
+ return working||s.busy?pending:'';
 }
 function endpointView(){
  const s=selectedService();
  $('#endpoint').hidden=!s;
  if(!s)return;
- instanceView(logicalServices.find(g=>g.id===s.logical_id));
  text($('#endpointName'),s.name);
  text($('#endpointState'),`${serviceStates[s.state]} / ${s.state}${s.warming?' · 预热中':s.warmed?' · 已预热':' · 未预热'}${s.busy?' · 占用中 / Busy':''}`);
  $('#endpointState').dataset.state=s.state;
  text($('#endpointUrl'),s.url||'暂无地址 / No URL');
- text($('#endpointInfo'),[s.node,s.model,s.precision,s.framework,s.device,ownership(s),s.reason].filter(Boolean).join(' · '));
+ text($('#endpointInfo'),[s.node,s.model,s.precision,s.framework,s.device,s.reason].filter(Boolean).join(' · '));
  text($('#timings'),`启动 ${val(s.start_ms)} · 加载 ${val(s.load_ms)} · 预热客户端 ${val(s.warm_ms)} / 内部 ${val(s.internal_ms)} ms`);
  text($('#endpointError'),s.error||'');
  text($('#serviceMessage'),messages.get(s.id)||'');
@@ -360,56 +286,79 @@ function endpointView(){
   role.replaceChildren(...s.roles.map(k=>new Option(labels[k],k)));
   if(!n.dataset.initialized){n.value=Math.min(info.limit,2);n.dataset.initialized='1'}
  }
- const locked=info.previous?oldWorkspace:!fresh?'状态过期，请刷新 / Refresh':working||s.busy?pending:s.state==='loading'?'加载中 / Loading':'';
+ const locked=!fresh?'状态过期，请刷新 / Refresh':working||s.busy?pending:s.state==='loading'?'加载中 / Loading':'';
  const unavailable=locked||(s.state!=='online'?'预热与测试需在线 / Start first':'');
- const immutable=!operator||!s.managed?'禁止启停 / No start or stop · '+(s.reason||'仅托管实例 / Managed only'):'';
  const duration=$('#serviceDuration').validity.valid?'':invalidDuration;
- gate('serviceStart',immutable||locked||(s.state==='online'?'已在线 / Online':''));
- gate('serviceStop',immutable||locked||(s.state==='stopped'?'已停止 / Stopped':''));
+ const blocked=actionBlock(s);
+ gate('serviceStart',blocked||(s.state==='online'?'已在线 / Online':s.state==='loading'?'加载中 / Loading':''));
+ gate('serviceStop',blocked||(s.state==='stopped'?'已停止 / Stopped':''));
  role.disabled=s.roles.length===1;
  for(const id of ['Warm','Quick'])gate('service'+id,unavailable);
  for(const id of ['Throughput','Latency'])gate('service'+id,unavailable||duration);
- text($('#serviceHint'),[immutable?'共享服务不可启停 / No start or stop':!locked&&s.state==='online'?'已在线，无需启动':s.state==='stopped'?'已停止，无需再停':'',unavailable,duration||'计时范围 1–300 s'].filter(Boolean).join(' · '));
- window.renderDeployment?.(s,operator,working||!fresh||s.busy||!!info.previous);
+ text($('#serviceHint'),[blocked,unavailable===blocked?'':unavailable,duration||'计时范围 1–300 s'].filter(Boolean).join(' · '));
+ window.renderDeployment?.(s,canControl(),working||!fresh||s.busy);
 }
 function serviceView(){
- const n=k=>logicalServices.filter(s=>s.state===k).length;
- $('#serviceCounts').textContent=fresh?`逻辑服务 ${n('online')}/${logicalServices.length} 在线 · 物理实例 ${onlineCount(services)}/${services.length} 在线 · ${n('loading')} 组加载中 · ${n('fault')} 组故障 · ${clock(serviceTime)}`:'状态不可用 / Stale';
- $('#scope').textContent=operator?'SSH 操作者 / Operator':'共享页无启停权限 / No start or stop';
+ const n=k=>services.filter(s=>s.state===k).length;
+ $('#serviceCounts').textContent=fresh?`${n('online')}/${services.length} 在线 · ${n('loading')} 加载中 · ${n('fault')} 故障 · ${clock(serviceTime)}`:'状态不可用 / Stale';
+ $('#scope').textContent=operator?'SSH 操作者 / Operator':admin?'已解锁启停 / Unlocked':'启停已锁定 / Locked';
+ $('#adminPassword').hidden=$('#unlock').hidden=operator||admin;
+ $('#lock').hidden=operator||!admin;
  const root=$('#serviceList'),scroll=root.scrollTop;
  const query=$('#serviceSearch').value.trim().toLowerCase(),filter=$('#serviceFilter').value;
  if(endpointId==null)endpointId=services[0]?.id;
  const visible=[];
- function keyed(key,tag){
-  if(!serviceRows.has(key))serviceRows.set(key,el(tag,''));
+ function keyed(key,tag,cls){
+  if(!serviceRows.has(key))serviceRows.set(key,el(tag,'',cls));
   const node=serviceRows.get(key);visible.push(node);return node;
  }
- let count=0;
- for(const s of logicalServices){
-   const name=[s.model,s.precision,s.framework,s.device].join(' · ');
-   if(filter&&filter!==s.state)continue;
-   const terms=s.instances.flatMap(r=>[r.id,r.name,r.url,r.choice,ownership(r)]);
-   if(![name,...terms,...s.roles,...s.roles.map(k=>labels[k])].join(' ').toLowerCase().includes(query))continue;
-   count++;
-   const b=keyed('row:'+s.id,'button');
-   if(!b.childElementCount){
-    const title=el('span','');title.append(el('span',''),el('small',''));
-    b.append(title,el('span',''));b.dataset.endpoint=s.id;
-    b.onclick=()=>{
-     const g=logicalServices.find(group=>group.id===b.dataset.endpoint);
-     const saved=physicalSelections.get(g.id);
-     endpointId=g.instances.find(r=>r.id===saved)?.id||g.instances[0].id;
-     serviceView();
-    };
-   }
-   text(b.firstChild.firstChild,name);
-   text(b.firstChild.lastChild,s.roles.map(k=>labels[k]).join(' / '));
-   text(b.lastChild,`${serviceStates[s.state]} · ${onlineCount(s.instances)}/${s.instances.length} 实例${s.busy?' · 占用':''}`);
-   b.lastChild.dataset.state=s.state;
-   b.setAttribute('aria-pressed',s.instances.some(r=>r.id===endpointId));
+ const groups=new Map();let count=0;
+ for(const s of services){
+  if(filter&&filter!==s.state)continue;
+  const words=[s.id,s.name,s.url,s.choice,s.model,s.precision,s.framework,s.device,...s.roles,...s.roles.map(k=>labels[k])];
+  if(!words.join(' ').toLowerCase().includes(query))continue;
+  count++;
+  const group=groupName(s),key=[s.model,s.precision,s.framework].join(' · ');
+  if(!groups.has(group))groups.set(group,new Map());
+  if(!groups.get(group).has(key))groups.get(group).set(key,{});
+  groups.get(group).get(key)[s.device]=s;
  }
+ for(const [group,rows] of groups){
+  text(keyed('group:'+group,'div','svcGroup'),group);
+  for(const [key,cells] of rows){
+   const row=keyed('row:'+group+key,'div','svcRow'),first=Object.values(cells)[0];
+   if(!row.childElementCount){
+    row.append(el('div','','svcModel'),...deviceColumns.map(()=>el('div','','svcCell')));
+    row.firstChild.append(el('span',''),el('small',''));
+   }
+   text(row.firstChild.firstChild,first.model.replace('BAAI/',''));
+   text(row.firstChild.lastChild,`${first.precision} · ${first.framework}`);
+   deviceColumns.forEach((device,i)=>{
+    const cell=row.children[i+1],s=cells[device];
+    if(!s){cell.replaceChildren();return}
+    if(!cell.childElementCount){
+     const pick=el('button','','svcPick'),act=el('button','','svcAct');
+     pick.onclick=()=>{endpointId=pick.dataset.endpoint;serviceView()};
+     act.onclick=()=>{
+      endpointId=pick.dataset.endpoint;serviceView();
+      serviceAction(act.dataset.action);
+     };
+     cell.append(pick,act);
+    }
+    const [pick,act]=cell.children,blocked=actionBlock(s);
+    pick.dataset.endpoint=s.id;pick.dataset.state=s.state;
+    pick.setAttribute('aria-pressed',s.id===endpointId);
+    pick.setAttribute('aria-label',`${s.model} ${device} ${serviceStates[s.state]}`);
+    text(pick,`● ${serviceStates[s.state]}${s.busy?' · 占用':''}`);
+    act.dataset.action=actionOf(s);
+    act.hidden=!s.managed;
+    act.disabled=!!blocked;act.title=blocked;
+    text(act,actionOf(s)==='start'?'启动':'停止');
+   });
+  }
+ }
+ text($('#serviceMatches'),`${count} / ${services.length}`);
  if(!count)text(keyed('empty','small'),!fresh?'请刷新 / Refresh':services.length?'无匹配服务 / No matches':'此模式无常驻服务 / No resident services');
- text($('#serviceMatches'),`${count} / ${logicalServices.length}`);
  const keep=new Set(visible);
  for(const child of [...root.children])if(!keep.has(child))child.remove();
  visible.forEach((node,i)=>{if(root.children[i]!==node)root.insertBefore(node,root.children[i]||null)});
@@ -421,7 +370,7 @@ async function refreshServices(){
  try{
   const r=await fetch('/services',{cache:'no-store',signal:AbortSignal.timeout(9000)});if(!r.ok)throw Error();
   const data=await r.json();if(seq!==revision)return;
-  catalogue(data.services);serviceTime=data.observed_at;operator=data.operator;fresh=true;
+  services=data.services;serviceTime=data.observed_at;operator=data.operator;fresh=true;
  }catch{if(seq!==revision)return;fresh=false}
  const y=window.scrollY,focused=document.activeElement;
  serviceView();syncSteps();presetStatus(current?.route||draftRoute);
@@ -440,18 +389,14 @@ async function refreshServices(){
  if(focused.dataset.endpoint&&focused.isConnected&&focused!==document.activeElement)focused.focus({preventScroll:true});
  if(window.scrollY!==y)window.scrollTo({top:y,behavior:'instant'});
 }
-function confirmExtra(s){
- return window.confirm(`确认额外运行独立实例 ${s.name}？\n将另占计算和内存资源，不替换默认实例或切换链路。\nConfirm additional physical instance?`);
-}
 async function serviceAction(action){
  const s=selectedService();
- if(action!=='warm'&&!window.confirm(`确认${action==='start'?'启动':'停止'} ${s.name}？\n启停或重启可能中断其他用户的请求，已有链路预热将失效。\nConfirm service change and restart impact?`))return;
- const extra=action==='start'&&s.owned;
- if(extra&&!confirmExtra(s))return;
- messages.set(s.id,{start:'加载中 / Loading…',warm:'预热中 / Warming…',stop:'停止中 / Stopping…'}[action]);
- busy(true);$('#stop').disabled=true;
+ const restart=s.device==='B70'?'B70 大模型重新加载需要数分钟。':'';
+ if(action==='stop'&&!window.confirm(`确认停止 ${s.model} · ${s.device}？\n所有正在使用它的人都会受影响。${restart}`))return;
+ messages.set(s.id,{start:'启动中 / Starting…',warm:'预热中 / Warming…',stop:'停止中 / Stopping…'}[action]);
+ busy(true);$('#stop').disabled=true;serviceView();
  try{
-  const result=await post('service',action==='warm'?{id:s.id,action}:{id:s.id,action,confirm:true,...(extra?{extra:true}:{})});
+  const result=await post('service',action==='warm'?{id:s.id,action}:{id:s.id,action,confirm:true});
   if(action!=='warm')for(const [side,step] of Object.entries(steps)){
    if(step.preview?.services.some(item=>item.id===s.id)){
     step.prepared=null;$('#'+side+'Prep').textContent='服务变更 · 请重新预热 / Warm again';
@@ -459,7 +404,14 @@ async function serviceAction(action){
   }
   messages.set(s.id,result.message);
  }catch(e){messages.set(s.id,e.message)}
- finally{await refreshServices();busy(false)}
+ finally{busy(false);await refreshServices()}
+}
+async function unlock(data){
+ try{
+  admin=(await post('unlock',data)).admin;
+  $('#adminPassword').value='';$('#unlockError').textContent='';
+ }catch(e){$('#unlockError').textContent=e.message}
+ serviceView();
 }
 function serviceProbe(metric){
  const s=selectedService();
@@ -636,7 +588,6 @@ function details(list,row){
 function busy(active){
  working=active;
  for(const b of document.querySelectorAll('.run,#history'))b.disabled=active;
- if(info?.previous)gate('refresh',oldWorkspace);
  for(const id of ['historyKind','offlineKind','onlineKind','onlineMode','index','files','wav','auth','q','parallel','total','draft','resumeDraft','copy']){
   $('#'+id).disabled=active;
  }
@@ -799,15 +750,14 @@ async function start(kind,role,timed=false,probe){
 }
 async function init(){
  $('nav').hidden=!report;busy(true);info=await post('session');token=sessionStorage.workspace=info.token;
- if(info.previous){
-  const banner=el('section','旧会话 · 保留原索引和历史。新配置、定时测试和托管操作请另开新会话。 / Previous workspace ');
-  const link=el('a','打开新版 / New workspace');
-  link.href='/';link.target='_blank';link.rel='noopener';banner.append(link);document.body.prepend(banner);
- }
+ admin=info.admin;
  setupEditor();routes();indexes(info.indexes);
  $('#checkServices').onclick=refreshServices;
  $('#serviceSearch').oninput=$('#serviceFilter').onchange=serviceView;
  $('#serviceDuration').oninput=endpointView;
+ $('#unlock').onclick=()=>unlock({password:$('#adminPassword').value});
+ $('#adminPassword').onkeydown=e=>{if(e.key==='Enter')$('#unlock').click()};
+ $('#lock').onclick=()=>unlock({lock:true});
  for(const action of ['Start','Stop','Warm'])$('#service'+action).onclick=()=>serviceAction(action.toLowerCase());
  $('#serviceQuick').onclick=()=>serviceProbe();
  $('#serviceLatency').onclick=()=>serviceProbe('latency');

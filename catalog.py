@@ -3,7 +3,6 @@ from importlib.metadata import PackageNotFoundError, version
 from copy import deepcopy
 from filecmp import cmp
 from urllib.parse import urlsplit
-from deployment_config import managed_target
 
 from ingest import InputError
 from routing import devices, endpoint, freeze
@@ -83,7 +82,6 @@ class Catalog:
         self.remote = devices(args.mode, config, args.weights, args.uhd_port_offset)
         self.options = {k: {} for k in self.remote}
         self.native = {}
-        self.owned = {}
         self.combined = set()
         self.inventory = {}
         self.baseline = {k: v[0] for k, v in self.remote.items()}
@@ -99,14 +97,9 @@ class Catalog:
                 meta = list(profile[k])
                 if route[k] == "UHD770":
                     meta[-1] = "Intel UHD 770"
-                state = "ready" if health.get(k, True) else "missing"
+                down = "start" if getattr(args, "broker_socket", None) else "missing"
+                state = "ready" if health.get(k, True) else down
                 self.add(k, route[k], route[k], meta, state, k in models)
-                if k in models and getattr(args, "broker_socket", None):
-                    device = route[k]
-                    choice = "owned:"+device
-                    role, port = managed_target(device, "answer" if k in LLM else k)
-                    self.owned[k, choice] = (role, port)
-                    self.add(k, choice, device, list(meta), "start", True)
         if args.weights and args.mode != "demo":
             self.combine_embeddings(args.weights)
         if args.ir_root and args.mode != "demo":
@@ -135,14 +128,7 @@ class Catalog:
                     root/"uhd" if device == "UHD770" else root, self.config):
                 continue
             self.combined.add(device)
-            self.options[key]["legacy:"+device] = self.options[key][device]
             self.options[key][device] = self.options["doc"][device]
-            owned = "owned:"+device
-            if (key, owned) in self.owned:
-                self.options[key]["extra:"+device] = self.options[key][owned]
-                self.owned[key, "extra:"+device] = self.owned[key, owned]
-                self.owned[key, owned] = self.owned["doc", owned]
-                self.options[key][owned] = self.options["doc"][owned]
 
     def add(self, key, ident, device, meta, state, model):
         self.options[key][ident] = dict(device=device, profile=meta, state=state, model=model)
@@ -215,7 +201,7 @@ class Catalog:
             if not isinstance(ident, str) or ident not in self.options[k]:
                 raise InputError("模型已变化，请刷新 / Unknown model")
             meta[k] = self.options[k][ident]["profile"]
-            if ident not in self.native and (k, ident) not in self.owned:
+            if ident not in self.native:
                 remote[k] = self.options[k][ident]["device"]
         if len({route[k] for k in LLM}) != 1:
             raise InputError("规划、检索词与回答必须复用同一个 LLM / Select one shared LLM")
@@ -227,9 +213,4 @@ class Catalog:
             target = urlsplit(self.config["doc"]["url"])
             port = target.port + (self.args.uhd_port_offset if query == "UHD770" else 0)
             cfg["query"]["url"] = target._replace(netloc=f"127.0.0.1:{port}").geturl()
-        for k, ident in route.items():
-            if (k, ident) in self.owned:
-                _, port = self.owned[k, ident]
-                target, field = (cfg["llm"], "url") if k in LLM else endpoint(cfg, k)
-                target[field] = f"http://127.0.0.1:{port}"+urlsplit(target[field]).path
         return cfg, meta

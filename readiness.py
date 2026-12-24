@@ -103,7 +103,7 @@ class Services:
         self.active = ()
         self.warming = None
         self.last_use = {}
-        self.owned = {}
+        self.managed = {}
         self.broker_state = {}
         socket = getattr(catalog.args, "broker_socket", None)
         self.broker = Broker(socket) if socket else None
@@ -113,6 +113,9 @@ class Services:
         if catalog.args.mode == "external":
             variants.append(("answer", "B70"))
         for key, device in variants:
+            # A combined query shares the document endpoint and has no service of its own.
+            if key == "query_embedding" and device in catalog.combined:
+                continue
             route = dict(catalog.baseline, **{key: device})
             config = freeze(catalog.config, catalog.remote, route, catalog.args.uhd_port_offset)
             target, field = (config["llm"], "url") if key == "answer" else endpoint(config, key)
@@ -125,45 +128,23 @@ class Services:
             ident = "B70/vLLM" if key == "answer" else f"{device}/OVMS/{ROLES[key]}"
             self.items[ident] = Service(ident, key, device, url.geturl(), model,
                                         tuple(catalog.options[key][device]["profile"]))
-            if self.broker:
-                extra = key == "query_embedding" and device in catalog.combined
-                role, port = catalog.owned[key, ("extra:" if extra else "owned:")+device]
-                ident = "managed/"+role
-                self.owned[ident] = role
-                self.items[ident] = Service(ident, key, device, f"http://127.0.0.1:{port}"+url.path, model,
-                                            tuple(catalog.options[key][device]["profile"]))
+            if self.broker and key != "query_embedding":
+                self.managed[ident] = "B70/llm" if key == "answer" else f"{device}/{key}"
         for ident, (_, _, kind) in catalog.native.items():
             key = "doc" if kind == "embedding" else kind
             option = catalog.options[key][ident]
             self.items[ident] = Service(ident, key, option["device"], "", option["profile"][0],
                                         tuple(option["profile"]))
 
-    def logical(self, observations, operator):
-        groups = {}
-        for ident in self.items:
-            row = self.public(ident, observations[ident], operator)
-            group = groups.setdefault(row["logical_id"], dict(
-                id=row["logical_id"], model=row["model"], precision=row["precision"],
-                framework=row["framework"], device=row["device"], roles=[], instances=[]))
-            group["instances"].append(row)
-            group["roles"].extend(k for k in row["roles"] if k not in group["roles"])
-        for group in groups.values():
-            instances = group["instances"]
-            states = {i["state"] for i in instances}
-            group["state"] = next(s for s in ("online", "loading", "fault", "stopped") if s in states)
-            group["busy"] = any(i["busy"] for i in instances)
-        return list(groups.values())
+    def rows(self, observations):
+        return [self.public(ident, observations[ident]) for ident in self.items]
 
-    def public(self, ident, observation, operator):
+    def public(self, ident, observation):
         state, instance = observation
         item = self.items[ident]
         result = item.public(state)
         native = ident in self.catalog.native
-        owned = ident in self.owned
-        managed = native or owned
-        reason = "外部共享实例 · 不可启停或改参，请在操作者入口选择独立托管项"
-        info = {}
-        choice = item.device
+        managed, reason, info, choice = native, "", {}, item.device
         if native:
             choice = ident
             info = self.pool.state(ident)
@@ -174,34 +155,26 @@ class Services:
             result["name"] = ("Runtime" if item.key in ("det", "rec") else "GenAI")+" · "+ident
             if item.key == "doc":
                 result["roles"] = ["doc", "query_embedding"]
-            reason = "" if operator else "仅 SSH 操作者可启停 / Operator only"
-        elif owned:
-            choice = "owned:"+item.device
-            info = self.broker_state.get(self.owned[ident], {})
+        elif ident in self.managed:
+            info = self.broker_state.get(self.managed[ident], {})
             managed = info.get("enabled", False)
-            result.update(name="托管 · "+self.owned[ident], start_ms=info.get("start_ms"),
-                          error=info.get("error"))
-            reason = info.get("reason") or ("" if operator else "请用 SSH 操作者入口启动独立服务")
-            if not info:
-                reason = "代理不可用 · 请联系操作者 / Broker unavailable"
-        if not native and item.device in self.catalog.combined:
-            if item.key == "doc":
-                result["roles"] = ["doc", "query_embedding"]
-            elif item.key == "query_embedding":
-                choice = ("extra:" if owned else "legacy:")+item.device
-        result["logical_id"] = " · ".join(result[k] for k in ("model", "precision", "framework", "device"))
+            reason = info.get("reason") or ("" if info else "代理不可用，无法启停 / Broker unavailable")
+            result.update(start_ms=info.get("start_ms"))
+            if result["state"] == "fault" and info.get("reason"):
+                result["error"] = info["reason"]
+        else:
+            reason = "非本工作台管理的服务 / Not managed here"
+        if not native and item.key == "doc" and item.device in self.catalog.combined:
+            result["roles"] = ["doc", "query_embedding"]
         if item.device in ("CPU", "B70"):
             result.update(defaults=defaults(item.device), settings=info.get("affinity") if native else info.get("settings"),
                           cpus=info.get("cpus") or [], verified=bool(info.get("verified") and state == "online"))
             if item.device == "B70":
                 result["mtp_reason"] = MTP_REASON
-                if not owned and state == "online" and self.broker_state.get("external_b70"):
-                    result["settings"] = self.broker_state["external_b70"]["settings"]
-                    result["verified"] = self.broker_state["external_b70"]["verified"]
         warm = self.warms.get(ident)
         valid = bool(warm and warm["instance"] == instance and state == "online"
                      and warm["until"] > time.monotonic())
-        result.update(choice=choice, managed=managed, reason=reason, owned=owned,
+        result.update(choice=choice, managed=managed, reason=reason,
                       warmed=valid and warm["ok"], busy=ident in self.active, warming=self.warming == ident,
                       warm_ms=warm["ms"] if valid else None, internal_ms=warm["internal_ms"] if valid else None)
         if valid and warm["error"]:
@@ -227,35 +200,30 @@ class Services:
     def resolve(self, key, choice):
         if choice in self.catalog.native:
             return choice
-        if (key, choice) in self.catalog.owned:
-            return "managed/"+self.catalog.owned[key, choice][0]
-        if key == "query_embedding":
-            if choice in self.catalog.combined:
-                key = "doc"
-            choice = choice.removeprefix("legacy:")
+        if key == "query_embedding" and choice in self.catalog.combined:
+            key = "doc"
         return "B70/vLLM" if key in LLM else f"{choice}/OVMS/{ROLES[key]}"
 
     async def observe(self, chosen):
         if not chosen:
             return {}
         import httpx
-        owned = {}
-        if self.broker and any(ident in self.owned for ident in chosen):
+        states = {}
+        if self.broker and any(ident in self.managed for ident in chosen):
             try:
-                owned = (await asyncio.to_thread(self.broker.request, "list"))["items"]
+                states = (await asyncio.to_thread(self.broker.request, "list"))["items"]
             except InputError:
-                owned = {}
-            self.broker_state = owned
+                states = {}
+            self.broker_state = states
 
         async def one(ident):
-            if ident in self.owned:
-                managed = owned.get(self.owned[ident], {})
+            managed = states.get(self.managed.get(ident), {})
+            # Without a broker verdict the endpoint itself is still observed.
+            if managed and not managed.get("foreign"):
                 if managed.get("state") != "online":
                     return managed.get("state", "fault"), None
-                if not managed.get("instance") or not managed.get("verified"):
-                    return "fault", None
                 state, socket_id = await self.items[ident].observe(client, before)
-                if not socket_id:
+                if not socket_id or not managed.get("instance"):
                     return "fault", None
                 return state, (socket_id, managed["instance"])
             if ident not in self.catalog.native:

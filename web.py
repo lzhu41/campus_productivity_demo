@@ -1,11 +1,14 @@
 import argparse
 import asyncio
+import hmac
 import json
 import logging
+import os
 import secrets
 import threading
 import time
 import tomllib
+from collections import deque
 from copy import deepcopy
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -60,6 +63,17 @@ def check_index(session, kind, index, metadata):
     if kind != "build" and (not isinstance(index, str) or
                             session.index_specs.get(index) != tuple(metadata["query_embedding"][:2])):
         raise InputError("请选择兼容的会话索引 / Select a compatible workspace index")
+
+
+def admin_password(path):
+    if not path:
+        return None
+    if os.name == "posix" and path.stat().st_mode & 0o077:
+        raise ValueError("Admin password file must be readable by its owner only")
+    password = path.read_text("utf-8").strip()
+    if len(password) < 6:
+        raise ValueError("Admin password needs at least 6 characters")
+    return password.encode()
 
 
 def session_view(desk, session):
@@ -140,7 +154,7 @@ class Handler(BaseHTTPRequestHandler):
                     srv.health_services = services
                     srv.health_time = time.monotonic()
                     srv.health_timestamp = int(time.time()*1000)
-                items = srv.health_services.logical(srv.health, self.operator)
+                items = srv.health_services.rows(srv.health)
             return self.respond(200, services=items, observed_at=srv.health_timestamp, operator=self.operator)
         if self.path in ("/report", "/download") and self.server.report:
             try:
@@ -171,22 +185,6 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(data, dict):
             raise InputError("无效请求 / Invalid request")
         incoming = self.headers.get("X-Workspace")
-        if (getattr(srv, "previous", False) and incoming and incoming not in desk.sessions
-                and self.path in ("/poll", "/stop", "/export", "/session", "/preview", "/trial", "/prepare", "/start")):
-            from previous import relay
-            try:
-                status, payload = relay(self.path, incoming, data)
-            except PermissionError:
-                if self.path != "/session":
-                    raise
-            else:
-                if self.path == "/session" and status == 200:
-                    old = json.loads(payload)
-                    if old["token"] != incoming:
-                        raise PermissionError
-                    return self.respond(200, previous=True, **old)
-                else:
-                    return self.send(status, payload)
         token, session = desk.session(incoming, self.path == "/session")
         if self.path in ("/session", "/refresh"):
             if self.path == "/refresh":
@@ -198,7 +196,7 @@ class Handler(BaseHTTPRequestHandler):
                            for id in srv.catalog.native if catalog.native.get(id) != srv.catalog.native[id]):
                         raise InputError("先停止受影响的托管实例 / Stop the affected managed service first")
                     with srv.health_lock:
-                        if (catalog.native != srv.catalog.native or catalog.owned != srv.catalog.owned
+                        if (catalog.native != srv.catalog.native
                                 or catalog.options != srv.catalog.options or catalog.inventory != srv.catalog.inventory):
                             refreshed = Services(catalog, srv.pool)
                             refreshed.last_use = srv.services.last_use
@@ -212,7 +210,11 @@ class Handler(BaseHTTPRequestHandler):
                                 prepared=[p["token"] for p in session.prepared.copy().values()
                                           if p["services"] is srv.services and p["until"] > time.monotonic()],
                                 options=catalog.options, inventory=catalog.inventory,
-                                profile=srv.profile, **session_view(desk, session))
+                                profile=srv.profile, admin=self.operator or session.admin,
+                                unlockable=bool(getattr(srv, "admin_password", None)),
+                                **session_view(desk, session))
+        if self.path == "/unlock":
+            return self.unlock(session, data)
         if self.path == "/service":
             return self.service_action(session, data)
         if self.path == "/deployment":
@@ -271,9 +273,9 @@ class Handler(BaseHTTPRequestHandler):
 
                 deployment = {}
                 for ident, instance in instances.items():
-                    record = services.public(ident, ("online", instance), self.operator)
+                    record = services.public(ident, ("online", instance))
                     deployment[ident] = {k: record[k] for k in (
-                        "logical_id", "url", "roles", "choice", "device", "framework", "precision",
+                        "url", "roles", "choice", "device", "framework", "precision",
                         "model", "settings", "cpus", "verified",
                         "start_ms", "load_ms") if k in record}
                 job_id = desk.start(session, data, operation, route, metadata, locked=True,
@@ -313,6 +315,32 @@ class Handler(BaseHTTPRequestHandler):
         desk.warm_times.append(now)
         session.warm_times.append(now)
 
+    def unlock(self, session, data):
+        """Grant or drop start/stop permission for this browser workspace."""
+        srv = self.server
+        if self.headers.get("X-Campus-UI") != "1":
+            return self.respond(403, error="仅允许工作台页面 / Workbench page only")
+        if data == {"lock": True}:
+            session.admin = False
+            return self.respond(200, admin=self.operator)
+        password = getattr(srv, "admin_password", None)
+        if set(data) != {"password"} or not isinstance(data["password"], str):
+            raise InputError("无效请求 / Invalid request")
+        if not password:
+            return self.respond(403, error="未设置管理密码 / No admin password configured")
+        now = time.monotonic()
+        with srv.desk.lock:
+            failures = srv.unlock_failures
+            while failures and now-failures[0] >= 60:
+                failures.popleft()
+            if len(failures) >= 5:
+                return self.respond(429, error="尝试过多，请一分钟后再试 / Too many attempts")
+            if not hmac.compare_digest(data["password"].encode(), password):
+                failures.append(now)
+                return self.respond(403, error="管理密码错误 / Wrong password")
+        session.admin = True
+        return self.respond(200, admin=True)
+
     def service_action(self, session, data):
         srv = self.server
         if not isinstance(data.get("id"), str) or not isinstance(data.get("action"), str):
@@ -320,15 +348,11 @@ class Handler(BaseHTTPRequestHandler):
         ident, action = data["id"], data["action"]
         if action not in ("start", "stop", "warm", "apply"):
             raise InputError("无效操作 / Invalid action")
-        if action != "warm" and not self.operator:
-            return self.respond(403, error="共享页无启停权限 / SSH operator required")
+        if action != "warm" and not (self.operator or session.admin):
+            return self.respond(403, error="请先输入管理密码解锁 / Unlock with the admin password first")
         fields = {"id", "action"} if action == "warm" else {"id", "action", "confirm"}
         if action == "apply":
             fields.add("settings")
-        if action in ("start", "apply") and ident in srv.services.owned:
-            fields.add("extra")
-            if data.get("extra") is not True:
-                raise InputError("请在高级详情确认独立实例 / Confirm separate instance")
         if set(data) != fields or (action != "warm" and data["confirm"] is not True):
             raise InputError("请明确确认受管实例变更 / Confirmation required")
         if not srv.desk.slot.acquire(blocking=False):
@@ -338,29 +362,21 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if ident not in services.items:
                 raise InputError("未知服务 / Unknown service")
-            if action != "warm" and ident not in srv.catalog.native and ident not in services.owned:
-                return self.respond(403, error="非托管共享实例，禁止启停 / Unmanaged service")
+            if action != "warm" and ident not in srv.catalog.native and ident not in services.managed:
+                return self.respond(403, error="非本工作台管理的服务 / Unmanaged service")
             item = services.items[ident]
             services.lease((ident,))
             if action in ("start", "stop", "apply"):
                 try:
                     settings = validate_settings(item.device, data.get("settings", defaults(item.device)))
-                    if ident in services.owned:
-                        if action in ("start", "apply"):
-                            observed = asyncio.run(services.observe((ident,)))[ident]
-                            actual = services.broker_state.get(services.owned[ident], {})
-                            if observed[0] == "online" and (action == "start" or actual.get("settings") == settings):
-                                return self.respond(200, message="复用原实例 / Already running", reused=True)
-                            if observed[0] not in ("stopped", "online"):
-                                raise InputError("实例状态异常，禁止重复加载 / Check instance status")
-                        reply = services.broker.request(action, id=services.owned[ident], settings=settings,
-                                                        confirm=True)
-                        message = reply["message"]
-                        if action == "stop":
-                            if asyncio.run(services.observe((ident,)))[ident][0] != "stopped":
-                                raise InputError("未确认释放 / Release not verified")
-                        else:
-                            self.instances(services, (ident,))
+                    if ident in services.managed:
+                        if action == "start":
+                            if asyncio.run(services.observe((ident,)))[ident][0] == "online":
+                                return self.respond(200, message="已在运行 / Already running", reused=True)
+                        message = services.broker.request(action, id=services.managed[ident],
+                                                          settings=settings, confirm=True)["message"]
+                        if action == "stop" and asyncio.run(services.observe((ident,)))[ident][0] != "stopped":
+                            raise InputError("未确认释放 / Release not verified")
                     elif action == "apply":
                         if item.device != "CPU":
                             raise InputError("此服务没有可调整的 CPU 配置 / CPU service required")
@@ -390,7 +406,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 instance = self.instances(services, (ident,))[ident]
                 self.quota(session)
-                choice = services.public(ident, ("online", instance), self.operator)["choice"]
+                choice = services.public(ident, ("online", instance))["choice"]
                 route = dict(srv.catalog.baseline, **{item.key: choice})
                 if item.key == "answer":
                     route.update(plan=choice, terms=choice)
@@ -426,7 +442,7 @@ class Handler(BaseHTTPRequestHandler):
             ids, unsupported = services.plan(route, kind, mode)
             check_index(session, kind, index, metadata)
             observed = asyncio.run(services.observe(ids))
-            items = [services.public(id, observed[id], self.operator) for id in ids]
+            items = [services.public(id, observed[id]) for id in ids]
             if not prepare:
                 return self.respond(200, services=items, unsupported=unsupported, can_start=False)
             if data["services"] != list(ids):
@@ -475,7 +491,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.operator and not local_request(self.headers, True):
             return self.respond(403, error="仅允许同源 SSH 操作 / Local same-origin requests only")
-        if self.path not in ("/session", "/service", "/deployment", "/preview", "/trial", "/prepare", "/start", "/poll",
+        if self.path not in ("/session", "/unlock", "/service", "/deployment", "/preview", "/trial", "/prepare", "/start", "/poll",
                              "/stop", "/refresh", "/export"):
             return self.send(404)
         if self.headers.get_content_type() != "application/json":
@@ -515,14 +531,13 @@ if __name__ == "__main__":
     parser.add_argument("--workspaces", type=Path, default=Path(".local/workspaces"))
     parser.add_argument("--operator-socket", type=Path, help="Private Unix socket for SSH operators")
     parser.add_argument("--broker-socket", type=Path, help="Optional private fixed-project container broker")
-    parser.add_argument("--retain-previous", action="store_true",
-                        help="Drain existing workspaces from the previous P1 listener on loopback:48839")
+    parser.add_argument("--admin-password-file", type=Path,
+                        help="Owner-only file; its password unlocks start/stop on the web page")
     args = parser.parse_args()
     with ThreadingHTTPServer((args.host, args.port), Handler) as server:
         server.mode = args.mode
-        if args.retain_previous and args.port in (48838, 48839):
-            parser.error("Cannot drain this listener into itself")
-        server.previous = args.retain_previous
+        server.admin_password = admin_password(args.admin_password_file)
+        server.unlock_failures = deque()
         server.desk = Workbench(args.workspaces, args.max_concurrency)
         server.report, server.samples = args.report, args.samples
         server.config = {} if args.mode == "demo" else tomllib.loads(args.config.read_text("utf-8-sig"))

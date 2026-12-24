@@ -103,9 +103,21 @@ h2 i{display:inline-block;font:600 13px/28px system-ui;text-align:center;backgro
 #serviceCounts{margin-left:auto;color:var(--muted)}
 .console,.tasks{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;margin-top:12px}
 main>header,#services{grid-column:1/-1;margin:0}
-.console{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:22px;align-items:start}
-#serviceList{overflow:auto;max-height:clamp(390px,56vh,720px);padding:5px;scrollbar-gutter:stable;overflow-anchor:none}
-#serviceList>strong{display:block;font-size:13px;color:var(--muted);margin:10px 0 4px}
+.console{grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:18px;align-items:start}
+#serviceList{overflow:auto;max-height:640px;overflow-anchor:none}
+.svcRow{display:grid;grid-template-columns:minmax(0,1.5fr) repeat(3,minmax(0,1fr));gap:6px;align-items:center;border-bottom:1px solid var(--line);padding:2px 4px}
+.svcHead{font-size:12px;font-weight:600;color:var(--muted)}
+.svcGroup{font-size:12px;line-height:1.4;font-weight:600;color:var(--accent);background:var(--tint);padding:1px 6px}
+.svcModel{min-width:0;overflow-wrap:anywhere;line-height:1.3}.svcModel small{font-size:11px;margin-left:8px}
+#services .toolbar{margin:2px 0;align-items:center}#services .toolbar h2{margin:0}#services .toolbar button,#services .toolbar input,#services .toolbar select{min-height:0;padding:4px 10px}
+.svcCell{display:flex;align-items:center;flex-wrap:wrap;min-width:0}
+#services .svcCell button{margin:1px;padding:2px 7px;font-size:12px;min-height:26px}
+#services .svcCell .svcPick{background:var(--card);color:var(--muted);border:1px solid var(--line)}
+#services .svcCell .svcPick[data-state=online]{color:var(--accent)}
+#services .svcCell .svcPick[data-state=loading]{color:#8a5a00}
+#services .svcCell .svcPick[data-state=fault]{color:var(--alert)}
+#services .svcCell .svcPick[aria-pressed=true]{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+#endpoint{max-height:720px;overflow:auto}
 #serviceSearch{flex:1;min-width:min(100%,190px)}
 #services label,#services input,#services select,#services button{max-width:calc(100% - 6px)}
 #services input[type=number],#duration{width:85px}
@@ -123,23 +135,9 @@ main>header,#services{grid-column:1/-1;margin:0}
 #deployment pre{white-space:pre-wrap}
 #noIndex{display:block;margin-top:6px}
 #offlineTask{scroll-margin-top:16px}
-#serviceList button{min-height:58px}
-#serviceList button{display:flex;align-items:center;justify-content:space-between;width:100%;text-align:left;margin:0 0 6px;gap:10px}
-#serviceList small,#endpoint small,#endpoint code{display:block}
-#serviceList button>span:first-child{min-width:0;overflow-wrap:anywhere}
-#serviceList button>span:last-child{flex-shrink:0}
-#serviceList [aria-pressed=true],#endpoint{background:var(--tint);border-color:var(--accent)}
-#instanceDetails{margin:10px 0;border-block:1px solid var(--line);padding:8px 0}
-#instanceDetails summary,#bindingDetails summary{min-height:44px;display:flex;align-items:center;color:var(--accent)}
-#instanceDetails summary:before,#bindingDetails summary:before{content:"＋";margin-right:6px}
-#instanceDetails[open] summary:before,#bindingDetails[open] summary:before{content:"−"}
-#instanceList{display:grid;gap:6px;max-height:325px;overflow:auto;padding:5px}
-#instanceList button{margin:0;text-align:left;overflow-wrap:anywhere;width:100%}
-#instanceList [aria-pressed=true]{border-color:var(--accent);box-shadow:inset 3px 0 var(--accent)}
-#instanceList small,#instanceList code{white-space:normal}
-#instanceList code{font-size:12px}
-#bindingDetails{margin:8px 0;border-top:1px solid var(--line)}
-#bindingInfo,#migration{overflow-wrap:anywhere;color:var(--accent)}
+#endpoint small,#endpoint code{display:block}
+#endpoint{background:var(--tint);border-color:var(--accent)}
+#migration{overflow-wrap:anywhere;color:var(--accent)}
 .binding{font-size:12px;color:var(--muted);overflow-wrap:anywhere}
 [data-state=fault],.issue,#endpointError{color:var(--alert)}
 [data-state=online]{color:var(--accent)}
@@ -157,7 +155,7 @@ main>header,#services{grid-column:1/-1;margin:0}
 .prepare-results{font-size:13px}
 td:nth-child(4),th:nth-child(n+4){text-align:right}
 @media(max-width:1150px){.tasks{grid-template-columns:minmax(0,1fr)}}
-@media(max-width:840px){.console{grid-template-columns:minmax(0,1fr);gap:12px}#serviceList{max-height:340px}#endpoint{padding:10px}#serviceList button>span:last-child{max-width:40%}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:840px){.console{grid-template-columns:minmax(0,1fr);gap:12px}#serviceList{max-height:420px}#endpoint{padding:10px;max-height:none}.svcRow{grid-template-columns:repeat(3,minmax(0,1fr))}.svcRow>:first-child{grid-column:1/-1}.svcHead>:first-child{display:none}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:980px){#services{order:-3}#overview{order:-3}aside{order:1}#flows{order:-1}main{gap:8px}}
 @media(max-width:750px){td:nth-child(4),td:nth-child(5){text-align:left}td:nth-child(4):before{content:"客户端 ms · "}td:nth-child(5):before{content:"内部 · "}}
 .prepare-actions{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
@@ -168,18 +166,15 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <header><h1>星舟 · 会议助手　<small>{{label}}</small></h1>
 <nav hidden><a href="/report" target="_blank" rel="noopener">历史实测报告</a>　<a href="/download" download>下载报告 HTML</a></nav></header>
 <section id="services">
-<div class="toolbar"><h2><i>01</i>P1 模型服务 / Services</h2><span id="serviceCounts" role="status">探测中 / Checking</span><button id="checkServices">刷新 / Check</button></div>
-<small>推理 URL 仅限 P1 本机 / Loopback only · <span id="scope"></span></small>
+<div class="toolbar"><h2><i>01</i>P1 模型服务 / Services</h2><span id="serviceCounts" role="status">探测中 / Checking</span><small id="scope"></small><input type="password" id="adminPassword" placeholder="管理密码 / Password" aria-label="管理密码 / Admin password" autocomplete="current-password"><button id="unlock">解锁启停 / Unlock</button><button id="lock" hidden>锁定 / Lock</button><span id="unlockError" class="issue" role="alert"></span><button id="checkServices">刷新 / Check</button></div>
 <div class="console">
 <div>
 <div class="toolbar"><input type="search" id="serviceSearch" placeholder="搜索模型、角色、设备 / Search" aria-label="搜索服务 / Search services">
 <select id="serviceFilter" aria-label="状态 / Status"><option value="">全部状态 / All</option><option value="online">在线 / Online</option><option value="stopped">已停止 / Stopped</option><option value="loading">加载中 / Loading</option><option value="fault">故障 / Fault</option></select>
 <span id="serviceMatches"></span></div>
-<div id="serviceList" aria-label="逻辑服务 / Logical services"></div></div>
+<div class="svcRow svcHead" aria-hidden="true"><div>模型 · 精度 · 引擎</div><div>CPU</div><div>UHD 770</div><div>B70</div></div>
+<div id="serviceList" aria-label="模型服务 / Model services"></div></div>
 <div id="endpoint" hidden>
-<details id="instanceDetails"><summary id="instanceSummary">高级 · 物理实例 / Instances</summary>
-<small>选择下方实例作为服务操作目标，不改变链路绑定 / Service actions only</small>
-<div id="instanceList" role="group" aria-label="物理实例 / Physical instances"></div></details>
 <h3 id="endpointName"></h3><div id="endpointState"></div><code id="endpointUrl"></code>
 <small id="endpointInfo"></small><small id="timings"></small><div id="endpointError"></div>
 <div class="toolbar"><button id="serviceStart">启动 / Start</button><button id="serviceWarm">单服务预热 / Warmup</button><button id="serviceStop">停止 / Stop</button></div>
@@ -265,10 +260,6 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <div id="nodeSettings">
 <label>模型与精度 / Model &amp; precision<select id="model"></select></label>
 <label>引擎与设备 / Engine &amp; device<select id="engine"></select></label>
-<small id="bindingInfo"></small>
-<details id="bindingDetails"><summary>高级 · 绑定物理实例 / Bind instance</summary>
-<label>兼容的在线实例 / Online instances<select id="binding"></select></label>
-<small>仅修改当前节点，离线时不自动切换 / No automatic failover</small></details>
 <small id="constraint"></small>
 <h3>单模型测试 / Benchmark</h3><small>合成输入 · 预热 1 次 · 快测 3 次</small>
 <label>计时模式 / Mode<select id="metric"><option value="latency">延迟 / Latency ×1</option><option value="throughput">吞吐 / Throughput</option></select></label>

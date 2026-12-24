@@ -68,13 +68,12 @@
   root.append(preview,apply,hint,message);
   async function submit(change){
    const settings=read();
-   if(change&&!confirm(`确认应用到 ${s.name}？需要启动或重启独立实例，原预热将失效。外部共享服务不变。`))return;
-   if(change&&s.owned&&!confirmExtra(s))return;
+   if(change&&!confirm(`确认应用到 ${s.model} · ${s.device}？会重启该服务，所有正在使用它的人都会受影响。`))return;
    busy(true);document.querySelector('#stop').disabled=true;
    message.textContent=change?'正在应用 / Applying…':'正在校验 / Checking…';
    try{
     if(change){
-     const reply=await post('service',{id:s.id,action:'apply',settings,confirm:true,...(s.owned?{extra:true}:{})});
+     const reply=await post('service',{id:s.id,action:'apply',settings,confirm:true});
      message.textContent=reply.message;
      for(const side of Object.keys(steps)){
       const step=steps[side];
@@ -105,7 +104,7 @@
    apply.disabled=locked||!operator||!service.managed;
    preview.disabled=locked;
    hint.textContent=locked?'请等待当前操作结束 / Busy':!service.managed?
-    service.reason:!operator?'仅可生成配置 · 请通过 SSH 操作者入口应用':'应用将启动或重启此托管服务 · 需重新预热';
+    service.reason:!operator?'仅可生成配置 · 输入管理密码解锁后应用':'应用将启动或重启此服务 · 需重新预热';
    apply.title=hint.textContent;
   }};
  }

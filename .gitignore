@@ -29,7 +29,6 @@
 !/deployment_config.py
 !/deployment.js
 !/test_deployment.py
-!/previous.py
 !/test_readiness.py
 !/ir_worker.py
 !/ingest.py

@@ -26,7 +26,7 @@ class EmbeddingTests(unittest.IsolatedAsyncioTestCase):
         await api.embed("query", ["a", "Q:b", "Q:Q:c"])
         self.assertEqual(requests, [("doc", ["a", "b"]), ("query", ["Q:a", "Q:b", "Q:c"])])
 
-    def test_qualified_combination_with_explicit_alternatives(self):
+    def test_qualified_combination_is_one_service(self):
         with TemporaryDirectory() as tmp, patch("catalog.check", return_value={}), \
                 patch.object(Catalog, "discover_ocr"):
             root = Path(tmp)
@@ -46,21 +46,17 @@ class EmbeddingTests(unittest.IsolatedAsyncioTestCase):
             catalog = Catalog(args, cfg, profile("extract", cfg, root))
             services = Services(catalog)
             for device, port in (("CPU", 39121), ("UHD770", 39221)):
-                for prefix, inc in (("", 0), ("owned:", 200)):
-                    route = dict(catalog.baseline, doc=prefix+device, query_embedding=prefix+device)
-                    frozen, _ = catalog.select(route, {})
-                    self.assertEqual(frozen["doc"]["url"], frozen["query"]["url"])
-                    self.assertIn(f":{port+inc}/", frozen["query"]["url"])
-                    self.assertEqual(services.resolve("doc", route["doc"]),
-                                     services.resolve("query_embedding", route["query_embedding"]))
-                for prefix, inc in (("legacy:", 1), ("extra:", 201)):
-                    frozen, _ = catalog.select(dict(catalog.baseline, query_embedding=prefix+device), {})
-                    self.assertIn(f":{port+inc}/", frozen["query"]["url"])
+                route = dict(catalog.baseline, doc=device, query_embedding=device)
+                frozen, _ = catalog.select(route, {})
+                self.assertEqual(frozen["doc"]["url"], frozen["query"]["url"])
+                self.assertIn(f":{port}/", frozen["query"]["url"])
+                self.assertEqual(services.resolve("doc", device), services.resolve("query_embedding", device))
             frozen, _ = catalog.select(dict(catalog.baseline, doc="UHD770"), {})
             self.assertIn(":39121/", frozen["query"]["url"])
-            rows = services.logical({i: ("stopped", None) for i in services.items}, False)
+            rows = services.rows({i: ("stopped", None) for i in services.items})
             self.assertEqual(len(rows), 2)
-            self.assertTrue(all(len(r["instances"]) == 4 for r in rows))
+            self.assertEqual({r["device"] for r in rows}, {"CPU", "UHD770"})
+            self.assertEqual(services.managed, {f"{d}/OVMS/embedding": f"{d}/doc" for d in ("CPU", "UHD770")})
             (root/"query"/"openvino_model.bin").write_bytes(b"different")
             self.assertNotIn("CPU", Catalog(args, cfg, profile("extract", cfg, root)).combined)
 
@@ -78,27 +74,7 @@ class DeploymentTests(unittest.TestCase):
         with self.assertRaises(InputError):
             validate_settings("UHD770", {"cpus": [1]})
 
-    def test_owned_services_are_explicit_and_do_not_change_external_routes(self):
-        args = Namespace(mode="external", weights=None, uhd_port_offset=None,
-                         ir_root=None, vl_root=None, broker_socket="fixture")
-        config = {key: dict(model=key, url=f"http://127.0.0.1:{39121+i}/v3/embeddings")
-                  for i, key in enumerate(("doc", "query", "rerank", "asr"))}
-        config.update(ocr=dict(model="PP-OCRv5", det="", rec=""),
-                      llm=dict(model="Qwen3.6-35B-A3B-AWQ", url="http://127.0.0.1:39127/v1/chat/completions"))
-        catalog = Catalog(args, config, profile("external", config))
-        managed = dict(catalog.baseline, doc="owned:CPU")
-        cfg, _ = catalog.select(managed, {})
-        self.assertEqual(cfg["doc"]["url"], "http://127.0.0.1:39321/v3/embeddings")
-        self.assertEqual(config["doc"]["url"], "http://127.0.0.1:39121/v3/embeddings")
-        services = Services(catalog)
-        self.assertEqual(services.plan(managed, "build", "text"), (("managed/CPU/doc",), []))
-        with self.assertRaises(InputError):
-            catalog.select(dict(managed, answer="owned:B70"), {})
-        llm = dict(managed, plan="owned:B70", terms="owned:B70", answer="owned:B70")
-        cfg, _ = catalog.select(llm, {})
-        self.assertEqual(cfg["llm"]["url"], "http://127.0.0.1:39327/v1/chat/completions")
-
-    def test_unverified_managed_listener_is_not_probed(self):
+    def test_broker_verdict_gates_managed_services(self):
         import asyncio
         try:
             import httpx
@@ -107,7 +83,8 @@ class DeploymentTests(unittest.TestCase):
         args = Namespace(mode="demo", weights=None, uhd_port_offset=None,
                          ir_root=None, vl_root=None, broker_socket="fixture")
         services = Services(Catalog(args, {}, profile("demo", {})))
-        services.owned["owned"] = "CPU/doc"
-        with patch.object(services.broker, "request", return_value={"items": {}}), \
+        services.managed["managed"] = "CPU/doc"
+        reply = {"items": {"CPU/doc": dict(state="stopped", foreign=False)}}
+        with patch.object(services.broker, "request", return_value=reply), \
                 patch.object(httpx.AsyncClient, "get", side_effect=AssertionError):
-            self.assertEqual(asyncio.run(services.observe(("owned",))), {"owned": ("fault", None)})
+            self.assertEqual(asyncio.run(services.observe(("managed",))), {"managed": ("stopped", None)})
