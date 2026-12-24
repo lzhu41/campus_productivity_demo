@@ -10,7 +10,8 @@ from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
 
-from services import Demo, External
+from services import Demo, External, Extractive
+from metrics import report
 
 
 def chunks(root):
@@ -22,7 +23,8 @@ def chunks(root):
         source = path.relative_to(root)
         match = re.search(r"\d{4}-\d\d-\d\d", path.stem)
         day = date.fromisoformat(match[0]) if match else date.fromtimestamp(path.stat().st_mtime)
-        category = source.parts[0] if len(source.parts) > 1 else "default"
+        flat = re.match(r"([^_]+)_\d{4}-\d\d-\d\d_", path.stem)
+        category = source.parts[0] if len(source.parts) > 1 else (flat[1] if flat else "default")
         number = 0
         for paragraph in re.split(r"\n\s*\n", path.read_text("utf-8-sig").strip()):
             while paragraph:
@@ -51,8 +53,8 @@ async def build(root, store, api):
         raise ValueError("没有可索引文本")
     state = {"model": api.model, "docs": docs}
     index = None
-    for start in range(0, len(docs), 32):
-        rows = await api.embed("doc", [d["text"] for d in docs[start:start+32]])
+    for start in range(0, len(docs), 8):
+        rows = await api.embed("doc", [d["text"] for d in docs[start:start+8]])
         if isinstance(api, Demo):
             state.setdefault("grams", []).extend(rows)
         else:
@@ -121,6 +123,12 @@ async def ask(args, api, search, ms):
     if args.audio:
         with stage(ms, "asr"):
             question = await api.transcribe(args.audio)
+    if getattr(args, "ocr", None):
+        from ocr import recognize
+        with stage(ms, "ocr"):
+            question = await asyncio.to_thread(recognize, args.ocr, api.config["ocr"])
+    if not question.strip():
+        raise ValueError("输入为空")
     with stage(ms, "plan"):
         plan = await api.plan(question)
     with stage(ms, "calendar"):
@@ -135,7 +143,7 @@ async def ask(args, api, search, ms):
         order = await api.rank(terms, [d["text"] for d in hits])
         selected = {str(n): hits[i] for n, i in enumerate(order, 1)}
     with stage(ms, "answer"):
-        answer = await api.answer(question, events, {k: v["text"] for k, v in selected.items()})
+        answer = await api.answer(question, events, {k: v["text"] for k, v in selected.items()}, ms)
         refs = list(dict.fromkeys(re.findall(r"\[(\d+)\]", answer)))
         if any(k not in selected for k in refs) or (not refs and "[日程]" not in answer):
             raise ValueError("回答缺少有效引用")
@@ -154,31 +162,39 @@ async def run(args, api):
         print(args.mode, count, "chunks", ms, "ms")
         return
     search = load(store, api)
+    records = []
+    start = time.perf_counter()
     limit = asyncio.Semaphore(args.concurrency)
     store.mkdir(parents=True, exist_ok=True)
     with (store / "timings.jsonl").open("a", encoding="utf-8") as log:
         async def request():
             async with limit:
-                record = dict(id=uuid.uuid4().hex, mode=args.mode, ms={}, ok=False)
+                record = dict(id=uuid.uuid4().hex, mode=args.mode, ms={}, ok=False,
+                              start_ms=round((time.perf_counter()-start)*1000, 3))
+                records.append(record)
                 try:
                     with stage(record["ms"], "total"):
                         result = await ask(args, api, search, record["ms"])
                     record["ok"] = True
                     print(result)
+                except (ValueError, KeyError, TypeError, IndexError, OSError, RuntimeError) as exc:
+                    record["error"] = type(exc).__name__
                 finally:
                     line = json.dumps(record)
                     print(line)
                     print(line, file=log, flush=True)
 
-        async with asyncio.TaskGroup() as group:
-            for _ in range(args.requests):
-                group.create_task(request())
+        results = await asyncio.gather(*(request() for _ in range(args.requests)), return_exceptions=True)
+    stats = report(records, time.perf_counter()-start, store / "timeline.html")
+    print(json.dumps(stats))
+    if stats["failed"] or any(isinstance(r, BaseException) for r in results):
+        raise SystemExit(1)
 
 
 async def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=["build", "ask"])
-    parser.add_argument("--mode", required=True, choices=["demo", "external"])
+    parser.add_argument("--mode", required=True, choices=["demo", "extract", "external"])
     parser.add_argument("--docs", type=Path, default=Path("samples/docs"))
     parser.add_argument("--store", type=Path, default=Path(".local"))
     parser.add_argument("--calendar", type=Path, default=Path("samples/calendar.json"))
@@ -190,17 +206,20 @@ async def main():
     source.add_argument("--text")
     source.add_argument("--ocr", type=Path)
     args = parser.parse_args()
-    if args.ocr:
-        parser.error("PP-OCRv5 尚未接入")
     if min(args.requests, args.concurrency) < 1:
         parser.error("请求数与并发数必须为正")
     if args.mode == "demo":
-        if args.audio:
+        if args.audio or args.ocr:
             parser.error("离线演示只支持文本")
         print("DEMO 离线模拟，非模型性能")
         return await run(args, Demo())
     config = tomllib.loads(args.config.read_text("utf-8-sig"))
-    roles = ["doc"] if args.action == "build" else ["query", "llm", "rerank"]
+    roles = ["doc"] if args.action == "build" else ["query", "rerank"]
+    if args.action == "ask":
+        if not (args.text or args.audio or args.ocr):
+            parser.error("请指定输入")
+        if args.mode == "external":
+            roles.append("llm")
     if args.audio:
         roles.append("asr")
     for role in roles:
@@ -208,7 +227,10 @@ async def main():
             parser.error(f"缺少 {role} URL")
     import httpx
     async with httpx.AsyncClient(timeout=120, trust_env=False) as client:
-        await run(args, External(config, client))
+        cls = External if args.mode == "external" else Extractive
+        if cls is Extractive:
+            print("EXTRACT 真实检索 + 规则日期与摘录，不含 LLM")
+        await run(args, cls(config, client))
 
 
 if __name__ == "__main__":

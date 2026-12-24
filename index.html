@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>星舟 · 会议助手</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6f9;color:#152c45;font:16px/1.65 system-ui,sans-serif}
+main{width:min(1050px,92%);margin:5vh auto}header,form,.row{display:flex;align-items:center;gap:12px}
+header{justify-content:space-between;border-bottom:1px solid #d6dfe6;padding-bottom:18px}
+strong{letter-spacing:2px}b{color:#915400;background:#fff1cc;padding:5px 14px;border-radius:20px;font-size:14px}
+h1{font-size:clamp(28px,4vw,44px);margin:30px 0 0;letter-spacing:-1px}p,small{color:#536981}
+section{background:white;padding:24px;border:1px solid #dce5eb;border-radius:18px;min-width:0}
+input,button{font:inherit;border-radius:11px;padding:13px 16px}input{flex:1;min-width:0;border:1px solid #a6b9cc}
+button{background:#075c55;color:white;border:0;cursor:pointer}button:disabled{opacity:.5}
+article{display:grid;grid-template-columns:1.12fr 1fr;gap:18px;margin:18px 0}
+h2{font-size:18px;margin:0 0 15px}output{display:block;white-space:pre-wrap;overflow-wrap:anywhere;line-height:2}
+.row{font-size:14px;margin:10px 0}.row span{width:84px}.row em{font:13px monospace;text-align:right;width:82px}
+meter{flex:1;min-width:0;height:17px}meter::-webkit-meter-optimum-value{background:#128978}
+#total{float:right;color:#05776a}#ref{border-left:3px solid #148879;padding-left:12px;overflow-wrap:anywhere}
+@media(max-width:700px){article{grid-template-columns:1fr}form{align-items:stretch;flex-direction:column}section{padding:16px}}
+</style>
+<main><header><strong>星舟　/　办公助手</strong><b>演示模式 · 合成数据</b></header>
+<h1>下一场会议，要准备什么？</h1>
+<p>演示日历：2030 年 4 月 8 日 · 项目评审。仅使用合成资料，请勿输入真实工作信息。</p>
+<section><form><input aria-label="会议问题" maxlength="200" required value="2030-04-08 的项目评审会议几点开始，需要准备什么？"><button>查询会议 →</button></form>
+<small>可修改日期或问题。不写日期时默认查询演示日。</small></section>
+<article><section><h2>回答</h2><output aria-live="polite">提交问题后查看日程与相关资料。</output><p id="ref"></p></section>
+<section><h2>请求耗时 <span id="total"></span></h2><div id="bars">等待查询</div></section></article>
+<small>本页未调用真实服务：BGE、Qwen、语音与 OCR 均未接入此演示。耗时为本次规则检索实测，不代表模型性能。</small></main>
+<script>
+const $=s=>document.querySelector(s);
+const labels={plan:'日期解析',calendar:'日程查询',terms:'检索词',query_embedding:'字符特征',recall:'召回',rerank:'重排',answer:'回答与引用'};
+$('form').onsubmit=async e=>{
+ e.preventDefault();$('button').disabled=true;$('output').textContent='查询中…';
+ $('#bars').replaceChildren();$('#total').textContent=$('#ref').textContent='';
+ try{
+  const resp=await fetch('/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:$('input').value})});
+  if(!resp.ok)throw Error();
+  const {answer,ms}=await resp.json(),lines=answer.split('\n');
+  $('#ref').textContent='资料来源 · '+lines.pop();$('output').textContent=lines.join('\n');
+  $('#total').textContent=ms.total.toFixed(3)+' ms';
+  for(const [key,label] of Object.entries(labels)){
+   const row=document.createElement('div');row.className='row';
+   row.innerHTML='<span></span><meter min="0"></meter><em></em>';
+   row.firstChild.textContent=label;row.children[1].max=ms.total;row.children[1].value=ms[key];
+   row.lastChild.textContent=ms[key].toFixed(3)+' ms';$('#bars').append(row);
+  }
+ }catch{$('output').textContent='查询未完成，请检查日期和问题后重试。'}
+ finally{$('button').disabled=false}
+};
+</script></html>

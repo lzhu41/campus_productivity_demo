@@ -1,18 +1,19 @@
 # P1 部署目标；url 填写完整 POST 路径。仅在本地副本修改。
 [doc]
 device = "iGPU"
-model = "BAAI/bge-large-zh-v1.5"
+model = "bge-large-zh-v1.5"
 url = ""
 
 [query]
 device = "i7-13700 CPU"
-model = "BAAI/bge-large-zh-v1.5"
+model = "bge-large-zh-v1.5"
 url = ""
 prefix = "为这个句子生成表示以用于检索相关文章："
 
 [rerank]
 device = "iGPU"
-model = "BAAI/bge-reranker-large"
+# 可选 bge-reranker-base 或 bge-reranker-v2-m3，须配套更换权重
+model = "bge-reranker-large"
 url = ""
 
 [asr]
@@ -23,8 +24,11 @@ url = ""
 [llm]
 device = "B70"
 model = "Qwen3.6-27B-AWQ"
+stream = true
 url = ""
 
 [ocr]
 model = "PP-OCRv5"
-url = ""
+det = ""
+rec = ""
+charset = ""
