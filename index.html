@@ -18,17 +18,23 @@ meter{flex:1;min-width:0;height:17px}meter::-webkit-meter-optimum-value{backgrou
 #total{float:right;color:#05776a}#ref{border-left:3px solid #148879;padding-left:12px;overflow-wrap:anywhere}
 @media(max-width:700px){article{grid-template-columns:1fr}form{align-items:stretch;flex-direction:column}section{padding:16px}}
 </style>
-<main><header><strong>星舟　/　办公助手</strong><b>演示模式 · 合成数据</b></header>
+<main><header><strong>星舟　/　办公助手</strong><b>{{label}} · 合成数据</b></header>
 <h1>下一场会议，要准备什么？</h1>
 <p>演示日历：2030 年 4 月 8 日 · 项目评审。仅使用合成资料，请勿输入真实工作信息。</p>
 <section><form><input aria-label="会议问题" maxlength="200" required value="2030-04-08 的项目评审会议几点开始，需要准备什么？"><button>查询会议 →</button></form>
-<small>可修改日期或问题。不写日期时默认查询演示日。</small></section>
+<small>可修改日期或问题。建议明确写出日期，例如 2030-04-08。</small></section>
 <article><section><h2>回答</h2><output aria-live="polite">提交问题后查看日程与相关资料。</output><p id="ref"></p></section>
 <section><h2>请求耗时 <span id="total"></span></h2><div id="bars">等待查询</div></section></article>
-<small>本页未调用真实服务：BGE、Qwen、语音与 OCR 均未接入此演示。耗时为本次规则检索实测，不代表模型性能。</small></main>
+<small id="status"></small></main>
 <script>
 const $=s=>document.querySelector(s);
-const labels={plan:'日期解析',calendar:'日程查询',terms:'检索词',query_embedding:'字符特征',recall:'召回',rerank:'重排',answer:'回答与引用'};
+const mode='{{mode}}';
+$('#status').textContent={
+ demo:'离线规则检索，不调用模型。耗时不代表模型性能。',
+ extract:'真实 BGE 编码、FAISS 召回与 BGE 重排。日期和摘录使用规则，不调用大模型。',
+ external:'真实模型生成查询计划、检索词和回答，使用 BGE 编码与重排、FAISS 召回。首字耗时包含在回答阶段内。'
+}[mode]+' 本页仅开放合成办公文本，不读取私有文件。';
+const labels={plan:'日期解析',calendar:'日程查询',terms:'检索词',query_embedding:mode==='demo'?'字符特征':'向量编码',recall:'召回',rerank:'重排',answer:'回答与引用',ttft:'回答首字'};
 $('form').onsubmit=async e=>{
  e.preventDefault();$('button').disabled=true;$('output').textContent='查询中…';
  $('#bars').replaceChildren();$('#total').textContent=$('#ref').textContent='';
@@ -36,9 +42,12 @@ $('form').onsubmit=async e=>{
   const resp=await fetch('/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:$('input').value})});
   if(!resp.ok)throw Error();
   const {answer,ms}=await resp.json(),lines=answer.split('\n');
-  $('#ref').textContent='资料来源 · '+lines.pop();$('output').textContent=lines.join('\n');
+  const sources=lines.filter(line=>/^\[\d+\] .+#\d+ \(\d{4}-\d\d-\d\d\)$/.test(line));
+  $('#ref').textContent=sources.length?'资料来源 · '+sources.join(' · '):'来源 · 合成日程';
+  $('output').textContent=lines.filter(line=>!sources.includes(line)).join('\n');
   $('#total').textContent=ms.total.toFixed(3)+' ms';
   for(const [key,label] of Object.entries(labels)){
+   if(!(key in ms))continue;
    const row=document.createElement('div');row.className='row';
    row.innerHTML='<span></span><meter min="0"></meter><em></em>';
    row.firstChild.textContent=label;row.children[1].max=ms.total;row.children[1].value=ms[key];

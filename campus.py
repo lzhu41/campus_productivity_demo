@@ -180,6 +180,8 @@ async def run(args, api):
                 except (ValueError, KeyError, TypeError, IndexError, OSError, RuntimeError) as exc:
                     record["error"] = type(exc).__name__
                 finally:
+                    if not record["ok"]:
+                        record.setdefault("error", "UnexpectedError")
                     line = json.dumps(record)
                     print(line)
                     print(line, file=log, flush=True)
@@ -197,7 +199,7 @@ async def main():
     parser.add_argument("--mode", required=True, choices=["demo", "extract", "external"])
     parser.add_argument("--docs", type=Path, default=Path("samples/docs"))
     parser.add_argument("--store", type=Path, default=Path(".local"))
-    parser.add_argument("--calendar", type=Path, default=Path("samples/calendar.json"))
+    parser.add_argument("--calendar", type=Path)
     parser.add_argument("--config", type=Path, default=Path("p1.local.toml"))
     parser.add_argument("--requests", type=int, default=1)
     parser.add_argument("--concurrency", type=int, default=1)
@@ -206,6 +208,10 @@ async def main():
     source.add_argument("--text")
     source.add_argument("--ocr", type=Path)
     args = parser.parse_args()
+    if not args.calendar:
+        if args.action == "ask" and args.mode != "demo":
+            parser.error("真实模式必须显式指定 --calendar，避免混入合成日程")
+        args.calendar = Path("samples/calendar.json")
     if min(args.requests, args.concurrency) < 1:
         parser.error("请求数与并发数必须为正")
     if args.mode == "demo":
@@ -222,6 +228,8 @@ async def main():
             roles.append("llm")
     if args.audio:
         roles.append("asr")
+    if args.ocr and not all(config["ocr"].get(k) for k in ("det", "rec", "charset")):
+        parser.error("请指定 OCR 的 det、rec 和 charset")
     for role in roles:
         if not config[role]["url"].strip():
             parser.error(f"缺少 {role} URL")

@@ -1,6 +1,14 @@
-# 校园助手 Phase 1 · Case 1
+# 日程与会议助手 Phase 1 · Case 1
 
-独立的 Python 3.11+ asyncio 客户端，不依赖 EC-RAG，不部署模型。请从项目根目录运行。
+独立的 Python 3.11+ asyncio 客户端，不依赖 EC-RAG。从项目根目录运行。
+
+| 模式 | 检索 | 规划、检索词、回答 |
+|---|---|---|
+| `demo` | 标准库字符匹配 | 规则，非模型成绩 |
+| `extract` | OVMS BGE + FAISS + OVMS 重排 | 日期规则、日程标题、原文摘录，无 LLM |
+| `external` | 同上 | 三次真实模型调用，最后一次可用 SSE |
+
+运行 `python web.py`，打开 `http://127.0.0.1:8836/`。网页固定使用合成办公资料和日历，不能指定文件、索引或模型路径；请求只接受不超过 200 个字符的问题，不写问答日志。可通过 `--mode extract` 或 `--mode external` 启动独立页面，`--port` 改端口。没有用户认证，只在受信环境使用。页面计时是服务端问答耗时，不含浏览器往返。
 
 ## 离线演示（纯标准库，不代表模型性能）
 
@@ -14,7 +22,37 @@ python -m unittest
 所有样例均为虚构。预期看到 14:00 星舟实验课、蓝色记录本和护目镜，以及日程和文档引用。
 demo 只做日期匹配（缺省 2030-04-08）、字符二元组余弦检索、重合度排序和摘录，不调用网络、FAISS 或语音模型。
 
-## 外部服务模式
+## Core OVMS 和 B70 vLLM
+
+Linux Docker 部署，每条命令分别在一个终端前台运行，只发布回环地址。**使用可写的独立 IR 副本**：OVMS 会在模型目录写入图配置，文档和查询各一份。采用 `openvino/model_server:2026.5.0-gpu`，CPU 模式不传任何显卡。端口示例：
+
+```sh
+bash deploy.sh doc ../models/embedding 39121 CPU
+bash deploy.sh query ../models/query 39122 CPU
+bash deploy.sh rerank ../models/rerank 39123 CPU
+bash deploy.sh asr ../models/whisper 39124 CPU
+bash deploy.sh det ../models/det 39125 CPU
+bash deploy.sh rec ../models/rec 39126 CPU
+```
+
+- 文档与查询：同一 BGE-large-zh-v1.5 IR，包括 tokenizer、config 和模型，CLS、归一化。`/v3/embeddings`。
+- 精排：`/v3/rerank`。默认 `bge-reranker-large`；使用 `RERANK_MODEL=bge-reranker-base` 或 `bge-reranker-v2-m3` 时须同时换对应 IR 和客户端模型名，不会自动替换。原生 GenAI 与 OVMS 的数据不可合并。
+- ASR：`/v3/audio/transcriptions`，传 `model,file`，返回 `text`。可从已授权 Whisper large v3 turbo 权重用 `optimum-cli export openvino -m "$WHISPER" --task automatic-speech-recognition-with-past --weight-format fp16 ../models/whisper` 导出。
+- OCR：安装 `requirements-ocr.txt`，模型目录含 `1/model.xml` 和 `.bin`。在 `[ocr]` 填写 `det` 和 `rec` 完整 URL（路径分别为 `/v2/models/ppocrv5_det/infer`、`/v2/models/ppocrv5_rec/infer`），`charset` 指向识别模型对应的 `inference.yml`。适配 PP-OCRv5 mobile FP32 KServe 二进制接口，输入 `x`，输出 `fetch_name_0`，检测 960×736、识别 48×320、批量 1。客户端执行水平框裁剪与 CTC 解码，非复杂版面解析器。
+- 核显方案：先在宿主机用 `lspci -nn`、`ls -l /dev/dri/by-path` 确认实际 PCI 和设备名。设置 `RENDER_NODE` 为对应完整 render 路径，将 doc 和 rerank 最后一个参数改为 `UHD770`。只映射该节点，设备不匹配时拒绝启动，不能把只暴露 B70 的 `GPU` 当核显。Core 大模型可用 `CORE_MODEL=模型名 bash deploy.sh core-llm 模型目录 端口 CPU` 生成 OVMS text_generation 图。
+
+**B70**：先确认空闲显存和磁盘，设置 `RENDER_NODE` 为 B70 对应的 PCI render 路径。2026-12-24 从 Docker Hub 解析的正式版本为 `vllm/vllm-openai-xpu:v0.35.0`，当日 `latest` 和该版本的 digest 均为 `sha256:93ce21e9347e3087b2292dda4b3e3a64aa9b40a1d2155f658d7c4263ea376e6f`。脚本锁定 digest，不跟随 nightly。权重只读挂载，须另行准备。两条命令二选一：
+
+```sh
+# 单独的 35B-A3B AWQ INT4 g32 联调配置，权重以 compressed-tensors 封装
+bash deploy.sh b70-35 ../models/Qwen3.6-35B-A3B-AWQ 39127
+# 最终目标 27B AWQ INT4，非上面的模型
+bash deploy.sh b70 ../models/Qwen3.6-27B-AWQ 39127
+```
+
+`[llm]` 使用 `/v1/chat/completions`，`model` 必须与实际服务相同（35B 为 `Qwen3.6-35B-A3B-AWQ`，27B 为 `Qwen3.6-27B-AWQ`），无自动回退。选择 CPU 基线时同步修改配置中的设备标签。
+
+## CLI
 
 建议使用 Python 3.12 虚拟环境。安装 `python -m pip install -r requirements.txt`，
 复制 `p1.example.toml` 为 `p1.local.toml`，填写经授权的完整 POST URL 和服务实际模型名。
@@ -22,21 +60,24 @@ demo 只做日期匹配（缺省 2030-04-08）、字符二元组余弦检索、�
 `P1_DOC_KEY`、`P1_QUERY_KEY`、`P1_RERANK_KEY`、`P1_LLM_KEY`、`P1_ASR_KEY` 提供。
 
 ```sh
-python campus.py build --mode external --docs samples/docs
-python campus.py ask --mode external --calendar samples/calendar.json --text "2030-04-08 有什么课，要准备什么？"
-python campus.py ask --mode external --audio question.wav --requests 4 --concurrency 2
+python campus.py build --mode extract --docs samples/office
+python campus.py ask --mode extract --calendar samples/office.json --text "2030-04-08 项目评审需要准备什么？"
+python campus.py build --mode external --docs samples/office
+python campus.py ask --mode external --calendar samples/office.json --text "2030-04-08 项目评审需要准备什么？" --requests 4 --concurrency 2
+python campus.py ask --mode external --calendar samples/office.json --audio question.wav
+python campus.py ask --mode external --calendar samples/office.json --ocr question.png
 ```
 
-1. 递归读取 UTF-8（含 BOM）TXT、MD、Markdown。首层目录为类别，根目录为 default；日期取文件名首个 YYYY-MM-DD，否则取本地修改日期。保留相对来源和块号。按空行分段，长段每块 400 字符、重叠 40。每批最多 32 块送 iGPU 文档端点，归一化并持久化为 FAISS IndexFlatIP。
-2. 文本直接输入；音频用 CPU Whisper large v3 turbo，兼容 OpenAI transcription 的 multipart `model,file`，返回 `text`。`--ocr` 仅预留 PP-OCRv5，素材和接口待补。
-3. B70 Qwen3.6-27B-AWQ 使用非流式 OpenAI chat completions。请关闭思考输出，首次必须仅返回 `{"tool":"calendar","date":"2030-04-08"}` 格式。客户端只按日期读取一次本地 JSON 日程数组（字段见样例），不执行任意工具。第二次生成检索词。
-4. CPU 查询和 iGPU 文档使用独立 OpenAI embeddings 端点，均为 BGE-large-zh-v1.5，输入 `model,input`，返回 `data[].index,embedding`。保持向量空间一致，查询前缀只添加一次。召回最多 10 块；iGPU BGE reranker 接收 `model,query,documents,top_n`，返回按相关度降序的 `results[].index`（从 0 开始）。取最多 3 块交给第三次 LLM 回答，客户端校验引用编号并补充来源，不验证事实。
+1. 递归读取 UTF-8（含 BOM）TXT、MD、Markdown。首层目录为类别；扁平文件支持 `类别_YYYY-MM-DD_标题`，否则为 default。日期取文件名首个 YYYY-MM-DD，否则取本地修改日期。保留相对来源和块号。按空行分段，长段每块 400 字符、重叠 40。每批最多 8 块送文档端点，归一化并持久化为 FAISS IndexFlatIP。
+2. 文本、语音、图片三选一。真实模式须显式指定日程 JSON 数组（见 `samples/office.json`），无日程使用空数组，不要使用合成课程代替办公日程。
+3. external 首次规划必须仅返回 `{"tool":"calendar","date":"2030-04-08"}` 格式。客户端只按日期读取一次本地日程，不执行任意工具。第二次生成检索词。extract 仅识别显式日期，否则按本地当天查询。
+4. 查询前缀只添加一次。召回最多 10 块，精排取最多 3 块交给第三次 LLM 回答。客户端校验引用编号并补充来源，不验证事实。
 
 ## 计时与数据边界
 
 `--requests` 为同一输入的总请求数，`--concurrency` 为同时在途上限。建库打印总毫秒；
 问答逐请求输出各阶段和 total（毫秒，含网络，排除排队、加载索引和打印），
-追加到 `.local/<模式>/timings.jsonl`，只记录随机 ID、模式、耗时和成功状态。失败不回退模拟，批次遇错取消其余任务。
+追加到 `.local/<模式>/timings.jsonl`，只记录随机 ID、模式、相对起点、耗时、成功状态和错误类型。`timeline.html` 为最近一批时间轴。失败请求不取消其他请求，批次有失败返回非零。吞吐为成功数除以批次墙钟时间，p50/p95/p99 仅统计成功请求，采用最近秩。`stream=true` 时 `ttft` 为最终 LLM 请求开始到首个非空正文增量的时间，已包含在回答耗时内；收到完整 SSE 后再校验和显示引用。
 
 `--store` 可替换 `.local`。仅加载可信本地索引；清单包含原文和来源，旧 FAISS 文件在重建后保留。
 不要同时对同一目录建库，语料或模型改变后重建。终端可能显示原文和文件名。

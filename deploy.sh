@@ -14,7 +14,7 @@ case "$role" in
   asr) task=speech2text; name=whisper-large-v3-turbo ;;
   det|rec) task=ir; name=ppocrv5_$role ;;
   core-llm) task=text_generation; name=${CORE_MODEL:?set Core OVMS model name} ;;
-  b70) target=B70 ;;
+  b70|b70-35) target=B70 ;;
   *) exit 2 ;;
 esac
 if [[ "$target" != CPU ]]; then
@@ -23,28 +23,38 @@ if [[ "$target" != CPU ]]; then
   pci=/sys/class/drm/${node##*/}/device
   [[ $(<"$pci/vendor") == 0x8086 ]] || exit 2
   case "$role:$target:$(<"$pci/device")" in
-    b70:B70:0xe223) ;;
+    b70:B70:0xe223|b70-35:B70:0xe223) ;;
     *:UHD770:0xa780|*:UHD770:0x4680) target=GPU ;;
     *) echo "Device mismatch: refusing to start" >&2; exit 2 ;;
   esac
   devices=(--device "$node" --group-add "$(stat -c %g "$node")")
 fi
 opts=(--rm --name "case1-$role-$port" --user "$(id -u):$(id -g)" "${devices[@]}")
-if [[ "$role" == b70 ]]; then
-  python3 - "$dir/config.json" <<'PY'
+if [[ "$target" == B70 ]]; then
+  name=Qwen3.6-27B-AWQ
+  if [[ "$role" == b70-35 ]]; then name=Qwen3.6-35B-A3B-AWQ; fi
+  python3 - "$dir/config.json" "$role" <<'PY'
 import json, sys
 c = json.load(open(sys.argv[1]))
 q = c.get("quantization_config", {})
 t = c.get("text_config", c)
-if not (c.get("model_type") == "qwen3_5" and t.get("num_hidden_layers") == 64
+if sys.argv[2] == "b70-35":
+    groups = q.get("config_groups", {}).values()
+    if not (c.get("model_type") == "qwen3_5_moe" and t.get("num_experts") == 256
+            and q.get("quant_method") == "compressed-tensors"
+            and any(g["weights"]["num_bits"] == 4 and g["weights"]["group_size"] == 32 for g in groups)
+            and "qwen3.6-35b-a3b" in sys.argv[1].lower()):
+        sys.exit("Expected Qwen3.6-35B-A3B INT4 g32")
+elif not (c.get("model_type") == "qwen3_5" and t.get("num_hidden_layers") == 64
         and t.get("hidden_size") == 5120 and q.get("bits") == 4 and q.get("quant_method") == "awq"
         and "qwen3.6-27b" in sys.argv[1].lower()):
     sys.exit("Expected Qwen3.6-27B AWQ INT4")
 PY
   image=vllm/vllm-openai-xpu:v0.35.0@sha256:93ce21e9347e3087b2292dda4b3e3a64aa9b40a1d2155f658d7c4263ea376e6f
   exec docker run "${opts[@]}" --shm-size 2g -p "127.0.0.1:$port:8000" \
-    -e HOME=/tmp -e HF_HUB_OFFLINE=1 -v "$dir:/model:ro" "$image" \
-    --model /model --served-model-name Qwen3.6-27B-AWQ --max-model-len 8192
+    -e HOME=/tmp -e HF_HUB_OFFLINE=1 -e VLLM_NO_USAGE_STATS=1 -v "$dir:/model:ro" "$image" \
+    /model --served-model-name "$name" --max-model-len 8192 --max-num-seqs 4 \
+    --language-model-only --enforce-eager --gpu-memory-utilization 0.88
 fi
 runtime=()
 if [[ "$task" != ir ]]; then

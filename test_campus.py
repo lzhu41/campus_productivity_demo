@@ -1,11 +1,14 @@
+import json
+import io
 import tempfile
 import unittest
 from argparse import Namespace
+from contextlib import asynccontextmanager, redirect_stdout
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import campus
-from services import Demo
+from services import Demo, External, Extractive
 
 
 class CaseOne(unittest.IsolatedAsyncioTestCase):
@@ -36,3 +39,58 @@ class CaseOne(unittest.IsolatedAsyncioTestCase):
             first, second = campus.chunks(root)
             self.assertEqual((len(first["text"]), len(second["text"])), (400, 41))
             self.assertEqual(first["date"], "2030-04-08")
+
+    async def test_flat_office(self):
+        docs = list(campus.chunks(Path("samples/office")))
+        self.assertEqual((docs[0]["category"], docs[0]["date"]), ("meeting", "2030-04-08"))
+        api = Extractive({"doc": {"model": "bge"}, "query": {"model": "bge"}}, None)
+        plan = await api.plan("2030-04-08 评审准备")
+        events = campus.calendar(Path("samples/office.json"), plan)
+        result = await api.answer("", events, {"1": docs[0]["text"]}, {})
+        self.assertIn("10:00", result)
+        self.assertIn("风险清单", result)
+        self.assertNotIn("实验课", result)
+
+    async def test_stream(self):
+        class Response:
+            def raise_for_status(self):
+                pass
+
+            async def aiter_lines(self):
+                for delta in ({"role": "assistant"}, {"content": ""}, {"content": "资料"}, {"content": "[1]"}):
+                    yield "data: " + json.dumps({"choices": [{"delta": delta}]})
+                yield "data: [DONE]"
+
+        @asynccontextmanager
+        async def stream(method, url, headers, json):
+            self.assertTrue(json["stream"])
+            yield Response()
+
+        cfg = {"doc": {"model": "bge"}, "query": {"model": "bge"},
+               "llm": {"url": "", "model": "test", "stream": True}}
+        api = External(cfg, Namespace(stream=stream))
+        ms = {}
+        self.assertEqual(await api.answer("?", [], {"1": "资料"}, ms), "资料[1]")
+        self.assertGreaterEqual(ms["ttft"], 0)
+
+    async def test_failure_isolation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args = Namespace(store=Path(tmp), mode="demo", action="ask", concurrency=2, requests=2)
+            base = args.store / args.mode
+            await campus.build(Path("samples/office"), base, Demo())
+            replies = AsyncMock(side_effect=[ValueError("sensitive"), "success"])
+            with patch("campus.ask", replies), redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+                await campus.run(args, Demo())
+            rows = [json.loads(s) for s in (base / "timings.jsonl").read_text().splitlines()]
+            self.assertEqual(sorted(r["ok"] for r in rows), [False, True])
+            self.assertNotIn("sensitive", str(rows))
+            html = (base / "timeline.html").read_text("utf-8")
+            self.assertIn("1/2 OK", html)
+            self.assertNotIn("sensitive", html)
+
+    async def test_invalid_rerank_position(self):
+        cfg = {"doc": {"model": "bge"}, "query": {"model": "bge"}}
+        api = External(cfg, None)
+        api.post = AsyncMock(return_value={"results": [{"index": -1}]})
+        with self.assertRaises(ValueError):
+            await api.rank("评审", ["材料"])

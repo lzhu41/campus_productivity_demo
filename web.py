@@ -2,17 +2,38 @@ import argparse
 import asyncio
 import json
 import tempfile
+import tomllib
+from html import escape
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 from campus import ask, build, load, stage
-from services import Demo
+from services import Demo, External, Extractive
 
 
-class Office(Demo):
-    async def answer(self, question, events, evidence, ms):
-        schedule = "；".join(f"{e['time']} {e['title']} · {e['room']}" for e in events)
-        return f"{schedule or '当天没有会议记录'} [日程]\n{evidence['1']} [1]"
+async def office(mode, config, operation):
+    if mode == "demo":
+        return await operation(Demo())
+    import httpx
+    cls = Extractive if mode == "extract" else External
+    async with httpx.AsyncClient(timeout=120, trust_env=False) as client:
+        try:
+            return await operation(cls(config, client))
+        except httpx.HTTPError as exc:
+            raise RuntimeError("模型请求失败") from exc
+
+
+async def prepare(server, tmp):
+    async def index(api):
+        await build(Path("samples/office"), tmp, api)
+        return load(tmp, api)
+    server.search = await office(server.mode, server.config, index)
+    page = Path("index.html").read_text("utf-8")
+    labels = {"demo": "演示模式", "extract": "OVMS 实测 · 规则摘录"}
+    label = labels.get(server.mode)
+    if label is None:
+        label = "真实推理 · " + server.config["llm"]["model"]
+    server.page = page.replace("{{label}}", escape(label)).replace("{{mode}}", server.mode).encode()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -52,20 +73,26 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(400)
             args = argparse.Namespace(text=text.strip(), audio=None, calendar=Path("samples/office.json"))
             ms = {}
-            with stage(ms, "total"):
-                answer = asyncio.run(ask(args, Office(), self.server.search, ms))
+            async def query(api):
+                with stage(ms, "total"):
+                    return await ask(args, api, self.server.search, ms)
+            answer = asyncio.run(office(self.server.mode, self.server.config, query))
         except (ValueError, RecursionError):
             return self.send(400)
-        self.send(200, json.dumps(dict(answer=answer, ms=ms, mode="demo")).encode())
+        except (RuntimeError, KeyError, IndexError, OSError, TypeError):
+            return self.send(502)
+        self.send(200, json.dumps(dict(answer=answer, ms=ms, mode=self.server.mode)).encode())
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8836)
+    parser.add_argument("--mode", choices=["demo", "extract", "external"], default="demo")
+    parser.add_argument("--config", type=Path, default=Path("p1.local.toml"))
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp, HTTPServer((args.host, args.port), Handler) as server:
-        asyncio.run(build(Path("samples/office"), Path(tmp), Office()))
-        server.search = load(Path(tmp), Office())
-        server.page = Path("index.html").read_bytes()
+        server.mode = args.mode
+        server.config = {} if args.mode == "demo" else tomllib.loads(args.config.read_text("utf-8-sig"))
+        asyncio.run(prepare(server, Path(tmp)))
         server.serve_forever()
