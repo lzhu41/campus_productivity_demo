@@ -119,8 +119,8 @@ class OcrUi(unittest.TestCase):
             page.fill("#serviceDuration", "2")
             self.assertTrue(page.evaluate("""async () => {
                 const root = document.querySelector('#serviceList'), row = root.querySelector('button');
-                root.style.maxHeight='120px';
-                row.focus();root.scrollTop=48;
+                root.style.maxHeight='50px';
+                row.focus();root.scrollTop=20;
                 const y=scrollY,top=root.scrollTop,card=document.querySelector('[data-stage=ocr]');
                 await refreshServices();
                 return root.scrollTop===top && top>0 && scrollY===y && row===document.activeElement
