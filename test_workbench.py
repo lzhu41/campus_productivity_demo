@@ -92,13 +92,10 @@ class DeskTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(InputError):
             validate(dict(kind="probe", role="doc", url="other"), {}, 2)
 
-    async def test_whole_pipeline(self):
-        spec = dict(self.query, kind="pipeline")
-        job = Job(spec)
-        await job.execute(Demo(), self.ws, None, spec["question"], validate(spec, {}, 2))
-        self.assertEqual(job.view()["offline"]["counts"]["doc"], 11)
-        self.assertIn("风险清单", job.view()["rows"][0]["answer"])
-        self.assertFalse(self.ws.indexes)
+    def test_implicit_index_and_pipeline_are_rejected(self):
+        for kind in ("pipeline", "ask", "bench"):
+            with self.assertRaises(InputError):
+                validate(dict(self.query, kind=kind), {}, 2)
 
     def test_hot_samples_only(self):
         job = Job(dict(kind="probe", role="answer"))
@@ -122,11 +119,11 @@ class DeskTests(unittest.IsolatedAsyncioTestCase):
     async def test_private_build_and_query(self):
         spec = dict(kind="build", sample=True)
         build = Job(spec)
-        await build.execute(Demo(), self.ws, None, None, validate(spec, {}, 2))
+        await build.execute(Demo(), self.ws, None, validate(spec, {}, 2))
         self.assertEqual(build.view()["rows"][0]["nodes"]["ocr"]["state"], "skipped")
         self.query["index"] = build.created
         job = Job(self.query)
-        await job.execute(Demo(), self.ws, None, self.query["question"], None)
+        await job.execute(Demo(), self.ws, self.query["question"], None)
         self.assertIn("p.1#", job.view()["rows"][0]["answer"])
         _, other = self.desk.session(None, True)
         self.addCleanup(other.tmp.cleanup)
@@ -143,7 +140,7 @@ class DeskTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(InputError):
                 validate(dict(self.query, kind="bench", **patch), {}, 2)
         with self.desk.slot, self.assertRaises(BlockingIOError):
-            self.desk.start(self.ws, self.query, None, None, {})
+            self.desk.start(self.ws, self.query, None, {})
 
     def test_frozen_route(self):
         config = {"ocr": {"det": "http://127.0.0.1:8100/infer", "rec": "fixed"}}
@@ -176,8 +173,10 @@ class DeskTests(unittest.IsolatedAsyncioTestCase):
                     raise RuntimeError
                 return await super().plan(question)
 
-        job = Job(dict(self.query, kind="bench", total=2))
-        await job.execute(Flaky(), self.ws, lambda _: [dict(text="test", source="test", chunk=1, date="")],
-                          self.query["question"], None)
+        spec = dict(kind="build", sample=True)
+        build = Job(spec)
+        await build.execute(Demo(), self.ws, None, validate(spec, {}, 2))
+        job = Job(dict(self.query, index=build.created, kind="bench", total=2))
+        await job.execute(Flaky(), self.ws, self.query["question"], None)
         self.assertEqual(job.view()["summary"]["ok"], 1)
         self.assertEqual(job.view()["summary"]["failed"], 1)

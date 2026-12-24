@@ -1,18 +1,23 @@
 import argparse
 import asyncio
 import json
-import tempfile
+import logging
+import secrets
+import threading
 import time
 import tomllib
+from copy import deepcopy
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from campus import Trace, ask, build, load, stage
 from services import Demo, External, Extractive
 from ingest import InputError
 from catalog import Catalog
-from workbench import Workbench, profile
+from chain import exercise
+from operator_access import local_request, operator_socket
+from readiness import ROUTE_KEYS, TTL, Services, modality
+from workbench import Workbench, profile, validate
 
 
 def live_point(point):
@@ -32,28 +37,66 @@ async def office(mode, config, operation):
         return await operation(Demo())
     import httpx
     cls = Extractive if mode == "extract" else External
-    async with httpx.AsyncClient(timeout=120, trust_env=False) as client:
+    async with httpx.AsyncClient(timeout=30, trust_env=False) as client:
         try:
-            return await operation(cls(config, client))
+            return await operation(cls(deepcopy(config), client))
         except httpx.HTTPError as exc:
             raise RuntimeError("模型请求失败") from exc
 
 
-async def prepare(server, tmp):
-    async def index(api):
-        await build(Path("samples/office"), tmp, api)
-        return load(tmp, api)
-    server.search = await office(server.mode, server.config, index)
+def page_bytes(server):
     page = Path("index.html").read_text("utf-8")
     labels = {"demo": "演示模式", "extract": "OVMS 实测 · 规则摘录"}
     label = labels.get(server.mode)
     if label is None:
         label = "真实推理 · " + server.config["llm"]["model"]
-    server.page = page.replace("{{label}}", escape(label)).replace("{{mode}}", server.mode).encode()
+    return page.replace("{{label}}", escape(label)).replace("{{mode}}", server.mode).encode()
+
+
+def check_index(session, kind, index, metadata):
+    if kind == "build" and index is not None:
+        raise InputError("离线建库不使用已有索引 / Offline build does not take an index")
+    if kind != "build" and (not isinstance(index, str) or
+                            session.index_specs.get(index) != tuple(metadata["query_embedding"][:2])):
+        raise InputError("请选择兼容的会话索引 / Select a compatible workspace index")
+
+
+def session_view(desk, session):
+    with desk.lock:
+        return dict(indexes=session.indexes.copy(), index_models=session.index_specs.copy(),
+                    jobs=[dict(id=j.id, kind=j.kind, status=j.status) for j in session.jobs])
+
+
+def same_instances(observations, frozen):
+    return all(state == "online" and inode and frozen.get(id) == inode
+               for id, (state, inode) in observations.items()) and observations.keys() == frozen.keys()
+
+
+def cleanup_idle(server, stopping):
+    while not stopping.wait(30):
+        if not server.desk.slot.acquire(blocking=False):
+            continue
+        try:
+            services = server.services
+            for ident, last in tuple(services.last_use.items()):
+                if time.monotonic()-last < 1800:
+                    continue
+                try:
+                    server.pool.stop(ident)
+                except (RuntimeError, OSError, ValueError) as exc:
+                    logging.warning("Idle release failed: %s (%s)", ident, type(exc).__name__)
+                    continue
+                services.last_use.pop(ident)
+                services.warms.pop(ident, None)
+                with server.health_lock:
+                    server.health = None
+        finally:
+            server.desk.slot.release()
 
 
 class Handler(BaseHTTPRequestHandler):
     timeout = 5
+    operator = False
 
     def log_message(self, *args):
         pass
@@ -64,16 +107,33 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.send_header("Content-Security-Policy", "frame-ancestors 'none'; base-uri 'none'; object-src 'none'")
         if download:
             self.send_header("Content-Disposition", 'attachment; filename="case1-report.html"')
         self.end_headers()
         self.wfile.write(data)
 
     def do_GET(self):
+        if self.operator and not local_request(self.headers, False):
+            return self.send(403)
         if self.path == "/":
             return self.send(200, self.server.page, "text/html")
         if self.path == "/workbench.js":
             return self.send(200, self.server.javascript, "text/javascript")
+        if self.path == "/services":
+            srv = self.server
+            with srv.health_lock:
+                if time.monotonic()-srv.health_time >= 5 or srv.health is None:
+                    services = srv.services
+                    srv.health = asyncio.run(services.observe(tuple(services.items)))
+                    srv.health_services = services
+                    srv.health_time = time.monotonic()
+                    srv.health_timestamp = int(time.time()*1000)
+                items = [srv.health_services.public(id, srv.health[id], self.operator)
+                         for id in srv.health_services.items]
+            return self.respond(200, services=items, observed_at=srv.health_timestamp, operator=self.operator)
         if self.path in ("/report", "/download") and self.server.report:
             try:
                 return self.send(200, self.server.report.read_bytes(), "text/html", self.path == "/download")
@@ -108,24 +168,80 @@ class Handler(BaseHTTPRequestHandler):
                 if data or not desk.slot.acquire(blocking=False):
                     raise BlockingIOError
                 try:
-                    srv.catalog = Catalog(srv.args, srv.config, srv.profile)
+                    catalog = Catalog(srv.args, srv.config, srv.profile)
+                    if any(srv.pool.state(id)["state"] != "stopped"
+                           for id in srv.catalog.native if catalog.native.get(id) != srv.catalog.native[id]):
+                        raise InputError("先停止受影响的托管实例 / Stop the affected managed service first")
+                    with srv.health_lock:
+                        refreshed = Services(catalog, srv.pool)
+                        refreshed.last_use = srv.services.last_use
+                        refreshed.warms = srv.services.warms
+                        srv.catalog, srv.services = catalog, refreshed
+                        srv.health = None
                 finally:
                     desk.slot.release()
             catalog = srv.catalog
             return self.respond(200, token=token, limit=desk.limit, choices=catalog.remote,
                                 options=catalog.options, inventory=catalog.inventory,
-                                profile=srv.profile, indexes=session.indexes.copy(),
-                                jobs=[dict(id=j.id, kind=j.kind, status=j.status) for j in session.jobs])
+                                profile=srv.profile, **session_view(desk, session))
+        if self.path == "/service":
+            return self.service_action(session, data)
+        if self.path in ("/preview", "/prepare", "/trial"):
+            return self.prepare_task(session, data)
         if self.path == "/start":
             route = data.pop("route", None)
-            catalog = srv.catalog
-            config, metadata = catalog.select(route, data)
-            if "wav" in data and srv.mode == "demo":
-                raise InputError("演示模式不支持语音 / ASR unavailable")
+            if not desk.slot.acquire(blocking=False):
+                raise BlockingIOError
+            transferred = False
+            try:
+                catalog = srv.catalog
+                services = srv.services
+                kind = data.get("kind")
+                if kind == "probe":
+                    validate(data, session.indexes, desk.limit)
+                    config, metadata = catalog.select(route, data)
+                    key = data["role"]
+                    ident = services.resolve(key, route[key])
+                    if ident not in services.items or not catalog.options[key][route[key]]["model"]:
+                        raise InputError("非模型服务 / Not a model endpoint")
+                    instances = self.instances(services, (ident,))
+                else:
+                    prep_id = data.pop("prepared", None)
+                    validate(data, session.indexes, desk.limit)
+                    saved = session.prepared.get(kind)
+                    if (not saved or prep_id != saved["token"] or route != saved["route"]
+                            or data.get("index") != saved["index"] or modality(kind, data) != saved["modality"]
+                            or saved["until"] <= time.monotonic() or saved["services"] is not srv.services):
+                        raise InputError("准备已失效，请重新预览和预热 / Prepare again")
+                    config, metadata = saved["config"], saved["metadata"]
+                    check_index(session, kind, data.get("index"), metadata)
+                    instances = saved["instances"]
+                    if not same_instances(asyncio.run(services.observe(tuple(instances))), instances):
+                        session.prepared.pop(kind, None)
+                        raise InputError("服务已更换或退出 / Prepare again")
 
-            async def operation(fn):
-                return await office(srv.mode, config, fn)
-            job_id = desk.start(session, data, operation, srv.search, route, catalog, metadata)
+                services.lease(tuple(instances))
+
+                async def guard():
+                    observed = await services.observe(tuple(instances))
+                    if not same_instances(observed, instances):
+                        if kind != "probe":
+                            session.prepared.pop(kind, None)
+                        raise InputError("服务退出、更换或未就绪 / Service changed or unavailable")
+
+                async def operation(fn):
+                    async def bound(api):
+                        services.bind(api, route, instances)
+                        return await fn(api)
+                    return await office(srv.mode, config, bound)
+
+                job_id = desk.start(session, data, operation, route, metadata, locked=True,
+                                    guard=guard, release=services.release)
+                transferred = True
+            finally:
+                if not transferred:
+                    srv.services.release()
+                    desk.slot.release()
             return self.respond(202, id=job_id)
         job = next((j for j in session.jobs if j.id == data.get("id")), None)
         if not job:
@@ -137,8 +253,150 @@ class Handler(BaseHTTPRequestHandler):
             raise BlockingIOError
         return self.respond(200, job=job.view(export), indexes=session.indexes.copy())
 
+    def instances(self, services, ids):
+        observed = asyncio.run(services.observe(ids))
+        instances = {id: value[1] for id, value in observed.items()}
+        if not same_instances(observed, instances):
+            raise InputError("服务未就绪或实例不可辨识 / Unavailable or unverified service")
+        return instances
+
+    def quota(self, session):
+        now = time.monotonic()
+        desk = self.server.desk
+        for history, limit in ((desk.warm_times, 20), (session.warm_times, 10)):
+            while history and now-history[0] >= 60:
+                history.popleft()
+            if len(history) >= limit:
+                wait = int(60-(now-history[0]))+1
+                raise InputError(f"预热与试跑达到限额 / Retry in {wait} s")
+        desk.warm_times.append(now)
+        session.warm_times.append(now)
+
+    def service_action(self, session, data):
+        srv = self.server
+        if set(data) != {"id", "action"} or not isinstance(data["id"], str):
+            raise InputError("服务参数无效 / Invalid service fields")
+        ident, action = data["id"], data["action"]
+        if action not in ("start", "stop", "warm"):
+            raise InputError("无效操作 / Invalid action")
+        if action != "warm" and not self.operator:
+            return self.respond(403, error="共享页无启停权限 / SSH operator required")
+        if not srv.desk.slot.acquire(blocking=False):
+            raise BlockingIOError
+        session.busy = True
+        services = srv.services
+        try:
+            if ident not in services.items:
+                raise InputError("未知服务 / Unknown service")
+            if action != "warm" and ident not in srv.catalog.native:
+                return self.respond(403, error="非托管共享实例，禁止启停 / Unmanaged service")
+            services.lease((ident,))
+            if action in ("start", "stop"):
+                try:
+                    if action == "start":
+                        srv.pool.start(ident, srv.catalog.native[ident])
+                        self.instances(services, (ident,))
+                        message = "服务已就绪 / Ready"
+                    else:
+                        srv.pool.stop(ident)
+                        if srv.pool.state(ident)["state"] != "stopped":
+                            raise InputError("未确认释放 / Exit not verified")
+                        services.last_use.pop(ident, None)
+                        services.warms.pop(ident, None)
+                        message = "进程已退出 · 监听已释放 / Process and listener released"
+                except InputError:
+                    raise
+                except (RuntimeError, OSError, ValueError) as exc:
+                    raise InputError("托管操作失败 / Managed operation failed: "+type(exc).__name__) from exc
+            else:
+                instance = self.instances(services, (ident,))[ident]
+                self.quota(session)
+                item = services.items[ident]
+                choice = ident if ident in srv.catalog.native else item.device
+                route = dict(srv.catalog.baseline, **{item.key: choice})
+                config, _ = srv.catalog.select(route, {})
+
+                async def run(api):
+                    services.bind(api, route, (ident,))
+                    return await services.warm(api, ident, instance)
+                ms = asyncio.run(office(srv.mode, config, run))
+                message = f"预热完成 / Warmed · {ms} ms"
+            return self.respond(200, message=message)
+        finally:
+            services.release()
+            session.busy = False
+            with srv.health_lock:
+                srv.health = None
+            srv.desk.slot.release()
+
+    def prepare_task(self, session, data):
+        srv, prepare = self.server, self.path != "/preview"
+        desk = srv.desk
+        if set(data) != {"route", "kind", "modality", "index"} | ({"services"} if prepare else set()):
+            raise InputError("无效准备参数 / Invalid preparation fields")
+        kind, mode, index, route = (data[k] for k in ("kind", "modality", "index", "route"))
+        if not isinstance(kind, str) or kind not in ROUTE_KEYS:
+            raise InputError("无效任务 / Invalid task")
+        if not desk.slot.acquire(blocking=False):
+            raise BlockingIOError
+        session.busy = True
+        try:
+            services = srv.services
+            config, metadata = services.catalog.select(route, data)
+            ids, unsupported = services.plan(route, kind, mode)
+            check_index(session, kind, index, metadata)
+            observed = asyncio.run(services.observe(ids))
+            items = [services.public(id, observed[id], self.operator) for id in ids]
+            if not prepare:
+                return self.respond(200, services=items, unsupported=unsupported, can_start=False)
+            if data["services"] != list(ids):
+                raise InputError("服务选择已变化，请重新预览 / Confirm exact service selection")
+            if unsupported:
+                raise InputError("模型服务不可用 / Unsupported service")
+            now = time.monotonic()
+            instances = {id: inode for id, (_, inode) in observed.items()}
+            saved = session.prepared.get(kind)
+            if (self.path == "/prepare" and saved and saved["services"] is services and saved["route"] == route
+                    and saved["modality"] == mode and saved["index"] == index and saved["until"] > now
+                    and same_instances(observed, saved["instances"])):
+                return self.respond(200, **dict(saved["public"], ttl=max(0, saved["until"]-now)), reused=True)
+            if not same_instances(observed, instances):
+                session.prepared.pop(kind, None)
+                raise InputError("服务未就绪 / Start or repair the selected services first")
+            if ids:
+                self.quota(session)
+            if self.path == "/prepare":
+                session.prepared.pop(kind, None)
+            services.lease(ids)
+
+            async def warm(api):
+                services.bind(api, route, ids)
+                return await asyncio.wait_for(exercise(api, session.root, kind, mode, index), 150)
+
+            try:
+                chain = asyncio.run(office(srv.mode, config, warm))
+            except (OSError, ImportError, RuntimeError, ValueError, TypeError, IndexError, KeyError) as exc:
+                raise InputError("链路失败 / Chain failed: "+type(exc).__name__) from exc
+            if not same_instances(asyncio.run(services.observe(ids)), instances):
+                raise InputError("服务已变化 / Service changed")
+            if self.path == "/trial":
+                return self.respond(200, services=items, chain=chain)
+            until = time.monotonic()+TTL
+            public = dict(services=items, results=[], chain=chain, token=secrets.token_urlsafe(24), ttl=TTL)
+            session.prepared[kind] = dict(token=public["token"], route=route, modality=mode, index=index,
+                                          until=until, services=services, instances=instances, config=config,
+                                          metadata=metadata, public=public)
+            return self.respond(200, **public, reused=False)
+        finally:
+            srv.services.release()
+            session.busy = False
+            desk.slot.release()
+
     def do_POST(self):
-        if self.path not in ("/ask", "/session", "/start", "/poll", "/stop", "/refresh", "/export"):
+        if self.operator and not local_request(self.headers, True):
+            return self.respond(403, error="仅允许同源 SSH 操作 / Local same-origin requests only")
+        if self.path not in ("/session", "/service", "/preview", "/trial", "/prepare", "/start", "/poll",
+                             "/stop", "/refresh", "/export"):
             return self.send(404)
         if self.headers.get_content_type() != "application/json":
             return self.send(415)
@@ -147,24 +405,7 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < size <= (7000000 if self.path == "/start" else 2048):
                 return self.send(413)
             data = json.loads(self.rfile.read(size).decode("utf-8"))
-            if self.path != "/ask":
-                return self.work(data)
-            if not isinstance(data, dict) or set(data) != {"question"}:
-                return self.send(400)
-            text = data["question"]
-            if not isinstance(text, str) or not 1 <= len(text.strip()) <= 200:
-                return self.send(400)
-            args = argparse.Namespace(text=text.strip(), audio=None, calendar=Path("samples/office.json"))
-            ms = Trace()
-            async def query(api):
-                with stage(ms, "total"):
-                    return await ask(args, api, self.server.search, ms)
-            if not self.server.desk.slot.acquire(blocking=False):
-                raise BlockingIOError
-            try:
-                answer = asyncio.run(office(self.server.mode, self.server.config, query))
-            finally:
-                self.server.desk.slot.release()
+            return self.work(data)
         except InputError as exc:
             return self.respond(400, error=str(exc))
         except PermissionError:
@@ -175,7 +416,6 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(400)
         except (RuntimeError, KeyError, IndexError, OSError, TypeError):
             return self.send(502)
-        self.send(200, json.dumps(dict(answer=answer, ms=ms, ts=ms.timestamps, mode=self.server.mode)).encode())
 
 
 if __name__ == "__main__":
@@ -193,17 +433,33 @@ if __name__ == "__main__":
     parser.add_argument("--vl-root", type=Path)
     parser.add_argument("--max-concurrency", type=int, choices=(1, 2, 4), default=4)
     parser.add_argument("--workspaces", type=Path, default=Path(".local/workspaces"))
+    parser.add_argument("--operator-socket", type=Path, help="Private Unix socket for SSH operators")
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer((args.host, args.port), Handler) as server:
+    with ThreadingHTTPServer((args.host, args.port), Handler) as server:
         server.mode = args.mode
         server.desk = Workbench(args.workspaces, args.max_concurrency)
         server.report, server.samples = args.report, args.samples
         server.config = {} if args.mode == "demo" else tomllib.loads(args.config.read_text("utf-8-sig"))
+        if server.config.get("ocr", {}).get("charset"):
+            server.config["ocr"]["charset"] = str((args.config.parent / server.config["ocr"]["charset"]).resolve())
         server.javascript = Path("workbench.js").read_bytes()
         server.args = args
         server.profile = profile(args.mode, server.config, args.weights)
         server.catalog = Catalog(args, server.config, server.profile)
-        asyncio.run(prepare(server, Path(tmp)))
+        from native_pool import Pool
+        server.pool = Pool()
+        server.services = Services(server.catalog, server.pool)
+        server.health, server.health_time, server.health_lock = None, 0, threading.Lock()
+        server.page = page_bytes(server)
         server.page = server.page.replace(b"{{report}}", str(bool(args.report)).lower().encode())
         server.page = server.page.replace(b"{{samples}}", str(bool(args.samples)).lower().encode())
-        server.serve_forever()
+        with operator_socket(args.operator_socket, server, Handler):
+            stopping = threading.Event()
+            cleaner = threading.Thread(target=cleanup_idle, args=(server, stopping), daemon=True)
+            cleaner.start()
+            try:
+                server.serve_forever()
+            finally:
+                stopping.set()
+                cleaner.join()
+                server.pool.close()

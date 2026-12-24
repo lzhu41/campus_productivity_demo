@@ -9,7 +9,7 @@ import numpy as np
 import yaml
 
 
-def infer(client, url, image):
+def infer(client, url, image, headers=None, trace=None, key=None):
     tensor = np.ascontiguousarray(image.transpose(2, 0, 1)[None], dtype="<f4")
     head = json.dumps({
         "inputs": [{"name": "x", "datatype": "FP32", "shape": tensor.shape,
@@ -17,8 +17,11 @@ def infer(client, url, image):
         "outputs": [{"name": "fetch_name_0", "parameters": {"binary_data": True}}],
     }).encode()
     response = client.post(url, content=head + tensor.tobytes(), headers={
-        "Content-Type": "application/octet-stream", "Inference-Header-Content-Length": str(len(head))})
+        **(headers or {}), "Content-Type": "application/octet-stream",
+        "Inference-Header-Content-Length": str(len(head))})
     response.raise_for_status()
+    if headers and trace is not None and "X-Inference-Ms" in response.headers:
+        trace.internal[key] = round(trace.internal.get(key, 0) + float(response.headers["X-Inference-Ms"]), 3)
     n = int(response.headers["Inference-Header-Content-Length"])
     out = json.loads(response.content[:n])["outputs"][0]
     if out["datatype"] != "FP32":
@@ -46,7 +49,7 @@ def recognize(path, config, trace=None):
         start = time.perf_counter()
         done = False
         try:
-            out = infer(client, config[name], arr)
+            out = infer(client, config[name], arr, config.get(name+"_headers"), trace, name)
             done = True
             return out
         finally:

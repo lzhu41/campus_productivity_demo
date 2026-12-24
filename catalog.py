@@ -1,12 +1,9 @@
 """Operator-owned model inventory. Only opaque choices and profiles cross HTTP."""
-import asyncio
-import time
 from importlib.metadata import PackageNotFoundError, version
 from copy import deepcopy
 from urllib.parse import urlsplit
 
 from ingest import InputError
-from ir_worker import Worker
 from routing import devices, endpoint, freeze
 
 
@@ -80,6 +77,8 @@ class Catalog:
                 self.add(k, route[k], route[k], meta, state, k in models)
         if args.ir_root and args.mode != "demo":
             self.discover(args.ir_root.resolve())
+        if args.weights and args.mode != "demo":
+            self.discover_ocr(args.weights.resolve())
         if args.vl_root:
             for role in ("Embedding", "Reranker"):
                 name = f"Qwen3-VL-{role}-2B"
@@ -104,6 +103,26 @@ class Catalog:
             if title not in self.inventory or state == "ready" or self.inventory[title].startswith("未部署"):
                 self.inventory[title] = label
 
+    def discover_ocr(self, root):
+        try:
+            runtime, targets = version("openvino"), hardware()
+        except (ImportError, PackageNotFoundError):
+            self.inventory["PP-OCRv5 Runtime"] = "不可用 / Missing runtime"
+            return
+        for key in ("det", "rec"):
+            folder = root / key / "1"
+            if (folder.resolve() != folder or not all((folder / f).is_file() and not (folder / f).is_symlink()
+                                                      for f in ("model.xml", "model.bin"))):
+                self.inventory["PP-OCRv5 Runtime "+key] = "不可用 / Missing IR"
+                continue
+            for device, target in targets.items():
+                ident = f"ppocrv5:{key}:{device}"
+                self.native[ident] = (folder, target, key)
+                meta = list(self.profile[key])
+                meta[4:] = ["OpenVINO Runtime "+runtime,
+                            "Intel UHD 770" if device == "UHD770" else "Intel Core i7-13700 CPU"]
+                self.add(key, ident, device, meta, "start", True)
+
     def discover(self, root):
         try:
             runtime = version("openvino-genai")
@@ -126,7 +145,7 @@ class Catalog:
                     continue
                 for device, target in targets.items():
                     ident = f"{name}:{precision}:{device}"
-                    self.native[ident] = (folder, target)
+                    self.native[ident] = (folder, target, "rerank" if roles == ("rerank",) else "embedding")
                     for key in roles:
                         meta = list(self.profile[key])
                         meta[0:2] = ["BAAI/"+name, precision.upper()]
@@ -149,51 +168,5 @@ class Catalog:
             if ident not in self.native:
                 remote[k] = ident
         meta["ttft"] = meta["answer"]
-        if data.get("kind") != "probe" and meta["doc"][:2] != meta["query_embedding"][:2]:
-            raise InputError("文档与查询的模型及精度须一致 / Match embedding models")
         cfg = freeze(self.config, self.remote, remote, self.args.uhd_port_offset)
         return cfg, meta
-
-    async def prepare(self, api, job, stack):
-        if job.kind == "probe":
-            keys = [job.options["role"]]
-        elif job.kind == "build":
-            keys = ["det", "rec", "doc"]
-        else:
-            keys = [*LLM, "query_embedding", "rerank"]
-            if job.audio:
-                keys.append("asr")
-            if job.kind == "pipeline" and job.options["index"] == "sample":
-                keys.extend(("doc", "det", "rec"))
-        chosen = {k: job.route[k] for k in keys if self.options[k][job.route[k]]["model"]}
-        if job.kind == "probe" and not chosen:
-            raise InputError("非模型节点 / Not a model")
-        remote = [k for k, ident in chosen.items() if ident not in self.native]
-        if remote and self.args.weights:
-            job.phase = "服务检查 / Preflight"
-            start = time.monotonic()
-            health = await asyncio.to_thread(check, api.config, remote)
-            job.setup["preflight"] = round((time.monotonic()-start)*1000, 3)
-            for k in remote:
-                if not health[k]:
-                    raise InputError(f"{k} 服务不可用 / Endpoint unavailable")
-        if self.args.weights:
-            api.assets = self.args.weights
-        if job.profile["doc"][1] == "FP16":
-            api.model += ":FP16"
-        loaded = {}
-        for k, ident in chosen.items():
-            if ident not in self.native:
-                continue
-            if job.cancel.is_set():
-                raise InterruptedError
-            job.phase = "加载 / Loading · "+k
-            if ident not in loaded:
-                start = time.monotonic()
-                worker = Worker()
-                stack.push_async_callback(worker.close)
-                await worker.start(*self.native[ident], k == "rerank")
-                loaded[ident] = worker
-                job.setup[k] = round((time.monotonic()-start)*1000, 3)
-            api.native["query" if k == "query_embedding" else k] = loaded[ident]
-        job.phase = "执行 / Inference"

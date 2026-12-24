@@ -1,0 +1,51 @@
+"""An SSH-forwardable Unix listener with no TCP management port."""
+import os
+import re
+import socket
+import socketserver
+import struct
+import threading
+from contextlib import contextmanager
+
+
+def local_request(headers, post):
+    host = headers.get("Host", "")
+    if not re.fullmatch(r"127\.0\.0\.1:[0-9]{1,5}", host) or len(headers.get_all("Host", [])) != 1:
+        return False
+    if headers.get("Sec-Fetch-Site", "none") not in ("none", "same-origin"):
+        return False
+    return not post or (headers.get("Origin") == "http://" + host
+                        and headers.get("X-Campus-UI") == "1")
+
+
+@contextmanager
+def operator_socket(path, server, handler):
+    if not path:
+        yield
+        return
+    parent = path.parent.stat()
+    if (not path.is_absolute() or path.resolve() != path or parent.st_uid != os.getuid()
+            or parent.st_mode & 0o077 or path.exists()):
+        raise ValueError("Operator socket requires an unused path in a private owner-only directory")
+
+    class PrivateHTTP(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+        daemon_threads = True
+
+        def verify_request(self, request, client_address):
+            credentials = request.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
+            return struct.unpack("3i", credentials)[1] == os.getuid()
+
+        def finish_request(self, request, client_address):
+            class OperatorHandler(handler):
+                operator = True
+            OperatorHandler(request, ("127.0.0.1", 0), server)
+
+    with PrivateHTTP(str(path), handler) as listener:
+        path.chmod(0o600)
+        thread = threading.Thread(target=listener.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield
+        finally:
+            listener.shutdown()
+            path.unlink(missing_ok=True)

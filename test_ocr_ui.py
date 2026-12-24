@@ -16,13 +16,18 @@ class OcrUi(unittest.TestCase):
     def test_editor_and_nested_spans(self):
         profiles = profile("demo", {})
         options = {}
+        services = []
         for role in ("det", "rec"):
             options[role] = {}
             for device, name in (("CPU", "CPU"), ("UHD770", "Intel UHD 770")):
                 model = [f"PP-OCRv5 mobile {role}", "FP16 mixed IR", "-", 0.01, "OVMS", name]
-                options[role][device] = dict(device=device, profile=model, model=True, state="ready")
+                options[role][device] = dict(device=device, profile=model, model=True, state="start")
+                services.append(dict(id=f"{role}-{device}", name=f"{role} {device}", device=device,
+                                     choice=device, model=model[0], precision=model[1], framework=model[4],
+                                     roles=[role], node="P1", state="online", managed=False,
+                                     warmed=False, busy=False, reason="Shared", url="http://127.0.0.1:8000"))
         session = dict(profile=profiles, options=options, inventory={}, limit=4, token="fixture",
-                       choices={k: list(v) for k, v in options.items()}, jobs=[], indexes={})
+                       choices={k: list(v) for k, v in options.items()}, jobs=[], indexes={}, index_models={})
         html = Path("index.html").read_text("utf8").replace("{{mode}}", "external")
         html = html.replace("{{report}}", "false").replace("{{samples}}", "false")
         with sync_playwright() as pw:
@@ -32,7 +37,11 @@ class OcrUi(unittest.TestCase):
             page.route("http://fixture/", lambda r: r.fulfill(content_type="text/html", body=html))
             page.route("**/workbench.js", lambda r: r.fulfill(path="workbench.js"))
             page.route("**/session", lambda r: r.fulfill(json=session))
+            page.route("**/services", lambda r: r.fulfill(json=dict(
+                services=services, operator=False, observed_at=1700000000000)))
             page.goto("http://fixture/")
+            page.wait_for_selector("#serviceQuick:enabled")
+            self.assertTrue(page.is_disabled("#serviceStop"))
             card = page.locator('[data-stage="ocr"]')
             card.wait_for()
             self.assertEqual(page.locator("#offline article").count(), 6)
@@ -62,6 +71,7 @@ class OcrUi(unittest.TestCase):
                 page.click("#minute")
             self.assertEqual(request.value.post_data_json, dict(kind="probe", role="rec", mode="throughput",
                              parallel=2, route=dict(det="CPU", rec="UHD770")))
+            self.assertEqual(request.value.headers["x-campus-ui"], "1")
             page.wait_for_selector("#nodeError:not(:empty)")
             page.keyboard.press("Escape")
             page.evaluate("""() => {
@@ -76,4 +86,18 @@ class OcrUi(unittest.TestCase):
             self.assertIn("1 跳过 / 6", page.inner_text("#offProgress"))
             page.evaluate("flow(offline,{},true)")
             self.assertEqual(page.locator("#offline .reuse").get_attribute("data-stage"), "index")
+            page.click('[data-endpoint="rec-CPU"]')
+            with page.expect_request("**/start") as request:
+                page.click("#serviceQuick")
+            self.assertEqual(request.value.post_data_json, dict(kind="probe", role="rec",
+                             route=dict(det="CPU", rec="CPU")))
+            page.wait_for_selector("#serviceQuick:enabled")
+            self.assertEqual(page.evaluate("route().rec"), "UHD770")
+            services[-1]["state"] = "stopped"
+            page.evaluate("refreshServices()")
+            card.click()
+            page.click('[data-role="rec"]')
+            self.assertEqual(page.locator('#engine option[value="UHD770"]').count(), 0)
+            self.assertTrue(page.is_disabled("#quick"))
+            self.assertEqual(page.evaluate("route().rec"), "UHD770")
             browser.close()

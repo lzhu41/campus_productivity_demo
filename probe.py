@@ -12,6 +12,40 @@ SPECS = dict(doc="8 chunks", query_embedding="1 query", rerank="10 pairs",
              plan="1 date prompt", terms="1 search prompt", answer="1 answer prompt")
 
 
+async def warm_model(api, key, assets, trace):
+    if key in ("doc", "query_embedding"):
+        vectors = await api.embed("doc" if key == "doc" else "query", [DOCS[0]])
+        if len(vectors) != 1 or len(vectors[0]) != 1024:
+            raise InputError("Invalid embedding")
+    elif key == "rerank":
+        await api.rank(QUESTION, DOCS[:2])
+    elif key == "asr":
+        if not assets:
+            raise InputError("Missing synthetic WAV")
+        result = await api.transcribe_bytes((assets/"synthetic.wav").read_bytes(), ".wav")
+        if not result.strip():
+            raise InputError("Empty transcription")
+    elif key in ("det", "rec"):
+        import httpx
+        import numpy as np
+        from ocr import infer
+        tensor = np.zeros((960, 736, 3) if key == "det" else (48, 320, 3), dtype="float32")
+        tensor[::8, 10:240] = 1
+        def request():
+            with httpx.Client(timeout=15, trust_env=False) as client:
+                cfg = api.config["ocr"]
+                return infer(client, cfg[key], tensor, cfg.get(key+"_headers"), trace, key)
+        result = await asyncio.to_thread(request)
+        if not result.size:
+            raise InputError("Empty OCR output")
+    else:
+        data = await api.post("llm", messages=[dict(role="user", content="Reply with OK.")],
+                              max_tokens=8, temperature=0,
+                              chat_template_kwargs={"enable_thinking": False})
+        if not data["choices"][0]["message"]["content"].strip():
+            raise InputError("Empty completion")
+
+
 async def drive(job, request, clock=time.monotonic):
     job.phase = "预热 / Warm-up"
     if job.cancel.is_set():
@@ -70,7 +104,9 @@ async def measure(job, api):
                         raise InputError("语音输出为空 / Empty ASR")
                     trace.counts[key] = 1
                 elif key in ("det", "rec"):
-                    result = await asyncio.to_thread(infer, client, api.config["ocr"][key], tensor)
+                    cfg = api.config["ocr"]
+                    result = await asyncio.to_thread(infer, client, cfg[key], tensor, cfg.get(key+"_headers"),
+                                                     trace, key)
                     if not result.size:
                         raise InputError("OCR 输出为空 / Empty OCR")
                     trace.counts[key] = 1

@@ -1,0 +1,147 @@
+import json
+from email.message import Message
+import tempfile
+import threading
+import time
+import unittest
+from argparse import Namespace
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import ProxyHandler, Request, build_opener
+
+from catalog import Catalog
+from operator_access import local_request
+from readiness import Service, Services
+from web import Handler, same_instances
+from workbench import Workbench, profile
+
+try:
+    import httpx
+except ImportError:
+    httpx = None
+
+
+@unittest.skipUnless(httpx, "httpx is only needed for real-service modes")
+class ObserveTests(unittest.IsolatedAsyncioTestCase):
+    async def test_only_the_matching_service_is_online(self):
+        service = Service("CPU/OVMS/embedding", "doc", "CPU",
+                          "http://u:p@127.0.0.1:39121/v3/embeddings?key=private#secret",
+                          "embedding", ("embedding", "INT8", "-", "-", "OVMS", "CPU"))
+
+        async def fixture(path, response):
+            def transport(request):
+                if request.url.path == path:
+                    return response(request)
+                return httpx.Response(200)
+
+            async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as client:
+                return await service.observe(client, {39121: "7"})
+
+        ready = await fixture("/v3/models", lambda _: httpx.Response(200, json={"data": [{"id": "embedding"}]}))
+        self.assertEqual(ready, ("online", "7"))
+        self.assertEqual(await fixture("/v3/models", lambda _: httpx.Response(200, json={"data": []})),
+                         ("fault", "7"))
+        self.assertEqual(await fixture("/v2/health/ready", lambda _: httpx.Response(503)), ("fault", "7"))
+        self.assertEqual(service.public("online")["url"], "http://127.0.0.1:39121/v3/embeddings")
+
+        def unbound(request):
+            raise httpx.ConnectError("fixture socket absent", request=request)
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(unbound)) as client:
+            self.assertEqual(await service.observe(client, {}), ("stopped", None))
+        self.assertTrue(same_instances({"doc": ready}, {"doc": "7"}))
+        self.assertFalse(same_instances({"doc": ready}, {"doc": "8"}))
+        self.assertFalse(same_instances({"doc": ("online", None)}, {"doc": None}))
+
+
+class HttpWorkflowTests(unittest.TestCase):
+    def test_operator_origin(self):
+        headers = Message()
+        headers["Host"] = "127.0.0.1:18837"
+        self.assertFalse(local_request(headers, True))
+        headers["Origin"] = "http://127.0.0.1:18837"
+        headers["X-Campus-UI"] = "1"
+        self.assertTrue(local_request(headers, True))
+        headers["Sec-Fetch-Site"] = "cross-site"
+        self.assertFalse(local_request(headers, True))
+        headers.replace_header("Sec-Fetch-Site", "same-origin")
+        headers.replace_header("Origin", "http://example.com")
+        self.assertFalse(local_request(headers, True))
+
+    def test_prepare_does_not_execute_and_does_not_cross_sessions(self):
+        args = Namespace(mode="demo", weights=None, uhd_port_offset=None, ir_root=None, vl_root=None)
+        with tempfile.TemporaryDirectory() as root, ThreadingHTTPServer(("127.0.0.1", 0), Handler) as srv:
+            srv.mode, srv.profile = "demo", profile("demo", {})
+            srv.catalog = Catalog(args, {}, srv.profile)
+            srv.services = Services(srv.catalog)
+            srv.desk = Workbench(Path(root), 2)
+            worker = threading.Thread(target=srv.serve_forever, daemon=True)
+            worker.start()
+            opener = build_opener(ProxyHandler({}))
+
+            def call(path, body=None, token="", status=200):
+                req = Request(f"http://127.0.0.1:{srv.server_port}/{path}",
+                              json.dumps(body or {}).encode(),
+                              {"Content-Type": "application/json", "X-Workspace": token})
+                try:
+                    response = opener.open(req, timeout=4)
+                except HTTPError as exc:
+                    response = exc
+                with response:
+                    payload = response.read()
+                    self.assertEqual(response.status, status, payload)
+                    return json.loads(payload)
+
+            def done(id, token):
+                for _ in range(100):
+                    job = call("poll", {"id": id}, token)["job"]
+                    if job["status"] != "running":
+                        self.assertEqual(job["status"], "done")
+                        return job
+                    time.sleep(.02)
+                self.fail("job timed out")
+
+            try:
+                token = call("session")["token"]
+                other = call("session")["token"]
+                route = srv.catalog.baseline
+                plan = dict(route=route, kind="build", modality="sample", index=None)
+                self.assertEqual(call("preview", plan, token)["services"], [])
+                build = dict(kind="build", sample=True, route=route)
+                call("start", build, token, 400)
+                call("service", dict(id="B70/vLLM", action="stop"), token, 403)
+                trial = call("trial", dict(plan, services=[]), token)
+                self.assertNotIn("token", trial)
+                self.assertIn("save", trial["chain"]["ms"])
+                self.assertEqual(call("session", token=token)["indexes"], {})
+                self.assertFalse(any(srv.desk.sessions[token].root.iterdir()))
+                prepared = call("prepare", dict(plan, services=[]), token)["token"]
+                repeated = call("prepare", dict(plan, services=[]), token)
+                self.assertEqual(repeated["token"], prepared)
+                self.assertTrue(repeated["reused"])
+                self.assertEqual(call("session", token=token)["jobs"], [])
+                build["prepared"] = prepared
+                call("start", build, other, 400)
+                job = done(call("start", build, token, 202)["id"], token)
+                self.assertEqual(set(job["summary"]), {"total_ms", "pages_s", "chunks_s"})
+                index = job["created"]
+                online = dict(plan, kind="ask", modality="text", index=index)
+                call("preview", online, other, 400)
+                trial = call("trial", dict(online, services=[]), token)
+                self.assertTrue({"query_embedding", "plan", "terms", "answer", "rerank", "recall"}
+                                <= trial["chain"]["ms"].keys())
+                prepared = call("prepare", dict(online, services=[]), token)["token"]
+                query = dict(kind="ask", index=index, route=route, prepared=prepared,
+                             question="2030-04-08", total=1, parallel=1, warm=0)
+                call("start", dict(query, kind="bench"), token, 400)
+                answer = done(call("start", query, token, 202)["id"], token)
+                self.assertEqual(answer["summary"]["ok"], 1)
+                srv.desk.sessions[token].prepared["ask"]["until"] = 0
+                call("start", query, token, 400)
+                self.assertEqual(list(call("session", token=token)["indexes"]), [index])
+            finally:
+                srv.shutdown()
+                worker.join()
+                for session in srv.desk.sessions.values():
+                    session.tmp.cleanup()

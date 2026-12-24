@@ -10,7 +10,7 @@ import threading
 import time
 import wave
 from argparse import Namespace
-from contextlib import AsyncExitStack
+from collections import deque
 from pathlib import Path
 
 from campus import Trace, ask, load, stage
@@ -24,6 +24,10 @@ UNITS = dict(plan="output tokens", calendar="queries", terms="output tokens",
              query_embedding="queries", recall="queries", rerank="pairs", answer="output tokens",
              parse="pages", ocr="pages", det="pages", rec="regions", asr="clips",
              chunk="chunks", doc="chunks", index="vectors", save="chunks")
+
+
+def history_group(kind):
+    return "online" if kind in ("ask", "bench") else kind
 
 
 def profile(mode, config, weights=None):
@@ -111,15 +115,6 @@ def validate(data, indexes, limit):
         if not isinstance(data.get("role"), str) or data["role"] not in SPECS:
             raise InputError("无效测速节点 / Invalid probe")
         return None
-    if kind == "pipeline":
-        online = dict(data, kind="ask")
-        upload = {k: online.pop(k) for k in ("authorized", "files") if k in online}
-        audio = validate(online, indexes, limit)
-        if upload:
-            if online["index"] != "sample" or upload.get("authorized") is not True:
-                raise InputError("请选择新建并确认授权 / Confirm upload")
-            return audio, decode_files(upload.get("files"))
-        return audio, None
     if kind == "build":
         if len(indexes) >= 4:
             raise InputError("每会话最多 4 个索引 / Index limit")
@@ -130,14 +125,14 @@ def validate(data, indexes, limit):
         return decode_files(data["files"])
     if kind not in ("ask", "bench") or set(data)-{"wav"} != {"kind", "question", "index", "total", "warm", "parallel"}:
         raise InputError("无效参数 / Invalid fields")
-    if not isinstance(data["index"], str) or (data["index"] != "sample" and data["index"] not in indexes):
+    if not isinstance(data["index"], str) or data["index"] not in indexes:
         raise InputError("索引不可用 / Index unavailable")
     text = data["question"]
     if not isinstance(text, str) or not 1 <= len(text.strip()) <= 200:
         raise InputError("问题长度 1–200 / Question length")
     n, w, c = data["total"], data["warm"], data["parallel"]
     if (any(type(x) is not int for x in (n, w, c)) or c not in (1, 2, 4) or c > limit
-            or not 1 <= n <= 24 or not 0 <= w <= 3 or (kind == "ask" and (n, w, c) != (1, 0, 1))):
+            or not 1 <= n <= 24 or w != 0 or (kind == "ask" and (n, w, c) != (1, 0, 1))):
         raise InputError("请求或并发越界 / Request limit")
     if "wav" in data:
         try:
@@ -162,7 +157,6 @@ class Job:
         self.setup = {}
         self.audio = "wav" in data
         self.profile = {}
-        self.offline = None
         self.cancel = threading.Event()
         self.rows = []
         self.start = self.end = None
@@ -181,8 +175,19 @@ class Job:
                        wall_ms=round(((self.end or time.monotonic())-self.submitted)*1000, 3),
                        warmed=sum(r["warm"] and r["finished"] for r in rows),
                        seconds=round(elapsed, 3), rps=round(len(times)/elapsed, 3) if elapsed else None)
-        for p in (50, 95):
-            summary[f"p{p}"] = times[math.ceil(len(times)*p/100)-1] if times else None
+        if offline:
+            trace = rows[0]["trace"] if rows else {}
+            duration = trace.get("total")
+            counts = getattr(trace, "counts", {})
+            summary = dict(total_ms=duration, **{
+                name: round(counts[key]*1000/duration, 3) if duration and times else None
+                for name, key in (("pages_s", "parse"), ("chunks_s", "chunk"))})
+        else:
+            for p in (50, 95):
+                summary[f"p{p}"] = times[math.ceil(len(times)*p/100)-1] if times else None
+            first_tokens = [r["trace"]["ttft"] for r in for_metrics if r["ok"] and "ttft" in r["trace"]]
+            summary.update(concurrency=self.options.get("parallel"), ttft_ms=round(
+                sum(first_tokens)/len(first_tokens), 3) if first_tokens else None)
         details = []
         keys = OFFLINE if offline else ONLINE
         if self.kind == "probe":
@@ -205,21 +210,17 @@ class Job:
             trace = row["trace"]
             details.append(dict(warm=row["warm"], ok=row["ok"], finished=row["finished"],
                                 error=row.get("error"), answer=row.get("answer"),
+                                internal_ms=trace.internal.copy(),
                                 ms=trace.copy(), ts=trace.timestamps.copy(), counts=trace.counts.copy(),
                                 nodes=snapshot(trace, keys, row["finished"])))
-        build = None
-        if self.offline is not None:
-            t = self.offline
-            build = dict(ms=t.copy(), ts=t.timestamps.copy(), counts=t.counts.copy(),
-                         nodes=snapshot(t, OFFLINE, "total" in t))
         phase = self.phase
         if self.status == "running" and (self.cancel.is_set() or ("mode" in self.options and elapsed >= 60)):
             phase = "等待在途请求 / Draining"
         return dict(id=self.id, kind=self.kind, status=self.status, problem=self.problem, reused=self.reused,
-                    phase=phase, offline=build, profile=self.profile, setup_ms=self.setup.copy(),
+                    phase=phase, profile=self.profile, setup_ms=self.setup.copy(),
                     options=self.options, created=self.created, rows=details, summary=summary, route=self.route)
 
-    async def execute(self, api, session, sample, text, files):
+    async def execute(self, api, session, text, files):
         if self.kind == "probe":
             return await measure(self, api)
         if self.kind == "build":
@@ -233,32 +234,17 @@ class Job:
                 trace.check()
                 load(target, api)
             self.created = self.id
+            session.index_specs[self.id] = tuple(self.profile.get("doc", [])[:2])
             session.indexes[self.id] = f"{'样例' if self.options.get('sample') else '上传'} · {len(session.indexes)+1} · {trace.counts['chunk']} chunks · {api.model}"
             row.update(ok=True, finished=True)
             return
         index = self.options["index"]
-        if self.kind == "pipeline":
-            files, upload = files
-        if self.kind == "pipeline" and index == "sample":
-            self.phase = "建库 / Indexing"
-            self.offline = Trace(self.cancel)
-            docs = upload or {p.name: p.read_bytes() for p in Path("samples/office").glob("*.md")}
-            with tempfile.TemporaryDirectory(dir=session.root) as folder, stage(self.offline, "total"):
-                await ingest(docs, Path(folder), api, self.offline)
-                search = load(Path(folder), api)
-            self.phase = "在线问答 / Ask"
-        elif index == "sample":
-            if api.model.endswith(":FP16"):
-                raise InputError("内置索引为 INT8，请启动整个 Pipeline / Rebuild FP16")
-            search = sample
-            self.reused = True
-        else:
-            try:
-                search = load(session.root / index, api)
-            except ValueError as exc:
-                raise InputError("索引不兼容，请重新建库 / Incompatible index") from exc
-            self.phase = "复用索引 / Reuse index"
-            self.reused = True
+        try:
+            search = load(session.root / index, api)
+        except (ValueError, FileNotFoundError) as exc:
+            raise InputError("索引不兼容或不可用 / Incompatible or unavailable index") from exc
+        self.phase = "复用索引 / Reuse index"
+        self.reused = True
         args = Namespace(text=text, audio=None, wav=files, calendar=Path("samples/office.json"))
 
         async def request(warm):
@@ -273,7 +259,7 @@ class Job:
                 with stage(trace, "total"):
                     answer = await ask(args, api, search, trace)
                     trace.check()
-                if self.kind in ("ask", "pipeline"):
+                if self.kind == "ask":
                     row["answer"] = answer
                 row["ok"] = True
             except (ValueError, RuntimeError, OSError, KeyError, TypeError, IndexError) as exc:
@@ -281,12 +267,6 @@ class Job:
             finally:
                 row["finished"] = True
 
-        for _ in range(self.options["warm"]):
-            if self.cancel.is_set():
-                return
-            await request(True)
-            if not self.rows[-1]["ok"]:
-                raise InputError("预热失败 / Warm-up failed")
         pending = iter(range(self.options["total"]))
 
         async def worker():
@@ -303,6 +283,10 @@ class Workspace:
         self.root = Path(self.tmp.name)
         self.used = time.monotonic()
         self.indexes = {}
+        self.index_specs = {}
+        self.prepared = {}
+        self.warm_times = deque()
+        self.busy = False
         self.jobs = []
 
 
@@ -314,12 +298,13 @@ class Workbench:
         self.sessions = {}
         self.lock = threading.RLock()
         self.slot = threading.Lock()
+        self.warm_times = deque()
 
     def session(self, token, create=False):
         with self.lock:
             now = time.monotonic()
             for key, session in list(self.sessions.items()):
-                if now-session.used > 7200 and not any(j.status == "running" for j in session.jobs):
+                if now-session.used > 7200 and not session.busy:
                     session.tmp.cleanup()
                     del self.sessions[key]
             if token not in self.sessions:
@@ -333,32 +318,45 @@ class Workbench:
             session.used = now
             return token, session
 
-    def start(self, session, data, operation, sample, route, catalog=None, metadata=None):
-        if not self.slot.acquire(blocking=False):
+    def start(self, session, data, operation, route, metadata=None, locked=False,
+              guard=None, release=None):
+        if not locked and not self.slot.acquire(blocking=False):
             raise BlockingIOError
         try:
             files = validate(data, session.indexes, self.limit)
-            if data["kind"] == "probe" and data.get("parallel", 1) > 1 and route[data["role"]] in catalog.native:
-                raise InputError("原生 GenAI 仅支持并发 1 / Native: single worker only")
             job = Job(data)
             job.route = route.copy()
             job.profile = metadata or {}
             with self.lock:
-                session.jobs = [job, *session.jobs[:7]]
-            threading.Thread(target=self.run, args=(job, operation, session, sample,
-                                                    data.get("question"), files, catalog), daemon=True).start()
+                session.busy = True
+                same = [j.id for j in session.jobs if history_group(j.kind) == history_group(job.kind)]
+                excluded = set(same[7:])
+                session.jobs = [job, *(j for j in session.jobs if j.id not in excluded)]
+            threading.Thread(target=self.run, args=(job, operation, session,
+                                                    data.get("question"), files, guard, release), daemon=True).start()
             return job.id
         except (RuntimeError, OSError, TypeError, ValueError, KeyError):
-            self.slot.release()
+            session.busy = False
+            if not locked:
+                self.slot.release()
             raise
 
-    def run(self, job, operation, session, sample, text, files, catalog):
+    def run(self, job, operation, session, text, files, guard, release):
         async def work(api):
-            async with AsyncExitStack() as stack:
-                if catalog:
-                    await catalog.prepare(api, job, stack)
-                await job.execute(api, session, sample, text, files)
-                job.end = time.monotonic()
+            if guard:
+                job.phase = "校验服务 / Preflight"
+                await guard()
+            job.phase = "执行 / Inference"
+            await asyncio.wait_for(job.execute(api, session, text, files), 600)
+            job.end = job.end or time.monotonic()
+            if guard:
+                try:
+                    await guard()
+                except InputError:
+                    for row in job.rows:
+                        row.pop("answer", None)
+                        row.update(ok=False, error="Service changed")
+                    raise
         status = "failed"
         try:
             asyncio.run(operation(work))
@@ -375,4 +373,12 @@ class Workbench:
                 if not row["finished"]:
                     row.update(finished=True, error=job.problem or "Interrupted")
             job.status = "stopped" if job.cancel.is_set() else status
+            if job.kind == "build" and job.created and job.status != "done":
+                session.indexes.pop(job.created, None)
+                session.index_specs.pop(job.created, None)
+                shutil.rmtree(session.root / job.created, ignore_errors=True)
+                job.created = None
+            session.busy = False
+            if release:
+                release()
             self.slot.release()

@@ -23,33 +23,20 @@ def devices(mode, config, root, offset):
         return choices
     if not root or offset < 1:
         raise ValueError("UHD routing requires --weights and a positive offset")
-    import httpx
-    with httpx.Client(timeout=4, trust_env=False) as client:
-        for key, folder in ROLES.items():
-            cfg, field = endpoint(config, key)
-            url = urlsplit(cfg.get(field, ""))
-            if url.hostname != "127.0.0.1" or not url.port:
-                continue
-            original = root / folder
-            files = [p for p in original.rglob("*") if p.suffix in (".xml", ".bin")]
-            try:
-                matched = files and all(cmp(p, root / "uhd" / folder / p.relative_to(original), shallow=False)
-                                        for p in files)
-            except OSError:
-                matched = False
-            if not matched:
-                continue
-            base = f"http://127.0.0.1:{url.port+offset}"
-            try:
-                client.get(base+"/v2/health/ready").raise_for_status()
-                if key in ("det", "rec"):
-                    valid = client.get(base+url.path.removesuffix("/infer")).json()["name"] == "ppocrv5_"+key
-                else:
-                    valid = cfg["model"] in [d["id"] for d in client.get(base+"/v3/models").json()["data"]]
-            except (httpx.HTTPError, KeyError, ValueError, TypeError):
-                valid = False
-            if valid:
-                choices[key].append("UHD770")
+    for key, folder in ROLES.items():
+        cfg, field = endpoint(config, key)
+        url = urlsplit(cfg.get(field, ""))
+        if url.hostname != "127.0.0.1" or not url.port or url.port+offset > 65535:
+            continue
+        original = root / folder
+        files = [p for p in original.rglob("*") if p.suffix in (".xml", ".bin")]
+        try:
+            matched = files and all(cmp(p, root / "uhd" / folder / p.relative_to(original), shallow=False)
+                                    for p in files)
+        except OSError:
+            matched = False
+        if matched:
+            choices[key].append("UHD770")
     return choices
 
 

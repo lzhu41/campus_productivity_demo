@@ -1,8 +1,16 @@
-"""Run one trusted OpenVINO IR on the main thread of a job-private process."""
-import asyncio
+"""One resident IR per Linux process. Only the main thread touches OpenVINO."""
 import json
+import os
+import secrets
+import socket
 import sys
+import threading
+import time
+from concurrent.futures import Future
+from functools import partial
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from queue import Full, Queue
 
 
 def rank_pairs(rerank, query, texts):
@@ -11,48 +19,167 @@ def rank_pairs(rerank, query, texts):
     return sorted(scores, key=lambda item: -item[1])
 
 
-class Worker:
-    async def start(self, folder, target, rerank):
-        self.proc = await asyncio.create_subprocess_exec(
-            sys.executable, str(Path(__file__).resolve()), str(folder), target,
-            "rank" if rerank else "embed", stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, limit=1024**2)
-        if await self.receive() != "ready":
-            raise RuntimeError("IR load failed")
+def load(folder, target, kind):
+    if kind in ("det", "rec"):
+        import openvino as ov
+        model = ov.Core().compile_model(str(Path(folder) / "model.xml"), target)
+        return lambda tensor: model([tensor])[0]
+    import openvino_genai as genai
+    if kind == "rerank":
+        return partial(rank_pairs, genai.TextRerankPipeline(folder, target).rerank)
+    return genai.TextEmbeddingPipeline(folder, target).embed_documents
 
-    async def receive(self):
-        line = await asyncio.wait_for(self.proc.stdout.readline(), 120)
-        if not line:
-            raise RuntimeError("IR worker exited")
-        return json.loads(line)
 
-    async def infer(self, *args):
-        self.proc.stdin.write(json.dumps(args).encode()+b"\n")
-        await self.proc.stdin.drain()
-        return await self.receive()
+def arguments(kind, body, headers):
+    if kind in ("embedding", "rerank"):
+        args = json.loads(body)
+        if (not isinstance(args, list) or len(args) != (2 if kind == "rerank" else 1)
+                or (kind == "rerank" and not isinstance(args[0], str))
+                or not isinstance(args[-1], list) or not all(isinstance(t, str) for t in args[-1])):
+            raise ValueError
+        return args
 
-    async def close(self):
-        if not hasattr(self, "proc"):
-            return
-        self.proc.stdin.close()
+    import numpy as np
+    n = int(headers["Inference-Header-Content-Length"])
+    if not 0 < n <= 4096:
+        raise ValueError
+    head = json.loads(body[:n])
+    item, = head["inputs"]
+    shape = [1, 3, 960, 736] if kind == "det" else [1, 3, 48, 320]
+    if (item["name"] != "x" or item["datatype"] != "FP32" or item["shape"] != shape
+            or item["parameters"]["binary_data_size"] != len(body)-n
+            or head["outputs"][0]["name"] != "fetch_name_0"):
+        raise ValueError
+    return (np.frombuffer(body, dtype="<f4", offset=n).reshape(shape),)
+
+
+def encode(kind, result):
+    if kind in ("embedding", "rerank"):
+        return json.dumps(result, allow_nan=False).encode(), {}
+    import numpy as np
+    out = np.ascontiguousarray(result, dtype="<f4")
+    head = json.dumps({"outputs": [{
+        "name": "fetch_name_0", "shape": out.shape, "datatype": "FP32",
+        "parameters": {"binary_data_size": out.nbytes},
+    }]}).encode()
+    return head + out.tobytes(), {"Inference-Header-Content-Length": str(len(head))}
+
+
+class Server(ThreadingHTTPServer):
+    def __init__(self):
+        self.slots = threading.BoundedSemaphore(16)
+        super().__init__(("127.0.0.1", 0), Handler)
+
+    def process_request(self, request, client_address):
+        if not self.slots.acquire(blocking=False):
+            return self.shutdown_request(request)
         try:
-            await asyncio.wait_for(self.proc.wait(), 5)
-        except TimeoutError:
-            self.proc.kill()
-            await self.proc.wait()
+            super().process_request(request, client_address)
+        except (RuntimeError, OSError):
+            self.slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.slots.release()
+
+
+class Handler(BaseHTTPRequestHandler):
+    timeout = 5
+
+    def log_message(self, *args):
+        pass
+
+    def reply(self, status, body=b"", **headers):
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Type", "application/octet-stream"
+                         if "Inference-Header-Content-Length" in headers else "application/json")
+        for key, value in headers.items():
+            self.send_header(key, value)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def authorized(self):
+        token = self.headers.get("Authorization", "")
+        return token.isascii() and secrets.compare_digest(token, self.server.auth)
+
+    def do_GET(self):
+        if not self.authorized() or self.path != "/health":
+            return self.reply(403)
+        self.reply(200, self.server.instance.encode())
+
+    def do_POST(self):
+        if not self.authorized() or self.path != self.server.path:
+            return self.reply(403)
+        try:
+            size = int(self.headers["Content-Length"])
+            if not 0 < size <= 16 * 1024**2 or "Transfer-Encoding" in self.headers:
+                return self.reply(413)
+            body = self.rfile.read(size)
+            if len(body) != size:
+                return self.reply(400)
+            args = arguments(self.server.kind, body, self.headers)
+        except (ValueError, KeyError, TypeError, IndexError, RecursionError):
+            return self.reply(400)
+        future = Future()
+        try:
+            self.server.jobs.put_nowait((args, future))
+            data, headers, ms = future.result(timeout=120)
+        except (Full, TimeoutError):
+            future.cancel()
+            return self.reply(503)
+        except RuntimeError:
+            return self.reply(500)
+        headers["X-Inference-Ms"] = str(ms)
+        self.reply(200, data, **headers)
+
+
+def run_jobs(jobs, call, kind):
+    while True:
+        args, future = jobs.get()
+        if not future.set_running_or_notify_cancel():
+            continue
+        try:
+            start = time.perf_counter()
+            result = call(*args)
+            ms = round((time.perf_counter()-start)*1000, 3)
+            future.set_result((*encode(kind, result), ms))
+            del result
+        except (RuntimeError, ValueError, TypeError, IndexError, OSError, OverflowError):
+            future.set_exception(RuntimeError("Inference failed"))
+        finally:
+            del args, future
+
+
+def watch_parent(control):
+    # EOF follows process death, not the exit of the web thread that spawned us.
+    try:
+        control.recv(1)
+    finally:
+        os._exit(0)
+
+
+def main():
+    import resource
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    control = socket.socket(fileno=int(sys.argv[1]))
+    control.set_inheritable(False)
+    folder, target, kind, auth, instance = json.loads(control.recv(65536))
+    threading.Thread(target=watch_parent, args=(control,), daemon=True).start()
+    start = time.perf_counter()
+    call = load(folder, target, kind)
+    load_ms = round((time.perf_counter()-start)*1000, 3)
+    with Server() as server:
+        server.auth, server.instance, server.kind = auth, instance, kind
+        server.path = f"/v2/models/{kind}/infer"
+        server.jobs = Queue(maxsize=8)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        control.sendall(json.dumps([server.server_port, server.path, load_ms]).encode())
+        run_jobs(server.jobs, call, kind)
 
 
 if __name__ == "__main__":
-    import resource
-    import openvino_genai as genai
-
-    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-    folder, target, kind = sys.argv[1:]
-    if kind == "rank":
-        from functools import partial
-        call = partial(rank_pairs, genai.TextRerankPipeline(folder, target).rerank)
-    else:
-        call = genai.TextEmbeddingPipeline(folder, target).embed_documents
-    print('"ready"', flush=True)
-    for line in sys.stdin:
-        print(json.dumps(call(*json.loads(line)), allow_nan=False), flush=True)
+    main()

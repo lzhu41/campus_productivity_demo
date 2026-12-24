@@ -128,6 +128,7 @@ class Trace(dict):
         super().__init__()
         self.timestamps = {}
         self.usage = {}
+        self.internal = {}
         self.counts = {}
         self.failed = None
         self.running = None
