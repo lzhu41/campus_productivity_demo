@@ -69,7 +69,8 @@ def cpu_sample(groups, old, now):
         cores.append(dict(kind=kind, ids=ids, logical=usage, percent=average(usage), mhz=average(freq)))
     mem = {k: int(v.split()[0]) for k, v in
            (line.split(":", 1) for line in Path("/proc/meminfo").read_text().splitlines())}
-    row = {"cores": cores, "ram_gb": round((mem["MemTotal"]-mem["MemAvailable"])*1024/1e9, 4)}
+    row = {"cores": cores, "ram_gb": round((mem["MemTotal"]-mem["MemAvailable"])*1024/1e9, 4),
+           "ram_total_gb": round(mem["MemTotal"]*1024/1e9, 2)}
     for kind in ("P", "E"):
         row[kind] = {k: average([c[k] for c in cores if c["kind"] == kind])
                      for k in ("percent", "mhz")}
@@ -123,14 +124,55 @@ def gpu_values(data):
                 tx=value("pcie", "tx_kbps", 1e-6), window_s=data.get("timestamps", {}).get("elapsed_seconds"))
 
 
+def shared_gb(pci, root=Path("/proc")):
+    """System memory held by one integrated GPU, from the driver's per-client counters.
+
+    xpu-smi reports a host-wide figure for i915. Only readable processes are counted.
+    """
+    clients, unit = {}, dict(KiB=1024, MiB=1048576, GiB=1073741824)
+    for path in root.glob("[0-9]*/fdinfo/*"):
+        try:
+            text = path.read_text()
+        except OSError:
+            continue
+        if "drm-pdev" not in text:
+            continue
+        rows = dict(line.split(":", 1) for line in text.splitlines() if line.startswith("drm-"))
+        if rows.get("drm-pdev", "").strip() != pci:
+            continue
+        total = 0
+        for key, value in rows.items():
+            if key.startswith("drm-resident-system"):
+                number, *suffix = value.split()
+                total += int(number)*unit.get(suffix[0] if suffix else "", 1)
+        clients[rows.get("drm-client-id", str(path)).strip()] = total
+    return round(sum(clients.values())/1e9, 4) if clients else None
+
+
+def vram_total_gb(device):
+    try:
+        raw = subprocess.check_output(["xpu-smi", "discovery", "-d", str(device), "-j"],
+                                      timeout=10, stderr=subprocess.DEVNULL)
+        size = int(json.loads(raw).get("memory_physical_size_byte", 0))
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, AttributeError):
+        return None
+    return round(size/1e9, 2) or None
+
+
 def gpu(out, device, stop):
     last = None
+    total = vram_total_gb(device)
     while not stop.is_set():
         begin = time.monotonic()
         try:
             raw = subprocess.check_output(["xpu-smi", "stats", "-d", str(device), "-j"],
                                           timeout=5, stderr=subprocess.DEVNULL)
             values = gpu_values(json.loads(raw))
+            # Bus 00 holds the integrated GPU, which shares system memory.
+            if str(values.get("pci")).startswith("0000:00:"):
+                values.update(gb=shared_gb(values["pci"]), total_gb=None)
+            else:
+                values["total_gb"] = total
         except (OSError, subprocess.SubprocessError, ValueError):
             values = dict(error="xpu-smi unavailable")
         now = time.monotonic()

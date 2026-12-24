@@ -327,7 +327,7 @@ function serviceView(){
     row.firstChild.append(el('span',''),el('small',''));
    }
    text(row.firstChild.firstChild,first.model.replace('BAAI/',''));
-   text(row.firstChild.lastChild,`${first.precision} · ${first.framework}`);
+   text(row.firstChild.lastChild,`${first.precision.replace(' mixed IR','')} · ${first.framework.replace('OpenVINO ','').replace(/\.0$/,'')}`);
    deviceColumns.forEach((device,i)=>{
     const cell=row.children[i+1],s=cells[device];
     if(!s){cell.replaceChildren();return}
@@ -804,17 +804,25 @@ async function init(){
 const fmt=(n,d=1)=>Number.isFinite(n)?n.toFixed(d):'N/A';
 const clock=t=>new Date(t).toLocaleTimeString('en-GB',{hour12:false});
 let cursor=null,windowData;
+// Bus 00 holds the integrated GPU; any other GPU is a discrete card.
+const integrated=p=>!!p.pci&&p.pci.startsWith('0000:00:'),discrete=p=>!!p.pci&&!integrated(p);
+const host=p=>p.source==='cpu';
 const charts=[
- ['CPU · P','#58f4c1',[],p=>p.source==='cpu',p=>p.P.percent],
- ['CPU · E','#83baff',[6,3],p=>p.source==='cpu',p=>p.E.percent],
- ['UHD 770','#ffd060',[],p=>p.pci==='0000:00:02.0',p=>p.percent],
- ['B70','#ff96d2',[10,3],p=>p.pci==='0000:03:00.0',p=>p.percent]
-].map(([name,color,dash,filter,value],i)=>{
- const fig=el('figure',''),caption=el('figcaption',''),legend=el('span',name),reading=el('strong',''),canvas=el('canvas','');
+ {name:'CPU · P',color:'#58f4c1',filter:host,value:p=>p.P.percent,group:'P',gap:500},
+ {name:'CPU · E',color:'#83baff',dash:[6,3],filter:host,value:p=>p.E.percent,group:'E',gap:500},
+ {name:'核显 iGPU',color:'#ffd060',filter:integrated,value:p=>p.percent},
+ {name:'独显 dGPU',color:'#ff96d2',dash:[10,3],filter:discrete,value:p=>p.percent,card:true},
+ {name:'内存 RAM',color:'#c9f27a',filter:host,value:p=>p.ram_gb,unit:'GB',total:p=>p.ram_total_gb,gap:500},
+ {name:'内存带宽 读/写',color:'#7ad7ff',filter:p=>p.source==='dram',value:p=>p.read,second:p=>p.write,unit:'GB/s',gap:500},
+ {name:'核显内存',color:'#ffb27a',filter:integrated,value:p=>p.gb,unit:'GB',shared:true},
+ {name:'独显显存',color:'#d3a6ff',filter:discrete,value:p=>p.gb,unit:'GB',total:p=>p.total_gb,card:true},
+ {name:'独显显存带宽 读/写',color:'#ff9d9d',filter:discrete,value:p=>p.read,second:p=>p.write,unit:'GB/s',card:true}
+].map(chart=>{
+ const fig=el('figure',''),caption=el('figcaption',''),legend=el('span',chart.name),reading=el('strong',''),canvas=el('canvas','');
  caption.append(legend);
- reading.style.color=color;caption.append(reading);fig.append(caption,canvas);$('#plots').append(fig);
- canvas.ariaLabel=name+' utilization %';
- return {name,color,dash,filter,value,canvas,reading,legend,group:['P','E'][i],gap:i<2?500:2200};
+ reading.style.color=chart.color;caption.append(reading);fig.append(caption,canvas);$('#plots').append(fig);
+ canvas.ariaLabel=chart.name;
+ return {dash:[],unit:'%',gap:2200,...chart,fig,canvas,reading,legend};
 });
 function surface(canvas,now){
  const w=canvas.clientWidth,h=canvas.clientHeight,dpr=window.devicePixelRatio||1;
@@ -827,28 +835,46 @@ function surface(canvas,now){
 function plots(){
  const {now,points}=windowData;
  const target=cursor??now;
- for(const {canvas,color,dash,value,filter,reading,gap,legend,name,group} of charts){
+ const ramTotal=points.findLast(p=>p.ram_total_gb)?.ram_total_gb;
+ // Hide the card charts on a platform whose samples only name an integrated GPU.
+ const cardless=points.some(p=>p.pci)&&!points.some(discrete);
+ for(const {canvas,color,dash,value,second,filter,reading,gap,legend,name,group,unit,shared,total,fig,card} of charts){
+  fig.hidden=!!card&&cardless;
+  if(fig.hidden)continue;
   const {ctx,x,w}=surface(canvas,now),rows=points.filter(filter);
-  const max=group?rows.at(-1)?.[group].capacity:100;
-  legend.textContent=group?`${name} Σ · ${max?'0–'+max+'%':'N/A'}`:name+' · 0–100%';
+  const peak=()=>Math.max(1,...rows.map(p=>Math.max(value(p)||0,second?.(p)||0)));
+  // Capacity where it is known, otherwise the peak rounded up.
+  const size=unit==='GB'?(shared?ramTotal:rows.map(total).findLast(v=>v)):null;
+  const max=group?rows.at(-1)?.[group].capacity:unit==='%'?100:size||(unit==='GB'?8:5)*Math.ceil(peak()/(unit==='GB'?8:5));
+  legend.textContent=group?`${name} Σ · ${max?'0–'+max+'%':'N/A'}`:unit==='%'?name+' · 0–100%':
+   `${name} · ${size?'共 '+fmt(size,0)+' GB':unit}`;
   if(!max){reading.textContent=rows.length?'N/A':'断流';continue}
   ctx.font='10px system-ui';ctx.fillStyle='#c1d7e9';
   for(const v of [0,max/2,max]){
    const y=49-42*v/max;
-   ctx.fillText(v,1,y+3);ctx.fillRect(29,y,w-34,.25);
+   ctx.fillText(Math.round(v),1,y+3);ctx.fillRect(29,y,w-34,.25);
   }
   ctx.fillText('−30s',29,66);ctx.fillText('−15s',x(now-15000)-10,66);ctx.fillText('0s',w-16,66);
-  ctx.strokeStyle=color;ctx.lineWidth=2.3;ctx.setLineDash(dash);ctx.beginPath();
-  let prev,near;
-  for(const p of rows){
-   if(!near||Math.abs(p.ts-target)<Math.abs(near.ts-target))near=p;
-   if(value(p)==null||(group&&p[group].capacity!==max)){prev=null;continue}
-   const px=x(p.ts),y=49-42*value(p)/max;
-   if(!prev||p.ts-prev.ts>gap)ctx.moveTo(px,y);else ctx.lineTo(px,y);
-   prev=p;
+  ctx.strokeStyle=color;ctx.lineWidth=2.3;
+  let near;
+  // The second series (write) is drawn dashed over the first (read).
+  for(const [read,style,alpha] of [[value,dash,1],...(second?[[second,[4,3],.6]]:[])]){
+   let prev;ctx.globalAlpha=alpha;ctx.setLineDash(style);ctx.beginPath();
+   for(const p of rows){
+    if(!near||Math.abs(p.ts-target)<Math.abs(near.ts-target))near=p;
+    if(read(p)==null||(group&&p[group].capacity!==max)){prev=null;continue}
+    const px=x(p.ts),y=49-42*read(p)/max;
+    if(!prev||p.ts-prev.ts>gap)ctx.moveTo(px,y);else ctx.lineTo(px,y);
+    prev=p;
+   }
+   ctx.stroke();
   }
-  ctx.stroke();
-  reading.textContent=!near||Math.abs(target-near.ts)>gap?'断流':value(near)==null?'N/A':fmt(value(near))+'%';
+  ctx.globalAlpha=1;
+  const show=read=>read(near)==null?'N/A':fmt(read(near));
+  const silent=!near||Math.abs(target-near.ts)>gap;
+  // Bandwidth counters that the host does not expose are unavailable, not zero.
+  reading.textContent=silent?(second?'N/A':'断流'):second?`${show(value)} / ${show(second)}`:
+   value(near)==null?'N/A':fmt(value(near))+(unit==='%'?'%':' '+unit);
   if(group&&near&&near[group].capacity!==max)reading.textContent='N/A';
  }
  const {ctx,x}=surface($('#band'),now),active=[];
@@ -874,16 +900,13 @@ for(const canvas of [...charts.map(c=>c.canvas),$('#band')]){
 function resources({now,points}){
  windowData={now,points};if(cursor<now-30000)cursor=null;
  const last=filter=>points.findLast(p=>filter(p)&&now-p.ts<3500);
- const [cpu,,u,b]=charts.map(c=>last(c.filter)),ram=last(p=>p.source==='dram');
+ const cpu=last(host),u=last(integrated),b=last(discrete),ram=last(p=>p.source==='dram');
  $('#totals').textContent=['P','E'].map(k=>`${k} Σ ${fmt(cpu?.[k].percent)}% / ${val(cpu?.[k].capacity)}%`).join(' · ');
  $('#sampleClock').textContent=cpu?`更新 ${clock(cpu.ts)} · 原始采样 / Live`:'CPU 断流 · No signal';
- $('#memory').replaceChildren(...[['内存 RAM',cpu?.ram_gb],['UHD 共享',u?.gb],['B70 VRAM',b?.gb]].map(([name,n])=>{
-  const tile=el('div',name);tile.append(el('strong',fmt(n)+' GB'));return tile;
- }));
- $('#freq').textContent=[['P 核',cpu?.P,cpu],['E 核',cpu?.E,cpu],['UHD 770',u,u],['B70',b,b]]
+ $('#freq').textContent=[['P 核',cpu?.P,cpu],['E 核',cpu?.E,cpu],['核显',u,u],['独显',b,b]]
   .map(([name,d,p])=>`${name}　${fmt(d?.mhz,0)} MHz · ${fmt(p?.interval_ms,0)} ms`).join('\n');
  const total=ram?.read!=null&&ram.write!=null?ram.read+ram.write:null;
- $('#numbers').textContent=[`DRAM 总计 ${fmt(total,2)} GB/s`,...[['DRAM',ram],['UHD',u],['B70',b]].map(([name,p])=>
+ $('#numbers').textContent=[`DRAM 总计 ${fmt(total,2)} GB/s`,...[['DRAM',ram],['核显',u],['独显',b]].map(([name,p])=>
   `${name} 读 / 写　${fmt(p?.read,2)} / ${fmt(p?.write,2)}`+(name==='DRAM'?'':`\nPCIe RX / TX　${fmt(p?.rx,2)} / ${fmt(p?.tx,2)}`))].join('\n');
  $('#cores').replaceChildren(...(cpu?.cores||[]).map(c=>el('div',`${c.kind}[${c.ids}] ${fmt(c.percent)}% · ${fmt(c.mhz,0)}`)));
  plots();

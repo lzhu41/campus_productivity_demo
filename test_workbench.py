@@ -8,7 +8,7 @@ from catalog import Catalog
 from ir_worker import rank_pairs
 from probe import drive
 from web import live_point
-from monitor import average
+from monitor import average, shared_gb
 from ingest import InputError, decode_files
 from routing import freeze
 from services import Demo, record_usage
@@ -30,6 +30,17 @@ class DeskTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([live_point(raw)[k]["percent"] for k in ("P", "E")], [800, 800])
         gpu = dict(source="GPU0", percent=92)
         self.assertEqual(live_point(gpu), gpu)
+
+    def test_integrated_memory_counts_each_client_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, client, pdev in (("1/fdinfo/3", 7, "0000:00:02.0"), ("1/fdinfo/4", 7, "0000:00:02.0"),
+                                       ("2/fdinfo/3", 8, "0000:00:02.0"), ("3/fdinfo/3", 9, "0000:03:00.0")):
+                path = Path(tmp)/name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(f"pos:\t0\ndrm-pdev:\t{pdev}\ndrm-client-id:\t{client}\n"
+                                "drm-resident-system0:\t1000000 KiB\n")
+            self.assertEqual(shared_gb("0000:00:02.0", Path(tmp)), 2.048)
+            self.assertIsNone(shared_gb("0000:00:09.0", Path(tmp)))
 
     async def test_deadline_and_drain(self):
         job = Job(dict(kind="probe", role="doc", mode="latency", parallel=1))
