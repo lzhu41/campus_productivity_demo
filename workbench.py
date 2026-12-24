@@ -106,7 +106,10 @@ def validate(data, indexes, limit):
     if kind == "probe":
         if "mode" in data:
             n = data.get("parallel")
-            if (set(data) != {"kind", "role", "mode", "parallel"} or type(n) is not int
+            seconds = data.get("duration_s", 60)
+            if type(seconds) is not int or not 1 <= seconds <= 300:
+                raise InputError("测试时长须为 1–300 整秒 / Invalid duration")
+            if (set(data)-{"duration_s"} != {"kind", "role", "mode", "parallel"} or type(n) is not int
                     or n not in (1, 2, 3, 4) or n > limit or data["mode"] not in ("latency", "throughput")
                     or (data["mode"] == "latency" and n != 1)):
                 raise InputError("并发参数无效 / Invalid concurrency")
@@ -151,12 +154,15 @@ class Job:
         self.id = secrets.token_hex(10)
         self.kind = data["kind"]
         self.options = {k: data[k] for k in ("index", "parallel", "warm", "total", "sample", "role", "mode") if k in data}
+        if self.kind == "probe" and "mode" in data:
+            self.options["duration_s"] = data.get("duration_s", 60)
         self.reused = False
         self.phase = "等待 / Waiting"
         self.submitted = time.monotonic()
         self.setup = {}
         self.audio = "wav" in data
         self.profile = {}
+        self.deployment = {}
         self.cancel = threading.Event()
         self.rows = []
         self.start = self.end = None
@@ -201,7 +207,7 @@ class Job:
                            if counts and duration and None not in counts else None,
                            inflight=sum(not r["finished"] and not r["warm"] for r in rows),
                            warm_ms=rows[0]["trace"].get("total") if rows and rows[0]["warm"] else None,
-                           tail_s=round(max(0, elapsed-60), 3) if timed else None,
+                           tail_s=round(max(0, elapsed-self.options["duration_s"]), 3) if timed else None,
                            ttft=round(sum(t["ttft"] for t in measured)/len(measured), 2)
                            if measured and all("ttft" in t for t in measured) else None)
             if timed and not export:
@@ -214,10 +220,11 @@ class Job:
                                 ms=trace.copy(), ts=trace.timestamps.copy(), counts=trace.counts.copy(),
                                 nodes=snapshot(trace, keys, row["finished"])))
         phase = self.phase
-        if self.status == "running" and (self.cancel.is_set() or ("mode" in self.options and elapsed >= 60)):
+        if self.status == "running" and (self.cancel.is_set() or
+                                         ("mode" in self.options and elapsed >= self.options["duration_s"])):
             phase = "等待在途请求 / Draining"
         return dict(id=self.id, kind=self.kind, status=self.status, problem=self.problem, reused=self.reused,
-                    phase=phase, profile=self.profile, setup_ms=self.setup.copy(),
+                    phase=phase, profile=self.profile, setup_ms=self.setup.copy(), deployment=self.deployment,
                     options=self.options, created=self.created, rows=details, summary=summary, route=self.route)
 
     async def execute(self, api, session, text, files):
@@ -319,7 +326,7 @@ class Workbench:
             return token, session
 
     def start(self, session, data, operation, route, metadata=None, locked=False,
-              guard=None, release=None):
+              guard=None, release=None, deployment=None):
         if not locked and not self.slot.acquire(blocking=False):
             raise BlockingIOError
         try:
@@ -327,6 +334,7 @@ class Workbench:
             job = Job(data)
             job.route = route.copy()
             job.profile = metadata or {}
+            job.deployment = deployment or {}
             with self.lock:
                 session.busy = True
                 same = [j.id for j in session.jobs if history_group(j.kind) == history_group(job.kind)]

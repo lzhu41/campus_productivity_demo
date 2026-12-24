@@ -11,6 +11,9 @@ from dataclasses import dataclass, field
 from http.client import HTTPConnection, HTTPException
 from pathlib import Path
 
+import affinity
+from ingest import InputError
+
 
 @dataclass(frozen=True)
 class Client:
@@ -38,8 +41,18 @@ class Client:
 
 
 class Child:
-    def __init__(self, spec):
+    def __init__(self, spec, settings=None):
         self.spec = spec
+        self.settings, self.cpus = None, []
+        if spec[1] == "CPU":
+            if settings is None:
+                settings = {"mode": "auto"}
+            if not isinstance(settings, dict):
+                raise InputError("Invalid CPU settings")
+            self.settings = settings.copy()
+            self.cpus = affinity.resolve(self.settings)
+        elif settings is not None:
+            raise InputError("CPU settings require a CPU service")
         self.instance = secrets.token_hex(16)
         self.auth = "Bearer " + secrets.token_urlsafe(32)
         self.control = self.proc = self.port = None
@@ -57,12 +70,16 @@ class Child:
                 pass_fds=(peer.fileno(),), stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.control.settimeout(120)
-        self.control.sendall(json.dumps([str(folder), target, kind, self.auth, self.instance]).encode())
+        self.control.sendall(json.dumps([str(folder), target, kind, self.auth, self.instance,
+                                         self.settings]).encode())
         self.port, path, self.load_ms = json.loads(self.control.recv(4096))
         self.url = f"http://127.0.0.1:{self.port}{path}"
-        if not self.healthy():
+        if not self.healthy() or not self.matches_affinity():
             raise RuntimeError
         self.start_ms = round((time.perf_counter()-start)*1000, 3)
+
+    def matches_affinity(self):
+        return not self.cpus or affinity.verify(self.proc.pid, self.cpus)
 
     def healthy(self):
         if self.proc.poll() is not None:
@@ -120,6 +137,9 @@ class Pool:
                         instance=child.instance if online else None,
                         load_ms=child.load_ms if online else None,
                         start_ms=child.start_ms if online else None,
+                        affinity=child.settings.copy() if child and child.settings else None,
+                        cpus=child.cpus.copy() if online else [],
+                        verified=bool(online and child.cpus),
                         error=child.error if child else None)
 
     def check(self, id):
@@ -127,20 +147,27 @@ class Pool:
             child = self._children.get(id)
             if not self._online(child):
                 return False
-        if not child.healthy():
-            return False
+        healthy = child.healthy()
+        matches = child.matches_affinity()
         with self._lock:
-            return self._children.get(id) is child and self._online(child)
+            if self._children.get(id) is not child or not self._online(child):
+                return False
+            if not matches:
+                child.status, child.error = "fault", "CPU affinity not verified"
+                return False
+            return healthy
 
-    def start(self, id, spec):
+    def start(self, id, spec, settings=None):
         with self._lifecycle:
             if self._closed or sys.platform != "linux":
                 raise RuntimeError("Native pool unavailable")
             if spec[2] not in ("embedding", "rerank", "det", "rec"):
                 raise ValueError("Unsupported native model")
+            candidate = Child(spec, settings)
             if self.check(id):
-                if self._children[id].spec != spec:
-                    raise ValueError("Native model changed; stop first")
+                current = self._children[id]
+                if current.spec != spec or (settings is not None and current.settings != candidate.settings):
+                    raise InputError("Native model or settings changed; explicit replacement required")
                 return
             if id in self._children:
                 raise RuntimeError("Existing native instance unhealthy; stop explicitly before starting")
@@ -148,7 +175,7 @@ class Pool:
                 if sum(c.proc is not None and c.proc.poll() is None
                        for c in self._children.values()) >= 4:
                     raise RuntimeError("Native process limit reached")
-                child = self._children[id] = Child(spec)
+                child = self._children[id] = candidate
             try:
                 child.launch()
             except (OSError, RuntimeError, ValueError, TypeError, subprocess.SubprocessError):
@@ -158,6 +185,28 @@ class Pool:
                 raise RuntimeError(child.error) from None
             with self._lock:
                 child.status = "online"
+
+    def apply(self, id, spec, settings):
+        with self._lifecycle:
+            if spec[1] != "CPU" or not isinstance(settings, dict):
+                raise InputError("CPU settings required")
+            settings = settings.copy()
+            affinity.resolve(settings)  # Never tear down a good instance for invalid input.
+            previous = self._children.get(id)
+            if not previous:
+                return self.start(id, spec, settings)
+            if previous.spec != spec or not self.check(id):
+                raise InputError("Native instance changed or unhealthy; stop first")
+            self.stop(id)
+            try:
+                self.start(id, spec, settings)
+            except (RuntimeError, ValueError):
+                try:
+                    self.stop(id)
+                    self.start(id, previous.spec, previous.settings)
+                except (RuntimeError, ValueError):
+                    raise InputError("CPU replacement and rollback failed") from None
+                raise InputError("CPU replacement failed; previous settings restored") from None
 
     def _release(self, child):
         try:

@@ -137,15 +137,24 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(200, data, **headers)
 
 
-def run_jobs(jobs, call, kind):
+def check_mask(cpus):
+    if cpus:
+        from affinity import verify
+        if not verify(os.getpid(), cpus):
+            raise RuntimeError("CPU affinity not verified")
+
+
+def run_jobs(jobs, call, kind, cpus=None):
     while True:
         args, future = jobs.get()
         if not future.set_running_or_notify_cancel():
             continue
         try:
+            check_mask(cpus)
             start = time.perf_counter()
             result = call(*args)
             ms = round((time.perf_counter()-start)*1000, 3)
+            check_mask(cpus)
             future.set_result((*encode(kind, result), ms))
             del result
         except (RuntimeError, ValueError, TypeError, IndexError, OSError, OverflowError):
@@ -167,18 +176,23 @@ def main():
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     control = socket.socket(fileno=int(sys.argv[1]))
     control.set_inheritable(False)
-    folder, target, kind, auth, instance = json.loads(control.recv(65536))
+    folder, target, kind, auth, instance, settings = json.loads(control.recv(65536))
+    cpus = None
+    if target == "CPU":
+        from affinity import bind_worker
+        cpus = bind_worker(settings)
     threading.Thread(target=watch_parent, args=(control,), daemon=True).start()
     start = time.perf_counter()
     call = load(folder, target, kind)
     load_ms = round((time.perf_counter()-start)*1000, 3)
+    check_mask(cpus)
     with Server() as server:
         server.auth, server.instance, server.kind = auth, instance, kind
         server.path = f"/v2/models/{kind}/infer"
         server.jobs = Queue(maxsize=8)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         control.sendall(json.dumps([server.server_port, server.path, load_ms]).encode())
-        run_jobs(server.jobs, call, kind)
+        run_jobs(server.jobs, call, kind, cpus)
 
 
 if __name__ == "__main__":

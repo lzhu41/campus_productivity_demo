@@ -7,6 +7,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from campus import Trace, stage
 from catalog import LLM
+from deployment_config import Broker, MTP_REASON, defaults
 from ingest import InputError
 from probe import warm_model
 from routing import ROLES, endpoint, freeze
@@ -102,6 +103,10 @@ class Services:
         self.active = ()
         self.warming = None
         self.last_use = {}
+        self.owned = {}
+        self.broker_state = {}
+        socket = getattr(catalog.args, "broker_socket", None)
+        self.broker = Broker(socket) if socket else None
         if catalog.args.mode == "demo":
             return
         variants = [(key, device) for key in ROLES for device in catalog.remote[key]]
@@ -120,6 +125,12 @@ class Services:
             ident = "B70/vLLM" if key == "answer" else f"{device}/OVMS/{ROLES[key]}"
             self.items[ident] = Service(ident, key, device, url.geturl(), model,
                                         tuple(catalog.options[key][device]["profile"]))
+            if self.broker:
+                role, port = catalog.owned[key, "owned:"+device]
+                ident = "managed/"+role
+                self.owned[ident] = role
+                self.items[ident] = Service(ident, key, device, f"http://127.0.0.1:{port}"+url.path, model,
+                                            tuple(catalog.options[key][device]["profile"]))
         for ident, (_, _, kind) in catalog.native.items():
             key = "doc" if kind == "embedding" else kind
             option = catalog.options[key][ident]
@@ -131,8 +142,13 @@ class Services:
         item = self.items[ident]
         result = item.public(state)
         native = ident in self.catalog.native
-        reason = "外部共享实例 · 仅复用 / Shared, unmanaged"
+        owned = ident in self.owned
+        managed = native or owned
+        reason = "外部共享实例 · 不可启停或改参，请在操作者入口选择独立托管项"
+        info = {}
+        choice = item.device
         if native:
+            choice = ident
             info = self.pool.state(ident)
             for key in ("url", "start_ms", "load_ms", "error"):
                 result[key] = info.get(key)
@@ -142,10 +158,27 @@ class Services:
             if item.key == "doc":
                 result["roles"] = ["doc", "query_embedding"]
             reason = "" if operator else "仅 SSH 操作者可启停 / Operator only"
+        elif owned:
+            choice = "owned:"+item.device
+            info = self.broker_state.get(self.owned[ident], {})
+            managed = info.get("enabled", False)
+            result.update(name="托管 · "+self.owned[ident], start_ms=info.get("start_ms"),
+                          error=info.get("error"))
+            reason = info.get("reason") or ("" if operator else "请用 SSH 操作者入口启动独立服务")
+            if not info:
+                reason = "代理不可用 · 请联系操作者 / Broker unavailable"
+        if item.device in ("CPU", "B70"):
+            result.update(defaults=defaults(item.device), settings=info.get("affinity") if native else info.get("settings"),
+                          cpus=info.get("cpus") or [], verified=bool(info.get("verified") and state == "online"))
+            if item.device == "B70":
+                result["mtp_reason"] = MTP_REASON
+                if not owned and state == "online" and self.broker_state.get("external_b70"):
+                    result["settings"] = self.broker_state["external_b70"]["settings"]
+                    result["verified"] = self.broker_state["external_b70"]["verified"]
         warm = self.warms.get(ident)
         valid = bool(warm and warm["instance"] == instance and state == "online"
                      and warm["until"] > time.monotonic())
-        result.update(choice=ident if native else item.device, managed=native, reason=reason,
+        result.update(choice=choice, managed=managed, reason=reason, owned=owned,
                       warmed=valid and warm["ok"], busy=ident in self.active, warming=self.warming == ident,
                       warm_ms=warm["ms"] if valid else None, internal_ms=warm["internal_ms"] if valid else None)
         if valid and warm["error"]:
@@ -171,13 +204,33 @@ class Services:
     def resolve(self, key, choice):
         if choice in self.catalog.native:
             return choice
+        if (key, choice) in self.catalog.owned:
+            return "managed/"+self.catalog.owned[key, choice][0]
         return "B70/vLLM" if key in LLM else f"{choice}/OVMS/{ROLES[key]}"
 
     async def observe(self, chosen):
         if not chosen:
             return {}
         import httpx
+        owned = {}
+        if self.broker and any(ident in self.owned for ident in chosen):
+            try:
+                owned = (await asyncio.to_thread(self.broker.request, "list"))["items"]
+            except InputError:
+                owned = {}
+            self.broker_state = owned
+
         async def one(ident):
+            if ident in self.owned:
+                managed = owned.get(self.owned[ident], {})
+                if managed.get("state") != "online":
+                    return managed.get("state", "fault"), None
+                if not managed.get("instance") or not managed.get("verified"):
+                    return "fault", None
+                state, socket_id = await self.items[ident].observe(client, before)
+                if not socket_id:
+                    return "fault", None
+                return state, (socket_id, managed["instance"])
             if ident not in self.catalog.native:
                 return await self.items[ident].observe(client, before)
             info = self.pool.state(ident)
@@ -189,7 +242,7 @@ class Services:
         async with httpx.AsyncClient(timeout=2, trust_env=False) as client:
             results = await asyncio.gather(*(one(id) for id in chosen))
         after = listener_ids()
-        return {id: (state, inode) if id in self.catalog.native or before == after or
+        return {id: (state, inode) if id in self.catalog.native or state != "online" or before == after or
                 (before is not None and after is not None and
                  before.get(self.items[id].port) == after.get(self.items[id].port))
                 else ("fault", None) for id, (state, inode) in zip(chosen, results)}

@@ -36,12 +36,31 @@ class OcrUi(unittest.TestCase):
             page.set_default_timeout(4000)
             page.route("http://fixture/", lambda r: r.fulfill(content_type="text/html", body=html))
             page.route("**/workbench.js", lambda r: r.fulfill(path="workbench.js"))
+            page.route("**/deployment.js", lambda r: r.fulfill(content_type="text/javascript", body=""))
             page.route("**/session", lambda r: r.fulfill(json=session))
             page.route("**/services", lambda r: r.fulfill(json=dict(
                 services=services, operator=False, observed_at=1700000000000)))
             page.goto("http://fixture/")
             page.wait_for_selector("#serviceQuick:enabled")
             self.assertTrue(page.is_disabled("#serviceStop"))
+            self.assertIn("Shared", page.get_attribute("#serviceStop", "title"))
+            self.assertEqual(page.input_value("#serviceDuration"), "60")
+            page.fill("#serviceSearch", "rec")
+            self.assertEqual(page.locator("[data-endpoint]").count(), 2)
+            page.fill("#serviceSearch", "")
+            page.fill("#serviceDuration", "301")
+            self.assertTrue(page.is_disabled("#serviceLatency"))
+            self.assertTrue(page.is_enabled("#serviceQuick"))
+            page.fill("#serviceDuration", "2")
+            self.assertTrue(page.evaluate("""async () => {
+                const root = document.querySelector('#serviceList'), row = root.querySelector('button');
+                root.style.maxHeight='120px';
+                row.focus();root.scrollTop=48;
+                const y=scrollY,top=root.scrollTop,card=document.querySelector('[data-stage=ocr]');
+                await refreshServices();
+                return root.scrollTop===top && top>0 && scrollY===y && row===document.activeElement
+                       && card===document.querySelector('[data-stage=ocr]');
+            }"""))
             card = page.locator('[data-stage="ocr"]')
             card.wait_for()
             self.assertEqual(page.locator("#offline article").count(), 6)
@@ -66,11 +85,17 @@ class OcrUi(unittest.TestCase):
             card.press("Enter")
             page.click('[data-role="rec"]')
             page.select_option("#metric", "throughput")
+            self.assertEqual(page.input_value("#duration"), "60")
+            page.fill("#duration", "1.5")
+            self.assertTrue(page.is_disabled("#minute"))
+            page.fill("#duration", "2")
+            page.evaluate("refreshServices()")
+            self.assertEqual(page.input_value("#duration"), "2")
             page.route("**/start", lambda r: r.fulfill(status=409, json={"error": "busy"}))
             with page.expect_request("**/start") as request:
                 page.click("#minute")
             self.assertEqual(request.value.post_data_json, dict(kind="probe", role="rec", mode="throughput",
-                             parallel=2, route=dict(det="CPU", rec="UHD770")))
+                             parallel=2, duration_s=2, route=dict(det="CPU", rec="UHD770")))
             self.assertEqual(request.value.headers["x-campus-ui"], "1")
             page.wait_for_selector("#nodeError:not(:empty)")
             page.keyboard.press("Escape")
@@ -92,6 +117,13 @@ class OcrUi(unittest.TestCase):
             self.assertEqual(request.value.post_data_json, dict(kind="probe", role="rec",
                              route=dict(det="CPU", rec="CPU")))
             page.wait_for_selector("#serviceQuick:enabled")
+            for selector, metric, n in (("#serviceLatency", "latency", 1),
+                                        ("#serviceThroughput", "throughput", 2)):
+                with page.expect_request("**/start") as request:
+                    page.click(selector)
+                self.assertEqual(request.value.post_data_json, dict(kind="probe", role="rec",
+                                 mode=metric, parallel=n, duration_s=2, route=dict(det="CPU", rec="CPU")))
+                page.wait_for_selector("#serviceQuick:enabled")
             self.assertEqual(page.evaluate("route().rec"), "UHD770")
             services[-1]["state"] = "stopped"
             page.evaluate("refreshServices()")
@@ -100,4 +132,38 @@ class OcrUi(unittest.TestCase):
             self.assertEqual(page.locator('#engine option[value="UHD770"]').count(), 0)
             self.assertTrue(page.is_disabled("#quick"))
             self.assertEqual(page.evaluate("route().rec"), "UHD770")
+            page.keyboard.press("Escape")
+            for role in ("doc", "query_embedding", "plan", "answer", "terms", "rerank"):
+                options[role] = {"CPU": dict(device="CPU", profile=profiles[role], state="ready", model=False)}
+                session["choices"][role] = ["CPU"]
+            calls = []
+
+            def preflight(r):
+                calls.append(r.request.url.rsplit("/", 1)[1])
+                r.fulfill(json=dict(services=[], unsupported=[], token="prepared", ttl=60,
+                                    chain=dict(ms=dict(total=2), counts={}, internal_ms={})))
+
+            for path in ("preview", "trial", "prepare"):
+                page.route("**/" + path, preflight)
+            page.reload()
+            page.wait_for_selector("#offlineTrial:enabled")
+            self.assertTrue(page.is_visible("#noIndex"))
+            page.click("#offlineTrial")
+            page.wait_for_selector("#offlineWarm:enabled")
+            self.assertTrue(page.is_disabled("#offlineRun"))
+            page.click("#offlineWarm")
+            page.wait_for_selector("#offlineRun:enabled")
+            self.assertEqual(calls, ["preview", "trial", "preview", "prepare"])
+            job = dict(id="built", kind="build", status="done", phase="done", options={"sample": True},
+                       rows=[], profile=profiles, route=page.evaluate("route()"), summary=dict(total_ms=22))
+            session.update(indexes={"built": "Sample"}, index_models={"built": profiles["query_embedding"][:2]},
+                           jobs=[dict(id="built", kind="build", status="done")])
+            page.route("**/start", lambda r: r.fulfill(json={"id": "built"}))
+            page.route("**/poll", lambda r: r.fulfill(json={"job": job}))
+            page.click("#offlineRun")
+            page.wait_for_selector("#onlineWarm:enabled")
+            self.assertEqual(page.input_value("#index"), "built")
+            self.assertTrue(page.is_disabled("#onlineRun"))
+            self.assertTrue(page.is_enabled("#export"))
+            self.assertIn("22", page.inner_text("#summary"))
             browser.close()

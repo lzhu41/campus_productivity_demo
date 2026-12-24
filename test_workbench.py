@@ -44,6 +44,22 @@ class DeskTests(unittest.IsolatedAsyncioTestCase):
         await drive(job, invoke, lambda: now[0])
         self.assertEqual(issued, [4, 27, 50])
         self.assertEqual(job.end-job.start, 69)
+        self.assertEqual(job.options["duration_s"], 60)
+
+    async def test_short_latency_window_and_tail(self):
+        job = Job(dict(kind="probe", role="doc", mode="latency", parallel=1, duration_s=2))
+        now, calls = [10], []
+
+        async def invoke(warm):
+            calls.append(warm)
+            now[0] += 1.5
+
+        await drive(job, invoke, lambda: now[0])
+        result = job.view(export=True)
+        self.assertEqual(calls, [True, False, False])
+        self.assertEqual(result["options"]["duration_s"], 2)
+        self.assertEqual(result["summary"]["seconds"], 3)
+        self.assertEqual(result["summary"]["tail_s"], 1)
 
     async def test_stop_before_refill(self):
         job = Job(dict(kind="probe", role="doc", mode="throughput", parallel=2))
@@ -60,7 +76,9 @@ class DeskTests(unittest.IsolatedAsyncioTestCase):
     def test_timed_throughput(self):
         spec = dict(kind="probe", role="doc", mode="throughput", parallel=2)
         validate(spec, {}, 2)
-        for patch in (dict(mode="latency"), dict(parallel=3), dict(duration_s=120)):
+        validate(dict(spec, duration_s=300), {}, 2)
+        for patch in (dict(mode="latency"), dict(parallel=3),
+                      *(dict(duration_s=s) for s in (0, -1, 301, False, 1.0, "2", None))):
             with self.assertRaises(InputError):
                 validate(dict(spec, **patch), {}, 2)
         job = Job(spec)

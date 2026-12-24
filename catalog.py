@@ -2,6 +2,7 @@
 from importlib.metadata import PackageNotFoundError, version
 from copy import deepcopy
 from urllib.parse import urlsplit
+from deployment_config import managed_target
 
 from ingest import InputError
 from routing import devices, endpoint, freeze
@@ -59,6 +60,7 @@ class Catalog:
         self.remote = devices(args.mode, config, args.weights, args.uhd_port_offset)
         self.options = {k: {} for k in self.remote}
         self.native = {}
+        self.owned = {}
         self.inventory = {}
         self.baseline = {k: v[0] for k, v in self.remote.items()}
         for device in ("baseline", "UHD770"):
@@ -75,6 +77,12 @@ class Catalog:
                     meta[-1] = "Intel UHD 770"
                 state = "ready" if health.get(k, True) else "missing"
                 self.add(k, route[k], route[k], meta, state, k in models)
+                if k in models and getattr(args, "broker_socket", None):
+                    device = route[k]
+                    choice = "owned:"+device
+                    role, port = managed_target(device, "answer" if k in LLM else k)
+                    self.owned[k, choice] = (role, port)
+                    self.add(k, choice, device, list(meta), "start", True)
         if args.ir_root and args.mode != "demo":
             self.discover(args.ir_root.resolve())
         if args.weights and args.mode != "demo":
@@ -165,8 +173,15 @@ class Catalog:
             if not isinstance(ident, str) or ident not in self.options[k]:
                 raise InputError("模型已变化，请刷新 / Unknown model")
             meta[k] = self.options[k][ident]["profile"]
-            if ident not in self.native:
+            if ident not in self.native and (k, ident) not in self.owned:
                 remote[k] = ident
+        if len({route[k] for k in LLM}) != 1:
+            raise InputError("规划、检索词与回答必须复用同一个 LLM / Select one shared LLM")
         meta["ttft"] = meta["answer"]
         cfg = freeze(self.config, self.remote, remote, self.args.uhd_port_offset)
+        for k, ident in route.items():
+            if (k, ident) in self.owned:
+                _, port = self.owned[k, ident]
+                target, field = (cfg["llm"], "url") if k in LLM else endpoint(cfg, k)
+                target[field] = f"http://127.0.0.1:{port}"+urlsplit(target[field]).path
         return cfg, meta

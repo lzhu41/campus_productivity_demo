@@ -15,6 +15,7 @@ from services import Demo, External, Extractive
 from ingest import InputError
 from catalog import Catalog
 from chain import exercise
+from deployment_config import defaults, plan, validate_settings
 from operator_access import local_request, operator_socket
 from readiness import ROUTE_KEYS, TTL, Services, modality
 from workbench import Workbench, profile, validate
@@ -122,6 +123,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, self.server.page, "text/html")
         if self.path == "/workbench.js":
             return self.send(200, self.server.javascript, "text/javascript")
+        if self.path == "/deployment.js":
+            return self.send(200, self.server.deployment_js, "text/javascript")
+        if self.path == "/topology":
+            from affinity import topology
+            try:
+                return self.respond(200, **topology())
+            except (OSError, ValueError, AttributeError):
+                return self.respond(503, error="无法确认可用物理核 / Topology unavailable")
         if self.path == "/services":
             srv = self.server
             with srv.health_lock:
@@ -162,7 +171,24 @@ class Handler(BaseHTTPRequestHandler):
         desk = srv.desk
         if not isinstance(data, dict):
             raise InputError("无效请求 / Invalid request")
-        token, session = desk.session(self.headers.get("X-Workspace"), self.path == "/session")
+        incoming = self.headers.get("X-Workspace")
+        if (getattr(srv, "previous", False) and incoming and incoming not in desk.sessions
+                and self.path in ("/poll", "/stop", "/export", "/session", "/preview", "/trial", "/prepare", "/start")):
+            from previous import relay
+            try:
+                status, payload = relay(self.path, incoming, data)
+            except PermissionError:
+                if self.path != "/session":
+                    raise
+            else:
+                if self.path == "/session" and status == 200:
+                    old = json.loads(payload)
+                    if old["token"] != incoming:
+                        raise PermissionError
+                    return self.respond(200, previous=True, **old)
+                else:
+                    return self.send(status, payload)
+        token, session = desk.session(incoming, self.path == "/session")
         if self.path in ("/session", "/refresh"):
             if self.path == "/refresh":
                 if data or not desk.slot.acquire(blocking=False):
@@ -173,19 +199,28 @@ class Handler(BaseHTTPRequestHandler):
                            for id in srv.catalog.native if catalog.native.get(id) != srv.catalog.native[id]):
                         raise InputError("先停止受影响的托管实例 / Stop the affected managed service first")
                     with srv.health_lock:
-                        refreshed = Services(catalog, srv.pool)
-                        refreshed.last_use = srv.services.last_use
-                        refreshed.warms = srv.services.warms
-                        srv.catalog, srv.services = catalog, refreshed
+                        if (catalog.native != srv.catalog.native or catalog.owned != srv.catalog.owned
+                                or catalog.options != srv.catalog.options or catalog.inventory != srv.catalog.inventory):
+                            refreshed = Services(catalog, srv.pool)
+                            refreshed.last_use = srv.services.last_use
+                            refreshed.warms = srv.services.warms
+                            srv.catalog, srv.services = catalog, refreshed
                         srv.health = None
                 finally:
                     desk.slot.release()
             catalog = srv.catalog
             return self.respond(200, token=token, limit=desk.limit, choices=catalog.remote,
+                                prepared=[p["token"] for p in session.prepared.copy().values()
+                                          if p["services"] is srv.services and p["until"] > time.monotonic()],
                                 options=catalog.options, inventory=catalog.inventory,
                                 profile=srv.profile, **session_view(desk, session))
         if self.path == "/service":
             return self.service_action(session, data)
+        if self.path == "/deployment":
+            if (set(data) != {"id", "settings"} or not isinstance(data["id"], str)
+                    or data["id"] not in srv.services.items):
+                raise InputError("无效部署请求 / Invalid deployment")
+            return self.respond(200, **plan(srv.services.items[data["id"]], data["settings"]))
         if self.path in ("/preview", "/prepare", "/trial"):
             return self.prepare_task(session, data)
         if self.path == "/start":
@@ -235,8 +270,14 @@ class Handler(BaseHTTPRequestHandler):
                         return await fn(api)
                     return await office(srv.mode, config, bound)
 
+                deployment = {}
+                for ident, instance in instances.items():
+                    record = services.public(ident, ("online", instance), self.operator)
+                    deployment[ident] = {k: record[k] for k in (
+                        "device", "framework", "precision", "model", "settings", "cpus", "verified",
+                        "start_ms", "load_ms") if k in record}
                 job_id = desk.start(session, data, operation, route, metadata, locked=True,
-                                    guard=guard, release=services.release)
+                                    guard=guard, release=services.release, deployment=deployment)
                 transferred = True
             finally:
                 if not transferred:
@@ -274,13 +315,18 @@ class Handler(BaseHTTPRequestHandler):
 
     def service_action(self, session, data):
         srv = self.server
-        if set(data) != {"id", "action"} or not isinstance(data["id"], str):
+        if not isinstance(data.get("id"), str) or not isinstance(data.get("action"), str):
             raise InputError("服务参数无效 / Invalid service fields")
         ident, action = data["id"], data["action"]
-        if action not in ("start", "stop", "warm"):
+        if action not in ("start", "stop", "warm", "apply"):
             raise InputError("无效操作 / Invalid action")
         if action != "warm" and not self.operator:
             return self.respond(403, error="共享页无启停权限 / SSH operator required")
+        fields = {"id", "action"} if action == "warm" else {"id", "action", "confirm"}
+        if action == "apply":
+            fields.add("settings")
+        if set(data) != fields or (action != "warm" and data["confirm"] is not True):
+            raise InputError("请明确确认受管实例变更 / Confirmation required")
         if not srv.desk.slot.acquire(blocking=False):
             raise BlockingIOError
         session.busy = True
@@ -288,12 +334,29 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if ident not in services.items:
                 raise InputError("未知服务 / Unknown service")
-            if action != "warm" and ident not in srv.catalog.native:
+            if action != "warm" and ident not in srv.catalog.native and ident not in services.owned:
                 return self.respond(403, error="非托管共享实例，禁止启停 / Unmanaged service")
+            item = services.items[ident]
             services.lease((ident,))
-            if action in ("start", "stop"):
+            if action in ("start", "stop", "apply"):
                 try:
-                    if action == "start":
+                    settings = validate_settings(item.device, data.get("settings", defaults(item.device)))
+                    if ident in services.owned:
+                        reply = services.broker.request(action, id=services.owned[ident], settings=settings,
+                                                        confirm=True)
+                        message = reply["message"]
+                        if action == "stop":
+                            if asyncio.run(services.observe((ident,)))[ident][0] != "stopped":
+                                raise InputError("未确认释放 / Release not verified")
+                        else:
+                            self.instances(services, (ident,))
+                    elif action == "apply":
+                        if item.device != "CPU":
+                            raise InputError("此服务没有可调整的 CPU 配置 / CPU service required")
+                        srv.pool.apply(ident, srv.catalog.native[ident], settings)
+                        self.instances(services, (ident,))
+                        message = "已应用，重新预热后执行 / Applied; warm again"
+                    elif action == "start":
                         srv.pool.start(ident, srv.catalog.native[ident])
                         self.instances(services, (ident,))
                         message = "服务已就绪 / Ready"
@@ -302,8 +365,13 @@ class Handler(BaseHTTPRequestHandler):
                         if srv.pool.state(ident)["state"] != "stopped":
                             raise InputError("未确认释放 / Exit not verified")
                         services.last_use.pop(ident, None)
-                        services.warms.pop(ident, None)
                         message = "进程已退出 · 监听已释放 / Process and listener released"
+                    if action != "start":
+                        services.warms.pop(ident, None)
+                        for workspace in srv.desk.sessions.copy().values():
+                            for kind, prepared in workspace.prepared.copy().items():
+                                if ident in prepared["instances"]:
+                                    workspace.prepared.pop(kind, None)
                 except InputError:
                     raise
                 except (RuntimeError, OSError, ValueError) as exc:
@@ -311,9 +379,10 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 instance = self.instances(services, (ident,))[ident]
                 self.quota(session)
-                item = services.items[ident]
-                choice = ident if ident in srv.catalog.native else item.device
+                choice = services.public(ident, ("online", instance), self.operator)["choice"]
                 route = dict(srv.catalog.baseline, **{item.key: choice})
+                if item.key == "answer":
+                    route.update(plan=choice, terms=choice)
                 config, _ = srv.catalog.select(route, {})
 
                 async def run(api):
@@ -395,7 +464,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.operator and not local_request(self.headers, True):
             return self.respond(403, error="仅允许同源 SSH 操作 / Local same-origin requests only")
-        if self.path not in ("/session", "/service", "/preview", "/trial", "/prepare", "/start", "/poll",
+        if self.path not in ("/session", "/service", "/deployment", "/preview", "/trial", "/prepare", "/start", "/poll",
                              "/stop", "/refresh", "/export"):
             return self.send(404)
         if self.headers.get_content_type() != "application/json":
@@ -434,15 +503,22 @@ if __name__ == "__main__":
     parser.add_argument("--max-concurrency", type=int, choices=(1, 2, 4), default=4)
     parser.add_argument("--workspaces", type=Path, default=Path(".local/workspaces"))
     parser.add_argument("--operator-socket", type=Path, help="Private Unix socket for SSH operators")
+    parser.add_argument("--broker-socket", type=Path, help="Optional private fixed-project container broker")
+    parser.add_argument("--retain-previous", action="store_true",
+                        help="Drain existing workspaces from the previous P1 listener on loopback:48838")
     args = parser.parse_args()
     with ThreadingHTTPServer((args.host, args.port), Handler) as server:
         server.mode = args.mode
+        if args.retain_previous and args.port == 48838:
+            parser.error("Cannot drain this listener into itself")
+        server.previous = args.retain_previous
         server.desk = Workbench(args.workspaces, args.max_concurrency)
         server.report, server.samples = args.report, args.samples
         server.config = {} if args.mode == "demo" else tomllib.loads(args.config.read_text("utf-8-sig"))
         if server.config.get("ocr", {}).get("charset"):
             server.config["ocr"]["charset"] = str((args.config.parent / server.config["ocr"]["charset"]).resolve())
         server.javascript = Path("workbench.js").read_bytes()
+        server.deployment_js = Path("deployment.js").read_bytes()
         server.args = args
         server.profile = profile(args.mode, server.config, args.weights)
         server.catalog = Catalog(args, server.config, server.profile)

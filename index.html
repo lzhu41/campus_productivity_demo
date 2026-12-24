@@ -102,7 +102,28 @@ button:disabled{cursor:not-allowed}
 h2 i{display:inline-block;font:600 13px/28px system-ui;text-align:center;background:var(--tint);color:var(--accent);width:28px;border-radius:8px;margin-right:9px}
 #serviceCounts{margin-left:auto;color:var(--muted)}
 .console,.tasks{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;margin-top:12px}
-#serviceList{overflow:auto;max-height:345px;padding:5px;scrollbar-gutter:stable}
+main>header,#services{grid-column:1/-1;margin:0}
+.console{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:22px;align-items:start}
+#serviceList{overflow:auto;max-height:clamp(390px,56vh,720px);padding:5px;scrollbar-gutter:stable;overflow-anchor:none}
+#serviceList>strong{display:block;font-size:13px;color:var(--muted);margin:10px 0 4px}
+#serviceSearch{flex:1;min-width:min(100%,190px)}
+#services label,#services input,#services select,#services button{max-width:calc(100% - 6px)}
+#services input[type=number],#duration{width:85px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,119px),1fr));gap:7px;margin:8px 0}
+.kpis>div{background:var(--card);border:1px solid var(--line);padding:8px 10px;border-radius:8px;min-width:0;overflow-wrap:anywhere}
+.kpis small,.kpis strong{display:block;font-size:12px;font-weight:400}
+.kpis strong{color:var(--ink);font-size:17px;font-weight:600}
+.kpis .issue strong{color:var(--alert)}
+.resultConfig{font-size:13px;color:var(--muted);font-weight:400;display:flex;flex-wrap:wrap;gap:5px 14px}
+.resultConfig span{min-width:0;overflow-wrap:anywhere}
+#summary,#nodeResult,#serviceResult{white-space:normal;overflow-wrap:anywhere}
+#serviceHint,.next,#nodeHint{display:block;margin:6px 0;color:var(--muted);font-size:13px}
+#deployment:not(:empty),#serviceResult:not(:empty){border-top:1px solid var(--line);padding-top:10px;margin-top:10px}
+#deployment{min-width:0;overflow-wrap:anywhere}
+#deployment pre{white-space:pre-wrap}
+#noIndex{display:block;margin-top:6px}
+#offlineTask{scroll-margin-top:16px}
+#serviceList button{min-height:58px}
 #serviceList button{display:flex;align-items:center;justify-content:space-between;width:100%;text-align:left;margin:0 0 6px;gap:10px}
 #serviceList small,#endpoint small,#endpoint code{display:block}
 #serviceList button>span:first-child{min-width:0;overflow-wrap:anywhere}
@@ -123,35 +144,45 @@ h2 i{display:inline-block;font:600 13px/28px system-ui;text-align:center;backgro
 .primary:hover:enabled{background:var(--tint);color:var(--accent);border-color:var(--accent)}
 .prepare-results{font-size:13px}
 td:nth-child(4),th:nth-child(n+4){text-align:right}
-@media(max-width:1150px){.console,.tasks{grid-template-columns:minmax(0,1fr)}#serviceList{max-height:230px}}
+@media(max-width:1150px){.tasks{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:840px){.console{grid-template-columns:minmax(0,1fr);gap:12px}#serviceList{max-height:340px}#endpoint{padding:10px}#serviceList button>span:last-child{max-width:40%}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:980px){#services{order:-3}#overview{order:-3}aside{order:1}#flows{order:-1}main{gap:8px}}
 @media(max-width:750px){td:nth-child(4),td:nth-child(5){text-align:left}td:nth-child(4):before{content:"客户端 ms · "}td:nth-child(5):before{content:"内部 · "}}
 .prepare-actions{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
 .prepare-actions button{min-height:44px}
 .prepare-results{margin:6px 0;padding-inline-start:20px;overflow-wrap:anywhere}
 </style>
-<main><div>
+<main>
 <header><h1>星舟 · 会议助手　<small>{{label}}</small></h1>
 <nav hidden><a href="/report" target="_blank" rel="noopener">历史实测报告</a>　<a href="/download" download>下载报告 HTML</a></nav></header>
 <section id="services">
 <div class="toolbar"><h2><i>01</i>P1 模型服务 / Services</h2><span id="serviceCounts" role="status">探测中 / Checking</span><button id="checkServices">刷新 / Check</button></div>
 <small>推理 URL 仅限 P1 本机 / Loopback only · <span id="scope"></span></small>
 <div class="console">
-<div id="serviceList" aria-label="模型服务 / Endpoints"></div>
+<div>
+<div class="toolbar"><input type="search" id="serviceSearch" placeholder="搜索模型、角色、设备 / Search" aria-label="搜索服务 / Search services">
+<select id="serviceFilter" aria-label="状态 / Status"><option value="">全部状态 / All</option><option value="online">在线 / Online</option><option value="stopped">已停止 / Stopped</option><option value="loading">加载中 / Loading</option><option value="fault">故障 / Fault</option></select>
+<span id="serviceMatches"></span></div>
+<div id="serviceList" aria-label="模型服务 / Endpoints"></div></div>
 <div id="endpoint" hidden>
 <h3 id="endpointName"></h3><div id="endpointState"></div><code id="endpointUrl"></code>
 <small id="endpointInfo"></small><small id="timings"></small><div id="endpointError"></div>
 <div class="toolbar"><button id="serviceStart">启动 / Start</button><button id="serviceWarm">单服务预热 / Warmup</button><button id="serviceStop">停止 / Stop</button></div>
-<div class="toolbar"><label>角色 / Role <select id="serviceRole"></select></label><label>并发 N <select id="serviceN"></select></label></div>
-<div class="toolbar"><button id="serviceQuick">快测 / Quick</button><button id="serviceLatency">延迟 / 60 s ×1</button><button id="serviceThroughput">吞吐 / 60 s ×N</button></div>
+<div class="toolbar"><label>角色 / Role <select id="serviceRole"></select></label><label>并发 N <select id="serviceN"></select></label>
+<label>时长 / s <input type="number" id="serviceDuration" required min="1" max="300" step="1" value="60"></label></div>
+<div class="toolbar"><button id="serviceQuick">快测 / Quick</button><button id="serviceLatency">延迟 / Latency ×1</button><button id="serviceThroughput">吞吐 / Throughput ×N</button></div>
+<small id="serviceHint"></small>
 <small>合成输入 / Synthetic · 单服务预热不替代链路预热</small>
+<div id="deployment"></div>
 <div id="serviceMessage" role="status"></div>
+<div id="serviceResult"></div>
 </div></div>
 </section>
+<div>
 <section id="overview">
 <div class="toolbar"><h2>任务状态 / Task status</h2><span id="live" aria-live="polite">加载中 / Loading</span><button id="stop" type="button" disabled>停止任务 / Stop task</button></div>
 <div role="alert" id="error"></div>
-<div id="runPanel" hidden><div id="minuteStats"></div><progress max="60" value="0"></progress></div>
+<div id="runPanel" hidden><div id="minuteStats"></div><progress id="probeProgress" aria-label="测试进度 / Progress" value="0"></progress></div>
 <output></output>
 </section>
 <section id="flows">
@@ -168,10 +199,10 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <section><h2><i>03</i>链路试跑与预热 / Trial &amp; warmup</h2>
 <button id="resumeDraft" hidden>返回草稿以配置或执行 / Resume draft</button>
 <small>合成输入 · 离线使用临时索引，在线读取所选索引 · 试跑可选，执行前须预热 / Synthetic inputs only</small>
-<div class="tasks"><div><h3>离线建库 / Offline</h3>
+<div class="tasks"><div id="offlineTask" tabindex="-1"><h3>离线建库 / Offline</h3>
 <label>输入 <select id="offlineKind"><option value="sample">公开合成样例 / Sample</option><option value="text">文本 / TXT · MD</option><option value="ocr">图文 / PDF · OCR</option></select></label>
 <div class="prepare-actions"><button id="offlinePreview">预览 / Preview</button><button id="offlineTrial" disabled>试跑 / Trial</button><button id="offlineWarm" disabled>链路预热 / Warmup</button></div>
-<div id="offlinePrep" role="status"></div><ul class="prepare-results" id="offlineSelection"></ul><div class="chainResult" id="offlineResult"></div>
+<small class="next" id="offlineNext"></small><div id="offlinePrep" role="status"></div><ul class="prepare-results" id="offlineSelection"></ul><div class="chainResult" id="offlineResult"></div>
 <div class="execute"><h2><i>04</i>执行建库 / Build</h2>
 <div id="uploadOptions" hidden>
 <small>仅授权非敏感资料 · TXT/MD/PDF/PNG/JPEG · 1–4 文件共 ≤4 MiB、12 页 · 会话闲置 2 小时过期</small><br>
@@ -182,8 +213,9 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <label>任务 <select id="onlineKind"><option value="ask">问答 / Ask</option><option value="bench">并发基准 / Bench</option></select>
 <select id="onlineMode" aria-label="在线输入"><option value="text">文本 / Text</option><option value="audio">语音 / ASR</option></select></label>
 <label>兼容索引 / Index <select id="index"></select></label>
+<a href="#offlineTask" id="noIndex">先预热离线链路并执行建库 / Build an index</a>
 <div class="prepare-actions"><button id="onlinePreview">预览 / Preview</button><button id="onlineTrial" disabled>试跑 / Trial</button><button id="onlineWarm" disabled>链路预热 / Warmup</button></div>
-<div id="onlinePrep" role="status"></div><ul class="prepare-results" id="onlineSelection"></ul><div class="chainResult" id="onlineResult"></div>
+<small class="next" id="onlineNext"></small><div id="onlinePrep" role="status"></div><ul class="prepare-results" id="onlineSelection"></ul><div class="chainResult" id="onlineResult"></div>
 <div class="execute"><h2><i>04</i>执行在线任务 / Run</h2>
 <input id="q" aria-label="会议问题" maxlength="200" required value="2030-04-08 的项目评审会议几点开始，需要准备什么？">
 <div id="audioOptions" hidden><label>语音 <input id="wav" type="file" accept=".wav"></label><small>16 kHz PCM16 · 单声道 ≤30 s</small></div>
@@ -218,13 +250,16 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <label>模型与精度 / Model &amp; precision<select id="model"></select></label>
 <label>引擎与设备 / Engine &amp; device<select id="engine"></select></label>
 <small id="constraint"></small>
-<h3>单模型测试 / Benchmark</h3><small>合成输入 · 预热 1 次 · 快测 3 次 · 原生 GenAI 仅单并发</small>
-<label>60 秒模式 / Mode<select id="metric"><option value="latency">延迟 / Latency ×1</option><option value="throughput">吞吐 / Throughput</option></select></label>
+<h3>单模型测试 / Benchmark</h3><small>合成输入 · 预热 1 次 · 快测 3 次</small>
+<label>计时模式 / Mode<select id="metric"><option value="latency">延迟 / Latency ×1</option><option value="throughput">吞吐 / Throughput</option></select></label>
 <label>并发 / Workers<select id="workers" disabled></select></label>
-<button class="run" id="quick">快测 / Test</button><button class="run" id="minute">基准 / 60 s</button>
+<label>时长 / Duration <input id="duration" type="number" required min="1" max="300" step="1" value="60"> s</label>
+<small id="nodeHint"></small>
+<button class="run" id="quick">快测 / Test</button><button class="run" id="minute">计时测试 / Timed</button>
 </div>
 <div id="nodeError" role="alert"></div><div id="nodeResult" aria-live="polite"></div>
 <button id="panelStop" hidden>停止 / Stop</button><button id="panelCopy" hidden>复制到草稿并编辑 / Copy</button>
 </dialog>
 <script>const mode='{{mode}}',report={{report}},samples={{samples}};</script>
+<script src="/deployment.js"></script>
 <script src="/workbench.js"></script></html>

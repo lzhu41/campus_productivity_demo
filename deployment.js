@@ -1,0 +1,121 @@
+'use strict';
+// Keep one live form per service so edits survive health updates and selection changes.
+(() => {
+ const drafts = new Map();
+ let topology;
+ function create(tag,text=''){
+  const node=document.createElement(tag);
+  node.textContent=text;
+  return node;
+ }
+ function profile(s){
+  const root=create('details'), fields=create('div'), effective=create('small'), message=create('div');
+  const preview=create('button','生成配置 / Export'),apply=create('button','应用并重新加载 / Apply');
+  const cpu=s.device==='CPU', initial=s.settings||s.defaults;
+  const heading=create('summary',cpu?'CPU 核心配置 / Affinity':'vLLM 启动配置 / Launch');
+  root.append(heading,effective,fields);
+  fields.className='toolbar';
+  message.setAttribute('role','status');
+  message.style.overflowWrap='anywhere';
+  let read;
+  function field(name,label,control){
+   control.id='deployment-'+name;
+   const wrapper=create('label',label+' ');
+   wrapper.append(control);fields.append(wrapper);return control;
+  }
+  function number(name,label,value,min,max,step=1){
+   return field(name,label,Object.assign(create('input'),{type:'number',value,min,max,step,required:true}));
+  }
+  function select(name,label,choices,value){
+   const control=field(name,label,create('select'));
+   for(const [key,text] of Object.entries(choices))control.add(new Option(text,key));
+   control.value=String(value);return control;
+  }
+  if(cpu){
+   const mode=select('mode','分配',{auto:'系统自动',total:'物理核总数',split:'分别指定 P / E'},initial.mode);
+   const total=number('total','物理核',initial.total??1,1,1);
+   const p=number('p','P 核',initial.p??1,0,1),e=number('e','E 核',initial.e??0,0,1);
+   const mapping=create('small');
+   root.append(mapping);
+   const show=()=>{
+    total.parentElement.hidden=mode.value!=='total';
+    p.parentElement.hidden=e.parentElement.hidden=mode.value!=='split';
+   };
+   mode.onchange=show;show();
+   if(!topology)topology=fetch('/topology',{cache:'no-store'}).then(async r=>{
+    if(!r.ok)throw Error('无法读取 P1 核心拓扑 / Unavailable');
+    return r.json();
+   });
+   topology.then(t=>{
+    total.max=t.total;p.max=t.p;e.max=t.e;
+    mode.querySelector('[value=split]').disabled=t.p+t.e!==t.total;
+    mapping.textContent=`可用 ${t.total} 物理核 · P ${t.p} / E ${t.e} · 同核 SMT 一并分配 · `+
+     t.cores.map(c=>`${c.kind}[${c.cpus.join(',')}]`).join(' ');
+   },err=>{mapping.textContent=err.message;mode.disabled=true;topology=null});
+   read=()=>mode.value==='split'?{mode:'split',p:p.valueAsNumber,e:e.valueAsNumber}:
+    mode.value==='total'?{mode:'total',total:total.valueAsNumber}:{mode:'auto'};
+  }else{
+   const memory=number('memory','显存比例',initial.gpu_memory_utilization,.5,.90,.01);
+   const length=select('length','上下文上限',{2048:2048,4096:4096,8192:8192},initial.max_model_len);
+   const seqs=number('sequences','并行序列',initial.max_num_seqs,1,4);
+   select('mtp','MTP',{off:'不启用'},'off').disabled=true;
+   number('tokens','推测 token',0,0,0).disabled=true;
+   root.append(create('small',s.mtp_reason));
+   read=()=>({gpu_memory_utilization:memory.valueAsNumber,max_model_len:+length.value,
+    max_num_seqs:seqs.valueAsNumber,mtp:false,num_speculative_tokens:0});
+  }
+  const hint=create('small');
+  root.append(preview,apply,hint,message);
+  async function submit(change){
+   const settings=read();
+   if(change&&!confirm(`确认应用到 ${s.name}？需要启动或重启独立实例，原预热将失效。外部共享服务不变。`))return;
+   busy(true);document.querySelector('#stop').disabled=true;
+   message.textContent=change?'正在应用 / Applying…':'正在校验 / Checking…';
+   try{
+    if(change){
+     const reply=await post('service',{id:s.id,action:'apply',settings,confirm:true});
+     message.textContent=reply.message;
+     for(const side of Object.keys(steps)){
+      const step=steps[side];
+      if(step.preview?.services?.some(v=>v.id===s.id)){
+       step.prepared=null;
+       document.querySelector('#'+side+'Prep').textContent='配置已变更，请重新预热 / Warm again';
+      }
+     }
+    }else{
+     const data=await post('deployment',{id:s.id,settings});
+     const link=create('a');link.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
+     link.download='campus-deployment.json';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),5000);
+     message.textContent='仅配置草稿，未应用 / Not applied'+(data.cpus?.length?' · CPU '+data.cpus.join(','):'');
+    }
+   }catch(err){message.textContent=err.message}
+   finally{if(change)await refreshServices();busy(false)}
+  }
+  preview.onclick=()=>submit(false);
+  apply.onclick=()=>submit(true);
+  return {root,update(service,operator,locked){
+   let detail='当前未核实 / Unverified';
+   if(service.verified&&service.settings){
+    const active=service.settings;
+    detail=cpu?`生效 · ${active.mode} · 逻辑 CPU ${service.cpus.join(', ')}`:
+     `生效 · 显存 ${active.gpu_memory_utilization} · 上下文 ${active.max_model_len} · 并行序列 ${active.max_num_seqs} · MTP ${active.mtp?'On':'Off'}`;
+   }else if(service.state==='stopped')detail='未启动 · 下列配置尚未生效';
+   effective.textContent=detail;
+   apply.disabled=locked||!operator||!service.managed;
+   preview.disabled=locked;
+   hint.textContent=locked?'请等待当前操作结束 / Busy':!service.managed?
+    service.reason:!operator?'仅可生成配置 · 请通过 SSH 操作者入口应用':'应用将启动或重启此托管服务 · 需重新预热';
+   apply.title=hint.textContent;
+  }};
+ }
+ window.renderDeployment=(s,operator,locked)=>{
+  const host=document.querySelector('#deployment');
+  if(!host)return;
+  host.hidden=!s.defaults;
+  if(host.hidden)return;
+  if(!drafts.has(s.id))drafts.set(s.id,profile(s));
+  const form=drafts.get(s.id);
+  if(host.firstChild!==form.root)host.replaceChildren(form.root);
+  form.update(s,operator,locked);
+ };
+})();

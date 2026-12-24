@@ -22,6 +22,14 @@
 !/native_pool.py
 !/operator_access.py
 !/chain.py
+!/affinity.py
+!/test_affinity.py
+!/container_broker.py
+!/test_container_broker.py
+!/deployment_config.py
+!/deployment.js
+!/test_deployment.py
+!/previous.py
 !/test_readiness.py
 !/ir_worker.py
 !/ingest.py

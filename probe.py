@@ -56,7 +56,7 @@ async def drive(job, request, clock=time.monotonic):
     timed = "mode" in job.options
     job.phase = "测量 / Measuring"
     job.start = clock()
-    deadline = job.start + 60
+    deadline = job.start + job.options.get("duration_s", 0)
 
     async def worker():
         issued = 0
@@ -75,8 +75,6 @@ async def measure(job, api):
     job.options.update(spec=SPECS[key], warm=1)
     if "mode" not in job.options:
         job.options.update(total=3, parallel=1)
-    else:
-        job.options["duration_s"] = 60
     if key in ("det", "rec"):
         import numpy as np
         from ocr import infer
