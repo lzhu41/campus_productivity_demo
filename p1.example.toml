@@ -1,0 +1,30 @@
+# P1 部署目标；url 填写完整 POST 路径。仅在本地副本修改。
+[doc]
+device = "iGPU"
+model = "BAAI/bge-large-zh-v1.5"
+url = ""
+
+[query]
+device = "i7-13700 CPU"
+model = "BAAI/bge-large-zh-v1.5"
+url = ""
+prefix = "为这个句子生成表示以用于检索相关文章："
+
+[rerank]
+device = "iGPU"
+model = "BAAI/bge-reranker-large"
+url = ""
+
+[asr]
+device = "i7-13700 CPU"
+model = "whisper-large-v3-turbo"
+url = ""
+
+[llm]
+device = "B70"
+model = "Qwen3.6-27B-AWQ"
+url = ""
+
+[ocr]
+model = "PP-OCRv5"
+url = ""

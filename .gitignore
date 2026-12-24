@@ -1,0 +1,14 @@
+*
+!/.gitignore
+!/README.md
+!/requirements.txt
+!/p1.example.toml
+!/campus.py
+!/services.py
+!/test_campus.py
+!/samples/
+!/samples/calendar.json
+!/samples/docs/
+!/samples/docs/course/
+!/samples/docs/course/2030-04-08-lab.md
+!/samples/docs/course/2030-04-07-notes.txt
