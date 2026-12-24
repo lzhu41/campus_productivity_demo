@@ -44,6 +44,13 @@ td:last-child,td:nth-last-child(2){text-align:right}td,th{border-color:var(--lin
 @media(min-width:1900px){#config{align-self:start}.chip{display:grid;grid-template-columns:1fr 1fr;align-content:start}.chip h3{grid-column:1/-1}}
 #flows{grid-column:1/-1;display:grid;gap:18px}
 .chain{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:18px;position:relative}
+@media(min-width:1201px){#offline{grid-template-columns:1fr 1.65fr repeat(4,minmax(0,1fr))}}
+@media(min-width:601px) and (max-width:1200px){
+ #offline{grid-template-columns:repeat(3,minmax(0,1fr))}
+ #offline article:nth-child(3) svg{transform:rotate(90deg);left:calc(50% - 10px);top:calc(100% + 4px)}
+ #offline article:nth-child(n+4){grid-row:2;grid-column:var(--reverse)}
+ #offline article:nth-child(n+4) svg{transform:rotate(180deg);left:-20px;top:calc(50% - 6px)}
+}
 .chain article{display:flex;flex-direction:column;justify-content:center;position:relative;min-width:0;border:1px solid var(--line);border-radius:9px;background:var(--paper);padding:8px 3px;text-align:center;line-height:1.35}
 .chain svg{position:absolute;left:100%;top:calc(50% - 6px);width:20px;height:12px;color:var(--muted)}
 .chain .done,.chain .reuse{border-color:var(--accent);background:var(--tint)}
@@ -64,6 +71,12 @@ aside summary{color:#e6f2ff}aside h2{margin:0}#plots figure{margin:6px 0}#plots 
 .chain article{justify-content:flex-start;overflow-wrap:anywhere}
 .stageMeta{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:12px;margin:7px 0;padding:7px 0;border-block:1px solid var(--line);width:100%;text-wrap:balance}
 .stageMeta span:first-child{font-weight:550}.stageMeta b,#flowMode{color:var(--accent);font-weight:600}
+.ocrPart{width:100%;font-variant-numeric:tabular-nums}
+.ocrPart+.ocrPart{padding-top:4px;border-top:1px solid var(--line)}
+.ocrPart[data-state=running],.ocrPart[data-state=failed]{color:var(--alert);font-weight:600}
+#ocrRoles [role=group]{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+#ocrRoles button{margin:0;padding:6px;min-height:44px}
+#ocrRoles [aria-pressed=true]{background:var(--tint);color:var(--accent);border-color:var(--accent)}
 .chain em{min-height:32px;margin:0}#plots figcaption{flex-wrap:wrap;gap:3px}
 @media(max-width:600px){.chain article:nth-child(n){grid-template-columns:1fr 1.6fr 1fr;gap:4px}.chain strong{grid-area:1/1;align-self:end}.chain small{grid-area:2/1;align-self:start}.stageMeta{grid-area:1/2/3/3;border:0;padding:3px;margin:0}.chain em{grid-area:1/3/3/4}#plots figcaption{flex-direction:column}}
 .chain article{cursor:pointer}
@@ -129,6 +142,12 @@ aside summary{color:#e6f2ff}aside h2{margin:0}#plots figure{margin:6px 0}#plots 
 <details><summary>不可用指标 / N/A</summary><small>DRAM：IMC 无读取权限或无样本。GPU：驱动未提供部分带宽计数器。UHD 共享内存不累加。断流处不补零。</small></details></aside></main>
 <dialog id="editor" aria-labelledby="editorTitle">
 <header><h2 id="editorTitle"></h2><button id="closeEditor" autofocus>关闭 / Esc</button></header>
+<div id="ocrRoles" hidden>
+<small>OpenCV 预处理与拼接 · 固定 CPU</small>
+<div role="group" aria-label="OCR 子模型">
+<button data-role="det">检测 Detection</button><button data-role="rec">识别 Recognition</button>
+</div>
+</div>
 <div id="editorInfo"></div>
 <div id="nodeSettings">
 <label>模型与精度 / Model &amp; precision<select id="model"></select></label>

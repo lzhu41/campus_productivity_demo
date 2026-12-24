@@ -1,0 +1,79 @@
+"""Optional browser regression: install Playwright and Chromium, or set BROWSER_CHANNEL=msedge."""
+import os
+from pathlib import Path
+import unittest
+
+from workbench import profile
+
+try:
+    from playwright.sync_api import sync_playwright
+except ModuleNotFoundError:
+    sync_playwright = None
+
+
+@unittest.skipUnless(sync_playwright, "optional Playwright browser test")
+class OcrUi(unittest.TestCase):
+    def test_editor_and_nested_spans(self):
+        profiles = profile("demo", {})
+        options = {}
+        for role in ("det", "rec"):
+            options[role] = {}
+            for device, name in (("CPU", "CPU"), ("UHD770", "Intel UHD 770")):
+                model = [f"PP-OCRv5 mobile {role}", "FP16 mixed IR", "-", 0.01, "OVMS", name]
+                options[role][device] = dict(device=device, profile=model, model=True, state="ready")
+        session = dict(profile=profiles, options=options, inventory={}, limit=4, token="fixture",
+                       choices={k: list(v) for k, v in options.items()}, jobs=[], indexes={})
+        html = Path("index.html").read_text("utf8").replace("{{mode}}", "external")
+        html = html.replace("{{report}}", "false").replace("{{samples}}", "false")
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel=os.getenv("BROWSER_CHANNEL"))
+            page = browser.new_page()
+            page.set_default_timeout(4000)
+            page.route("http://fixture/", lambda r: r.fulfill(content_type="text/html", body=html))
+            page.route("**/workbench.js", lambda r: r.fulfill(path="workbench.js"))
+            page.route("**/session", lambda r: r.fulfill(json=session))
+            page.goto("http://fixture/")
+            card = page.locator('[data-stage="ocr"]')
+            card.wait_for()
+            self.assertEqual(page.locator("#offline article").count(), 6)
+            self.assertEqual(page.locator("#offline svg").count(), 5)
+            self.assertEqual(page.locator("#online article").count(), 8)
+            for width, columns in ((1440, 6), (1024, 3), (375, 1)):
+                page.set_viewport_size(dict(width=width, height=900))
+                xs = page.locator("#offline article").evaluate_all("a=>a.map(n=>n.offsetLeft)")
+                self.assertEqual(len(set(xs)), columns)
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+            card.click()
+            page.click('[data-role="rec"]')
+            page.select_option("#engine", "UHD770")
+            page.click('[data-role="det"]')
+            self.assertEqual(page.input_value("#engine"), "CPU")
+            page.keyboard.press("Escape")
+            page.click("#save")
+            page.click("#base")
+            page.click("#restore")
+            self.assertIn("iGPU", card.inner_text())
+            self.assertIn("识别", page.locator("#topology .chip").nth(1).inner_text())
+            card.press("Enter")
+            page.click('[data-role="rec"]')
+            page.select_option("#metric", "throughput")
+            page.route("**/start", lambda r: r.fulfill(status=409, json={"error": "busy"}))
+            with page.expect_request("**/start") as request:
+                page.click("#minute")
+            self.assertEqual(request.value.post_data_json, dict(kind="probe", role="rec", mode="throughput",
+                             parallel=2, route=dict(det="CPU", rec="UHD770")))
+            page.wait_for_selector("#nodeError:not(:empty)")
+            page.keyboard.press("Escape")
+            page.evaluate("""() => {
+              const nodes={ocr:{state:'done',ms:42},det:{state:'done',ms:10},rec:{state:'failed',ms:20}};
+              flow(offline,nodes);
+            }""")
+            self.assertEqual(card.get_attribute("class"), "failed")
+            self.assertIn("42 ms", card.locator("em").inner_text())
+            page.evaluate("flow(offline,{ocr:{state:'running'},rec:{state:'running'}})")
+            self.assertIn("运行", card.locator(".ocrPart").last.inner_text())
+            page.evaluate("flow(offline,{ocr:{state:'skipped'},det:{state:'skipped'},rec:{state:'skipped'}})")
+            self.assertIn("1 跳过 / 6", page.inner_text("#offProgress"))
+            page.evaluate("flow(offline,{},true)")
+            self.assertEqual(page.locator("#offline .reuse").get_attribute("data-stage"), "index")
+            browser.close()

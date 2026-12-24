@@ -6,6 +6,8 @@ const labels={asr:'语音 ASR',plan:'日期解析 Plan',calendar:'日程查询 C
  doc:'文档编码 Doc embedding',index:'向量索引 Index',save:'持久化 Persist'};
 const states={waiting:'等待',running:'运行',done:'完成',skipped:'跳过',failed:'失败',stopped:'已停止',reuse:'复用'};
 const keys=Object.keys(labels),online=keys.slice(0,9),offline=keys.slice(9);
+const ocrRoles=['det','rec'],offlineSteps=offline.filter(k=>!ocrRoles.includes(k));
+const stageKey=k=>ocrRoles.includes(k)?'ocr':k;
 const val=x=>x??'N/A',error=e=>{
  const target=$('#editor').open?$('#nodeError'):$('#error');
  target.textContent=e.message;target.scrollIntoView({block:'nearest'});
@@ -105,29 +107,36 @@ function routes(saved){
  if(!available(draftRoute))error(Error('部分节点未就绪，请重新选择 / Check model availability'));
 }
 const tools={
- parse:'读取 UTF-8 文本与 PDF 文本层。无文本页转 OCR。',ocr:'CPU 负责图像预处理和拼接。请分别配置检测与识别。',
+ parse:'读取 UTF-8 文本与 PDF 文本层。无文本页转 OCR。',
  chunk:'按段切分，每块最多 400 字，相邻长块重叠 40 字。',index:'在 CPU 上构建归一化向量索引。',
  save:'在当前会话隔离目录写入索引和元数据。',calendar:'按规划日期执行一次只读日程查询。',
  recall:'从当前索引召回至多 10 个候选。'
 };
 function panel(){
  const k=panelKey,p=visibleProfile()[k],model=isModel(k);
- $('#editorTitle').textContent=labels[k];
+ $('#editorTitle').textContent=labels[stageKey(k)];
+ $('#ocrRoles').hidden=!ocrRoles.includes(k);
+ for(const b of document.querySelectorAll('#ocrRoles button'))b.setAttribute('aria-pressed',b.dataset.role===k);
  $('#editorInfo').textContent=`${p[0]} · ${p[1]}\n${p[4]} · ${p[5]}\n`+
   (model?`参数 ${p[2]} · ${p[3]} GB`:`固定工具 / Fixed · ${tools[k]||'规则处理'}`);
- $('#nodeSettings').hidden=!model||!!current;
+ $('#nodeSettings').hidden=!model||!!current||working;
  $('#panelCopy').hidden=!current||working;
  $('#panelStop').hidden=current?.status!=='running';
  $('#nodeResult').textContent='';
  if(current){
-  const row=current.offline&&offline.includes(k)?current.offline:current.rows[selected]||current.rows.at(-1);
+  const row=current.offline&&offline.includes(k)?current.offline:displayRow(current);
   const n=row?.nodes[k];
   $('#nodeResult').textContent=current.kind==='probe'&&current.options.role===k?
    `${states[current.status]} · ${current.phase}\n${$('#summary').textContent}\n${current.problem||row?.error||''}`:
-   `只读 / Read only · ${states[current.status]}\n${n?`${states[n.state]} · ${val(n.ms)} ms`:current.phase}`;
+   `只读 / Read only · ${states[current.status]}\n${n?states[n.state]+(n.ms==null?'':` · ${n.ms} ms`):current.reused||current.kind==='probe'?'未执行':current.phase}`;
+  if(ocrRoles.includes(k)&&n?.state==='failed')$('#nodeResult').textContent+='\n'+(row.error||current.problem||'');
  }
 }
 function openNode(k){
+ if(k==='ocr'){
+  const nodes=current?.offline?.nodes||displayRow(current)?.nodes;
+  k=ocrRoles.find(r=>r===current?.options.role||['running','failed'].includes(nodes?.[r]?.state))||'det';
+ }
  panelKey=k;
  const editor=$('#editor'),m=$('#model'),s=$('#engine');
  $('#nodeError').textContent='';
@@ -152,6 +161,7 @@ function openNode(k){
    describe();panel();
   };
   m.value=modelName(visibleProfile()[k]);fill();s.value=draftRoute[k];
+  $('#quick').disabled=$('#minute').disabled=working||!s.value||s.selectedOptions[0].disabled;
   m.onchange=()=>{
    const device=info.options[k][s.value]?.device;fill();
    const same=[...s.options].find(o=>!o.disabled&&info.options[k][o.value].device===device);
@@ -168,7 +178,8 @@ function openNode(k){
 function setupEditor(){
  const editor=$('#editor');
  $('#closeEditor').onclick=()=>editor.close();
- editor.onclose=()=>{document.querySelector(`[data-stage="${panelKey}"]`)?.focus({preventScroll:true});panelKey=null};
+ editor.onclose=()=>{document.querySelector(`[data-stage="${stageKey(panelKey)}"]`)?.focus({preventScroll:true});panelKey=null};
+ for(const b of document.querySelectorAll('#ocrRoles button'))b.onclick=()=>openNode(b.dataset.role);
  $('#copy').onclick=()=>preset(current.route);
  $('#panelCopy').onclick=()=>{if(preset(current.route))openNode(panelKey)};
  $('#quick').onclick=()=>start('probe',panelKey);
@@ -180,16 +191,51 @@ function indexes(items,chosen){
  s.replaceChildren(new Option('内置样例 / Sample','sample'),...Object.entries(items).map(([id,name])=>new Option(name,id)));
  s.value=previous;
 }
+const displayRow=job=>job?.rows[selected]||job?.rows.find(r=>!r.finished)||job?.rows.at(-1);
+function ocrNode(nodes,probe){
+ // OCR already includes both HTTP timers. A standalone probe has no parent span.
+ if(probe)return nodes[probe]||{state:current.status};
+ const parent=nodes.ocr;
+ for(const state of ['failed','running']){
+  if(ocrRoles.some(k=>nodes[k]?.state===state))return {...parent,state};
+ }
+ return parent;
+}
+function stageMeta(k,profile,nodes,reuse,probe){
+ const meta=el('div','','stageMeta');
+ for(const key of k==='ocr'?ocrRoles:[k]){
+  const [name,precision,,,engine,hardware]=profile[key];
+  const device={'Intel Core i7-13700 CPU':'CPU','Intel UHD 770':'iGPU UHD 770','Intel Arc Pro B70':'B70'}[hardware]||hardware;
+  const runtime=engine.replace(/ \d+\.\d+\.\d+(\.\d+)?$/,'');
+  if(k==='ocr'){
+   const n=nodes[key],state=reuse?'skipped':n?.state||(probe===key?current.status:null);
+   const part=el('div',`${key==='det'?'检测':'识别'} · ${name}`,'ocrPart');
+   part.append(el('br',''),`${precision} · ${runtime} · `,el('b',device));
+   if(state){
+    part.dataset.state=state;
+    part.append(el('br',''),states[state]+(n?.ms!=null?` · ${+n.ms.toFixed(2)} ms`:''));
+   }
+   meta.append(part);
+  }else{
+   meta.append(el('span',name));
+   if(precision!=='—')meta.append(el('span',precision));
+   meta.append(el('span',runtime),el('b',device));
+  }
+ }
+ return meta;
+}
 function flow(list,nodes={},reuse=false){
- const net=list===online,steps=net?online.slice(0,-1):offline;
+ const net=list===online,steps=net?online.slice(0,-1):offlineSteps;
+ const probe=current?.kind==='probe'&&ocrRoles.includes(current.options.role)?current.options.role:null;
  const profile=visibleProfile();
  const titles=net?['文本 / 语音|Text / ASR','日期规划|Plan','日程工具|Calendar','检索词|Terms','查询向量|Embedding','召回|Recall','重排|Rerank','回答引用|Answer']:
-  ['文档解析|Parse','图像处理|OCR','检测|Detection','识别|Recognition','切块|Chunk','文档向量|Embedding','索引|FAISS','持久化|Persist'];
+  ['文档解析|Parse','图文识别|OCR','切块|Chunk','文档向量|Embedding','索引|FAISS','持久化|Persist'];
  let done=0,skip=0;
  const cards=steps.map((k,i)=>{
-  const n=nodes[k],state=reuse?(k==='index'?'reuse':'skipped'):n?.state||'waiting';
+  const n=k==='ocr'?ocrNode(nodes,probe):nodes[k];
+  const state=reuse?(k==='index'?'reuse':'skipped'):n?.state||'waiting';
   const node=el('article','',state),[cn,en]=titles[i].split('|');
-  node.style.setProperty('--reverse',8-i);
+  node.style.setProperty('--reverse',steps.length-i);
   const text=k==='asr'&&state==='skipped'&&nodes.plan&&nodes.plan.ts;
   if(state==='done'||text)done++;
   else if(state==='skipped')skip++;
@@ -197,17 +243,13 @@ function flow(list,nodes={},reuse=false){
   node.tabIndex=0;node.setAttribute('role','button');node.setAttribute('aria-haspopup','dialog');
   node.onclick=()=>openNode(k);
   node.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openNode(k)}};
-  const [name,precision,,,engine,hardware]=profile[k];
-  const device={'Intel Core i7-13700 CPU':'CPU','Intel UHD 770':'iGPU UHD 770','Intel Arc Pro B70':'B70'}[hardware]||hardware;
-  const runtime=engine.replace(/ \d+\.\d+\.\d+(\.\d+)?$/,'');
-  const meta=el('div','','stageMeta');
-  meta.append(el('span',name));
-  if(precision!=='—')meta.append(el('span',precision));
-  meta.append(el('span',runtime),el('b',device));
-  node.append(el('strong',cn),el('small',en),meta,el('em',text?'文本 · Text':`${states[state]} ${state}`));
-  if(n?.ms!=null)node.lastChild.append(el('br',''),`${+n.ms.toFixed(2)} ms`);
-  node.append(el('span',!isModel(k)?'ⓘ 说明':current?'查看 / View':'✎ 配置','nodeAction'));
-  if(i<7){
+  const single=k==='ocr'&&probe;
+  const caption=single?`${probe} 单测 · ${states[state]}`:text?'文本 · Text':`${states[state]} ${state}`;
+  node.append(el('strong',cn),el('small',en),stageMeta(k,profile,nodes,reuse,probe),el('em',caption));
+  if(!single&&!reuse&&n?.ms!=null)node.lastChild.append(el('br',''),`${+n.ms.toFixed(2)} ms`);
+  const editable=k==='ocr'?ocrRoles.some(isModel):isModel(k);
+  node.append(el('span',!editable?'ⓘ 说明':current?'查看 / View':'✎ 配置','nodeAction'));
+  if(i<steps.length-1){
    const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
    svg.setAttribute('viewBox','0 0 20 12');svg.setAttribute('aria-hidden','true');
    const path=document.createElementNS(svg.namespaceURI,'path');
@@ -219,17 +261,18 @@ function flow(list,nodes={},reuse=false){
  const root=$(net?'#online':'#offline'),focused=document.activeElement.dataset.stage;
  root.replaceChildren(...cards);
  if(focused)root.querySelector(`[data-stage="${focused}"]`)?.focus({preventScroll:true});
- $(net?'#onProgress':'#offProgress').textContent=reuse?'复用索引 / Reused':`${done} 完成 · ${skip} 跳过 / 8`+
+ $(net?'#onProgress':'#offProgress').textContent=reuse?'复用索引 / Reused':!net&&probe?`${labels[probe]} · 单模型测试`:`${done} 完成 · ${skip} 跳过 / ${steps.length}`+
   (net&&nodes.ttft?.ms!=null?` · TTFT ${nodes.ttft.ms} ms`:'');
 }
 function details(list,row){
  trace=row;
  const profile=visibleProfile();
  $('tbody').replaceChildren(...list.map(k=>{
-  const n=row?.nodes[k],[model,precision,params,size,engine,hw]=profile[k];
+  const n=k==='ocr'?ocrNode(row?.nodes||{}):row?.nodes[k],[model,precision,params,size,engine,hw]=profile[k];
   const tr=el('tr','',n?.state);
   const rate=n?.rate==null?'N/A':`${n.rate} ${n.unit}/s\n${n.count} / ${n.ms/1000} s`;
-  for(const x of [labels[k],`${model} · ${precision}\n${params} · ${size} GB`,`${engine}\n${hw}`,val(n?.ms),
+  const backend=k==='ocr'?'OpenCV 预处理 · CPU\n推理见检测与识别':`${engine}\n${hw}`;
+  for(const x of [labels[k],`${model} · ${precision}\n${params} · ${size} GB`,backend,val(n?.ms),
    rate+(n?.usage.prompt_tokens!=null?`\n输入 ${n.usage.prompt_tokens} tokens`:'')])tr.append(el('td',x));
   return tr;
  }));
@@ -244,7 +287,7 @@ function render(job){
  current=job;
  topology(job);
  const {summary:s,rows,options:o,status}=job,build=job.kind==='build';
- const row=rows[selected]||rows.find(r=>!r.finished)||rows.at(-1),c=row?.counts||{};
+ const row=displayRow(job),c=row?.counts||{};
  flow(offline,build||offline.includes(o.role)?row?.nodes:job.offline?.nodes,job.reused);
  flow(online,build?{}:row?.nodes);
  $('#runPanel').hidden=!o.mode;
@@ -327,7 +370,7 @@ async function start(kind,role,timed=false){
   const {id}=await post('start',data);
   if(kind==='build')$('#overview').scrollIntoView();
   await watch(id,true);
- }catch(e){error(e);busy(false)}
+ }catch(e){busy(false);error(e)}
 }
 async function init(){
  $('nav').hidden=!report;busy(true);info=await post('session');token=sessionStorage.workspace=info.token;

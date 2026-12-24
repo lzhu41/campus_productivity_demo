@@ -22,6 +22,7 @@
 !/ingest.py
 !/workbench.js
 !/test_workbench.py
+!/test_ocr_ui.py
 !/index.html
 !/requirements-ocr.txt
 !/samples/office/
