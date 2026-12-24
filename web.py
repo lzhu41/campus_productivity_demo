@@ -1,16 +1,13 @@
 import argparse
 import asyncio
-import hmac
 import json
 import logging
-import os
 import secrets
 import signal
 import sys
 import threading
 import time
 import tomllib
-from collections import deque
 from copy import deepcopy
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -65,17 +62,6 @@ def check_index(session, kind, index, metadata):
     if kind != "build" and (not isinstance(index, str) or
                             session.index_specs.get(index) != tuple(metadata["query_embedding"][:2])):
         raise InputError("请选择兼容的会话索引 / Select a compatible workspace index")
-
-
-def admin_password(path):
-    if not path:
-        return None
-    if os.name == "posix" and path.stat().st_mode & 0o077:
-        raise ValueError("Admin password file must be readable by its owner only")
-    password = path.read_text("utf-8").strip()
-    if len(password) < 6:
-        raise ValueError("Admin password needs at least 6 characters")
-    return password.encode()
 
 
 def session_view(desk, session):
@@ -212,11 +198,7 @@ class Handler(BaseHTTPRequestHandler):
                                 prepared=[p["token"] for p in session.prepared.copy().values()
                                           if p["services"] is srv.services and p["until"] > time.monotonic()],
                                 options=catalog.options, inventory=catalog.inventory,
-                                profile=srv.profile, admin=self.operator or session.admin,
-                                unlockable=bool(getattr(srv, "admin_password", None)),
-                                **session_view(desk, session))
-        if self.path == "/unlock":
-            return self.unlock(session, data)
+                                profile=srv.profile, **session_view(desk, session))
         if self.path == "/service":
             return self.service_action(session, data)
         if self.path == "/deployment":
@@ -317,32 +299,6 @@ class Handler(BaseHTTPRequestHandler):
         desk.warm_times.append(now)
         session.warm_times.append(now)
 
-    def unlock(self, session, data):
-        """Grant or drop start/stop permission for this browser workspace."""
-        srv = self.server
-        if self.headers.get("X-Campus-UI") != "1":
-            return self.respond(403, error="仅允许工作台页面 / Workbench page only")
-        if data == {"lock": True}:
-            session.admin = False
-            return self.respond(200, admin=self.operator)
-        password = getattr(srv, "admin_password", None)
-        if set(data) != {"password"} or not isinstance(data["password"], str):
-            raise InputError("无效请求 / Invalid request")
-        if not password:
-            return self.respond(403, error="未设置管理密码 / No admin password configured")
-        now = time.monotonic()
-        with srv.desk.lock:
-            failures = srv.unlock_failures
-            while failures and now-failures[0] >= 60:
-                failures.popleft()
-            if len(failures) >= 5:
-                return self.respond(429, error="尝试过多，请一分钟后再试 / Too many attempts")
-            if not hmac.compare_digest(data["password"].encode(), password):
-                failures.append(now)
-                return self.respond(403, error="管理密码错误 / Wrong password")
-        session.admin = True
-        return self.respond(200, admin=True)
-
     def service_action(self, session, data):
         srv = self.server
         if not isinstance(data.get("id"), str) or not isinstance(data.get("action"), str):
@@ -350,8 +306,9 @@ class Handler(BaseHTTPRequestHandler):
         ident, action = data["id"], data["action"]
         if action not in ("start", "stop", "warm", "apply"):
             raise InputError("无效操作 / Invalid action")
-        if action != "warm" and not (self.operator or session.admin):
-            return self.respond(403, error="请先输入管理密码解锁 / Unlock with the admin password first")
+        # Anyone on the page may start or stop. The custom header keeps other sites from doing it.
+        if action != "warm" and self.headers.get("X-Campus-UI") != "1":
+            return self.respond(403, error="仅允许工作台页面 / Workbench page only")
         fields = {"id", "action"} if action == "warm" else {"id", "action", "confirm"}
         if action == "apply":
             fields.add("settings")
@@ -493,7 +450,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.operator and not local_request(self.headers, True):
             return self.respond(403, error="仅允许同源 SSH 操作 / Local same-origin requests only")
-        if self.path not in ("/session", "/unlock", "/service", "/deployment", "/preview", "/trial", "/prepare", "/start", "/poll",
+        if self.path not in ("/session", "/service", "/deployment", "/preview", "/trial", "/prepare", "/start", "/poll",
                              "/stop", "/refresh", "/export"):
             return self.send(404)
         if self.headers.get_content_type() != "application/json":
@@ -533,15 +490,11 @@ if __name__ == "__main__":
     parser.add_argument("--workspaces", type=Path, default=Path(".local/workspaces"))
     parser.add_argument("--operator-socket", type=Path, help="Private Unix socket for SSH operators")
     parser.add_argument("--broker-socket", type=Path, help="Optional private fixed-project container broker")
-    parser.add_argument("--admin-password-file", type=Path,
-                        help="Owner-only file; its password unlocks start/stop on the web page")
     args = parser.parse_args()
     # A service stop must still unlink the operator socket and stop native models.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     with ThreadingHTTPServer((args.host, args.port), Handler) as server:
         server.mode = args.mode
-        server.admin_password = admin_password(args.admin_password_file)
-        server.unlock_failures = deque()
         server.desk = Workbench(args.workspaces, args.max_concurrency)
         server.report, server.samples = args.report, args.samples
         server.config = {} if args.mode == "demo" else tomllib.loads(args.config.read_text("utf-8-sig"))

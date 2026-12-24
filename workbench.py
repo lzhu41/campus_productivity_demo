@@ -295,7 +295,6 @@ class Workspace:
         self.warm_times = deque()
         self.busy = False
         self.jobs = []
-        self.admin = False
 
 
 class Workbench:

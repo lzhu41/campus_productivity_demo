@@ -1,5 +1,4 @@
 import json
-from collections import deque
 from email.message import Message
 import tempfile
 import threading
@@ -113,21 +112,8 @@ class HttpWorkflowTests(unittest.TestCase):
                 build = dict(kind="build", sample=True, route=route)
                 call("start", build, token, 400)
                 stop = dict(id="B70/vLLM", action="stop", confirm=True)
-                call("service", stop, token, 403)
-                call("unlock", dict(password="secret-1"), token, 403)
-                srv.admin_password, srv.unlock_failures = b"secret-1", deque()
-                call("unlock", dict(password="wrong"), token, 403)
-                self.assertFalse(call("session", token=token)["admin"])
-                self.assertTrue(call("unlock", dict(password="secret-1"), token)["admin"])
-                self.assertTrue(call("session", token=token)["admin"])
-                self.assertFalse(call("session", token=other)["admin"])
-                call("service", stop, other, 403)
+                # No password: a page request reaches the service lookup, which rejects the unknown id.
                 call("service", stop, token, 400)
-                call("unlock", dict(lock=True), token)
-                call("service", stop, token, 403)
-                for _ in range(4):
-                    call("unlock", dict(password="wrong"), token, 403)
-                call("unlock", dict(password="secret-1"), token, 429)
                 trial = call("trial", dict(plan, services=[]), token)
                 self.assertNotIn("token", trial)
                 self.assertIn("save", trial["chain"]["ms"])

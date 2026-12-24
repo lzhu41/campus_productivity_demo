@@ -24,8 +24,7 @@ async function post(path,data={}){
 }
 let draftRoute={},panelKey=null,working=false;
 const steps={offline:{},online:{}};
-let services=[],serviceTime=null,operator=false,admin=false,fresh=false,endpointId,revision=0,jobs=[];
-const canControl=()=>operator||admin;
+let services=[],serviceTime=null,operator=false,fresh=false,endpointId,revision=0,jobs=[];
 const llm=['plan','terms','answer'];
 const messages=new Map(),probeResults=new Map(),serviceRows=new Map();
 let retained=null;
@@ -256,17 +255,10 @@ const serviceStates={online:'在线',stopped:'已停止',fault:'故障',loading:
 const selectedService=()=>services.find(s=>s.id===endpointId);
 const deviceColumns=['CPU','UHD770','B70'];
 const groupName=s=>s.roles.includes('doc')?'向量编码 Embedding':labels[s.roles[0]==='plan'?'answer':s.roles[0]].replace('↳ ','');
-const lockedReason='输入管理密码解锁后可启停 / Unlock first';
-// A locked button stays clickable so that it can say what is missing.
-function askUnlock(){
- $('#unlockError').textContent='启停前请先输入管理密码并点“解锁启停” / Unlock first';
- $('#adminPassword').scrollIntoView({block:'center'});$('#adminPassword').focus();
-}
 const actionOf=s=>s.state==='stopped'?'start':'stop';
 function actionBlock(s){
  if(!fresh)return '状态过期，请刷新 / Refresh';
  if(!s.managed)return s.reason||'此服务不可启停 / Not managed';
- if(!canControl())return lockedReason;
  return working||s.busy?pending:'';
 }
 function endpointView(){
@@ -296,21 +288,17 @@ function endpointView(){
  const unavailable=locked||(s.state!=='online'?'预热与测试需在线 / Start first':'');
  const duration=$('#serviceDuration').validity.valid?'':invalidDuration;
  const blocked=actionBlock(s);
- const hard=blocked===lockedReason?'':blocked;
- gate('serviceStart',hard||(s.state==='online'?'已在线 / Online':s.state==='loading'?'加载中 / Loading':''));
- gate('serviceStop',hard||(s.state==='stopped'?'已停止 / Stopped':''));
+ gate('serviceStart',blocked||(s.state==='online'?'已在线 / Online':s.state==='loading'?'加载中 / Loading':''));
+ gate('serviceStop',blocked||(s.state==='stopped'?'已停止 / Stopped':''));
  role.disabled=s.roles.length===1;
  for(const id of ['Warm','Quick'])gate('service'+id,unavailable);
  for(const id of ['Throughput','Latency'])gate('service'+id,unavailable||duration);
  text($('#serviceHint'),[blocked,unavailable===blocked?'':unavailable,duration||'计时范围 1–300 s'].filter(Boolean).join(' · '));
- window.renderDeployment?.(s,canControl(),working||!fresh||s.busy);
+ window.renderDeployment?.(s,working||!fresh||s.busy);
 }
 function serviceView(){
  const n=k=>services.filter(s=>s.state===k).length;
  $('#serviceCounts').textContent=fresh?`${n('online')}/${services.length} 在线 · ${n('loading')} 加载中 · ${n('fault')} 故障 · ${clock(serviceTime)}`:'状态不可用 / Stale';
- $('#scope').textContent=operator?'SSH 操作者 / Operator':admin?'已解锁启停 / Unlocked':'启停已锁定 / Locked';
- $('#adminPassword').hidden=$('#unlock').hidden=operator||admin;
- $('#lock').hidden=operator||!admin;
  const root=$('#serviceList'),scroll=root.scrollTop;
  const query=$('#serviceSearch').value.trim().toLowerCase(),filter=$('#serviceFilter').value;
  if(endpointId==null)endpointId=services[0]?.id;
@@ -348,7 +336,6 @@ function serviceView(){
      pick.onclick=()=>{endpointId=pick.dataset.endpoint;serviceView()};
      act.onclick=()=>{
       endpointId=pick.dataset.endpoint;serviceView();
-      if(!canControl())return askUnlock();
       serviceAction(act.dataset.action);
      };
      cell.append(pick,act);
@@ -360,7 +347,7 @@ function serviceView(){
     text(pick,`● ${serviceStates[s.state]}${s.busy?' · 占用':''}`);
     act.dataset.action=actionOf(s);
     act.hidden=!s.managed;
-    act.disabled=!!blocked&&blocked!==lockedReason;act.title=blocked;
+    act.disabled=!!blocked;act.title=blocked;
     text(act,actionOf(s)==='start'?'启动':'停止');
    });
   }
@@ -413,13 +400,6 @@ async function serviceAction(action){
   messages.set(s.id,result.message);
  }catch(e){messages.set(s.id,e.message)}
  finally{busy(false);await refreshServices()}
-}
-async function unlock(data){
- try{
-  admin=(await post('unlock',data)).admin;
-  $('#adminPassword').value='';$('#unlockError').textContent='';
- }catch(e){$('#unlockError').textContent=e.message}
- serviceView();
 }
 function serviceProbe(metric){
  const s=selectedService();
@@ -758,16 +738,11 @@ async function start(kind,role,timed=false,probe){
 }
 async function init(){
  $('nav').hidden=!report;busy(true);info=await post('session');token=sessionStorage.workspace=info.token;
- admin=info.admin;
  setupEditor();routes();indexes(info.indexes);
  $('#checkServices').onclick=refreshServices;
  $('#serviceSearch').oninput=$('#serviceFilter').onchange=serviceView;
  $('#serviceDuration').oninput=endpointView;
- $('#unlock').onclick=()=>unlock({password:$('#adminPassword').value});
- $('#adminPassword').onkeydown=e=>{if(e.key==='Enter')$('#unlock').click()};
- $('#lock').onclick=()=>unlock({lock:true});
- for(const action of ['Start','Stop','Warm'])$('#service'+action).onclick=()=>
-  action!=='Warm'&&!canControl()?askUnlock():serviceAction(action.toLowerCase());
+ for(const action of ['Start','Stop','Warm'])$('#service'+action).onclick=()=>serviceAction(action.toLowerCase());
  $('#serviceQuick').onclick=()=>serviceProbe();
  $('#serviceLatency').onclick=()=>serviceProbe('latency');
  $('#serviceThroughput').onclick=()=>serviceProbe('throughput');

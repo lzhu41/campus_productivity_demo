@@ -24,7 +24,7 @@
 
 **模型服务表**：一个「模型 × 精度 × 框架 × 设备」就是一个服务，按角色分组，CPU、UHD 770、B70 各一列，状态和启动 / 停止按钮在格内。点状态查看 URL、预热、快测和定时基准。BGE-large 的文档与查询编码在同设备共用一个端点。
 
-**启停**：输入管理密码解锁本浏览器工作区后即可启停，「锁定」立即收回。未解锁时只能查看、预热和测试。停止会影响所有正在使用该模型的人，页面会要求确认。页面是明文 HTTP，密码只用于防误操作，仅限受信内网。
+**启停**：打开页面即可启停，停止和应用配置前要求确认。页面没有账户认证：能打开工作台的人都可以停掉任一模型（包括 B70 大模型），仅限受信内网。
 
 「测速 / Test」只调用该行模型，不使用上传资料。服务检查和原生子进程冷加载单列；预热 1 次后测量 3 次，P50/P95 取热样本最近秩，吞吐按热样本合计工作量除以合计调用时长（含本机传输），不含冷加载。LLM 单测均用独立流式提示，TTFT 为热样本平均，TPS 包括首字等待。OCR 用固定张量，ASR 使用部署方专备 `synthetic.wav`（16 kHz、单声道、43,208 帧）；这些是功能短测，不是基准报告。修改选择会清空行内旧结果，历史记录仍保留当时的模型与设备。
 
@@ -47,14 +47,13 @@ Web 进程不直接操作 Docker。由获授权的主机操作者启动容器代
 ```bash
 SOCK="$(realpath ../private)/campus-managed.sock"
 ../.venv/bin/python container_broker.py --socket "$SOCK" --weights "$(realpath ../models)" --allow-b70
-umask 077; printf '%s\n' '自行设定的管理密码' > ../private/admin.pw
 ../.venv/bin/python web.py --mode external --config p1.local.toml --weights ../models --uhd-port-offset 100 \
-  --broker-socket "$SOCK" --admin-password-file "$(realpath ../private/admin.pw)"
+  --broker-socket "$SOCK"
 ```
 
 不加 `--allow-b70` 时 B70 只能停止、不能启动。启动 B70 前代理确认没有其他运行中的容器占用该显卡。启动请求立即返回，页面显示「加载中」直到模型就绪；大模型需数分钟。容器退出显示「故障」，可再次启动或停止清理。同一时间只执行一个启停操作，任务、测试和预热期间拒绝启停。`--prefix case1test --port-offset 1000` 用于隔离验证启停，不触碰正式容器。
 
-原生 OpenVINO 服务由 Web 进程托管，使用同一管理密码；空闲约 30 分钟后释放。SSH 操作者入口（`--operator-socket`，仅 Linux，同 UID）保留，无需密码：
+原生 OpenVINO 服务由 Web 进程托管，启停方式相同；空闲约 30 分钟后释放。SSH 操作者入口（`--operator-socket`，仅 Linux，同 UID）保留：
 
 ```bash
 ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:18837:/path/to/private/campus-operator.sock intel@P1

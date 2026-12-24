@@ -13,7 +13,7 @@ except ModuleNotFoundError:
 
 @unittest.skipUnless(sync_playwright, "optional Playwright browser test")
 class OcrUi(unittest.TestCase):
-    def test_one_row_per_model_unlock_and_start_stop(self):
+    def test_one_row_per_model_start_stop(self):
         profiles = profile("demo", {})
         options = {"doc": {}, "query_embedding": {}}
         services = []
@@ -27,8 +27,7 @@ class OcrUi(unittest.TestCase):
                                  managed=True, warmed=False, busy=False, reason="",
                                  url="http://127.0.0.1:39121/v3/embeddings"))
         session = dict(profile=profiles, options=options, inventory={}, token="fixture", limit=4,
-                       choices={k: ["CPU"] for k in options}, jobs=[], indexes={}, index_models={},
-                       admin=False)
+                       choices={k: ["CPU"] for k in options}, jobs=[], indexes={}, index_models={})
         html = Path("index.html").read_text("utf8").replace("{{mode}}", "external")
         html = html.replace("{{report}}", "false").replace("{{samples}}", "false")
         with sync_playwright() as pw:
@@ -42,7 +41,6 @@ class OcrUi(unittest.TestCase):
             page.route("**/topology", lambda r: r.fulfill(json=dict(total=4, p=4, e=0, cores=[])))
             page.route("**/services", lambda r: r.fulfill(json=dict(
                 services=services, observed_at=1700000000000, operator=False)))
-            page.route("**/unlock", lambda r: r.fulfill(json={"admin": True}))
             actions = []
 
             def action(r):
@@ -54,16 +52,8 @@ class OcrUi(unittest.TestCase):
             page.wait_for_selector("#serviceQuick:enabled")
             self.assertEqual(page.locator("#serviceList .svcRow").count(), 1)
             self.assertEqual(page.locator("[data-endpoint]").count(), 2)
-            # Locked buttons explain themselves and never send a request.
-            page.locator(".svcAct").first.click()
-            self.assertIn("管理密码", page.inner_text("#unlockError"))
-            page.click("#serviceStop")
-            self.assertFalse(actions)
             self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
-            page.fill("#adminPassword", "secret-1")
-            page.click("#unlock")
             page.wait_for_selector("#serviceStop:enabled")
-            self.assertTrue(page.is_visible("#lock"))
             page.evaluate("window.confirm = () => false")
             page.click("#serviceStop")
             self.assertFalse(actions)

@@ -93,7 +93,7 @@
   }
   preview.onclick=()=>submit(false);
   apply.onclick=()=>submit(true);
-  return {root,update(service,operator,locked){
+  return {root,update(service,locked){
    let detail='当前未核实 / Unverified';
    if(service.verified&&service.settings){
     const active=service.settings;
@@ -101,14 +101,14 @@
      `生效 · 显存 ${active.gpu_memory_utilization} · 上下文 ${active.max_model_len} · 并行序列 ${active.max_num_seqs} · MTP ${active.mtp?'On':'Off'}`;
    }else if(service.state==='stopped')detail='未启动 · 下列配置尚未生效';
    effective.textContent=detail;
-   apply.disabled=locked||!operator||!service.managed;
+   apply.disabled=locked||!service.managed;
    preview.disabled=locked;
    hint.textContent=locked?'请等待当前操作结束 / Busy':!service.managed?
-    service.reason:!operator?'仅可生成配置 · 输入管理密码解锁后应用':'应用将启动或重启此服务 · 需重新预热';
+    service.reason:'应用将启动或重启此服务 · 需重新预热';
    apply.title=hint.textContent;
   }};
  }
- window.renderDeployment=(s,operator,locked)=>{
+ window.renderDeployment=(s,locked)=>{
   const host=document.querySelector('#deployment');
   if(!host)return;
   host.hidden=!s.defaults;
@@ -116,6 +116,6 @@
   if(!drafts.has(s.id))drafts.set(s.id,profile(s));
   const form=drafts.get(s.id);
   if(host.firstChild!==form.root)host.replaceChildren(form.root);
-  form.update(s,operator,locked);
+  form.update(s,locked);
  };
 })();
