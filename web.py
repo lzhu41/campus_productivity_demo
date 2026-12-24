@@ -5,6 +5,8 @@ import json
 import logging
 import os
 import secrets
+import signal
+import sys
 import threading
 import time
 import tomllib
@@ -534,6 +536,8 @@ if __name__ == "__main__":
     parser.add_argument("--admin-password-file", type=Path,
                         help="Owner-only file; its password unlocks start/stop on the web page")
     args = parser.parse_args()
+    # A service stop must still unlink the operator socket and stop native models.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     with ThreadingHTTPServer((args.host, args.port), Handler) as server:
         server.mode = args.mode
         server.admin_password = admin_password(args.admin_password_file)

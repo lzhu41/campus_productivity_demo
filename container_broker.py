@@ -13,10 +13,12 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import socket
 import stat
 import struct
 import subprocess
+import sys
 import threading
 import time
 
@@ -496,4 +498,6 @@ if __name__ == "__main__":
     parser.add_argument("--prefix", default="case1", choices=("case1", "case1test"))
     parser.add_argument("--port-offset", type=int, default=0)
     args = parser.parse_args()
+    # A service stop must still unlink the socket, or the next start cannot bind it.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     serve(args.socket, Broker(args.weights, args.allow_b70, args.prefix, args.port_offset))
