@@ -2,6 +2,8 @@
 
 独立的 Python 3.11+ asyncio 客户端，不依赖 EC-RAG。从项目根目录运行。
 
+**独立预设对照报告**：使用同一批合成会议样例的 `CPU` 和 `UHD770` 两组工作台导出，每组包含 `-build.json`（一次示例建库）及 `-1.json`、`-2.json`、`-4.json`（使用本组索引，每组预热 1 次、正式 8 次，固定问题「2030-04-08 项目评审需要准备什么？」）。运行 `python presets.py render EXPORT_DIR presets.html` 离线生成，再用 `python presets.py serve presets.html` 在本机 8839 端口查看 `/report`、下载 `/download`。只接受完整成功批次，问题和生成设置须由采集者确认；不读取服务配置、不触发推理。原始导出与 HTML 均不进 Git。
+
 | 模式 | 检索 | 规划、检索词、回答 |
 |---|---|---|
 | `demo` | 标准库字符匹配 | 规则，非模型成绩 |

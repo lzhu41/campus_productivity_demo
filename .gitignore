@@ -11,6 +11,7 @@
 !/metrics.py
 !/monitor.py
 !/compare.py
+!/presets.py
 !/report.py
 !/web.py
 !/workbench.py
