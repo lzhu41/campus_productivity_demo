@@ -54,7 +54,11 @@ class OcrUi(unittest.TestCase):
             page.wait_for_selector("#serviceQuick:enabled")
             self.assertEqual(page.locator("#serviceList .svcRow").count(), 1)
             self.assertEqual(page.locator("[data-endpoint]").count(), 2)
-            self.assertTrue(page.is_disabled("#serviceStop"))
+            # Locked buttons explain themselves and never send a request.
+            page.locator(".svcAct").first.click()
+            self.assertIn("管理密码", page.inner_text("#unlockError"))
+            page.click("#serviceStop")
+            self.assertFalse(actions)
             self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
             page.fill("#adminPassword", "secret-1")
             page.click("#unlock")

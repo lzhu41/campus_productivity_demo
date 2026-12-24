@@ -256,11 +256,17 @@ const serviceStates={online:'在线',stopped:'已停止',fault:'故障',loading:
 const selectedService=()=>services.find(s=>s.id===endpointId);
 const deviceColumns=['CPU','UHD770','B70'];
 const groupName=s=>s.roles.includes('doc')?'向量编码 Embedding':labels[s.roles[0]==='plan'?'answer':s.roles[0]].replace('↳ ','');
+const lockedReason='输入管理密码解锁后可启停 / Unlock first';
+// A locked button stays clickable so that it can say what is missing.
+function askUnlock(){
+ $('#unlockError').textContent='启停前请先输入管理密码并点“解锁启停” / Unlock first';
+ $('#adminPassword').scrollIntoView({block:'center'});$('#adminPassword').focus();
+}
 const actionOf=s=>s.state==='stopped'?'start':'stop';
 function actionBlock(s){
  if(!fresh)return '状态过期，请刷新 / Refresh';
  if(!s.managed)return s.reason||'此服务不可启停 / Not managed';
- if(!canControl())return '输入管理密码解锁后可启停 / Unlock first';
+ if(!canControl())return lockedReason;
  return working||s.busy?pending:'';
 }
 function endpointView(){
@@ -290,8 +296,9 @@ function endpointView(){
  const unavailable=locked||(s.state!=='online'?'预热与测试需在线 / Start first':'');
  const duration=$('#serviceDuration').validity.valid?'':invalidDuration;
  const blocked=actionBlock(s);
- gate('serviceStart',blocked||(s.state==='online'?'已在线 / Online':s.state==='loading'?'加载中 / Loading':''));
- gate('serviceStop',blocked||(s.state==='stopped'?'已停止 / Stopped':''));
+ const hard=blocked===lockedReason?'':blocked;
+ gate('serviceStart',hard||(s.state==='online'?'已在线 / Online':s.state==='loading'?'加载中 / Loading':''));
+ gate('serviceStop',hard||(s.state==='stopped'?'已停止 / Stopped':''));
  role.disabled=s.roles.length===1;
  for(const id of ['Warm','Quick'])gate('service'+id,unavailable);
  for(const id of ['Throughput','Latency'])gate('service'+id,unavailable||duration);
@@ -341,6 +348,7 @@ function serviceView(){
      pick.onclick=()=>{endpointId=pick.dataset.endpoint;serviceView()};
      act.onclick=()=>{
       endpointId=pick.dataset.endpoint;serviceView();
+      if(!canControl())return askUnlock();
       serviceAction(act.dataset.action);
      };
      cell.append(pick,act);
@@ -352,7 +360,7 @@ function serviceView(){
     text(pick,`● ${serviceStates[s.state]}${s.busy?' · 占用':''}`);
     act.dataset.action=actionOf(s);
     act.hidden=!s.managed;
-    act.disabled=!!blocked;act.title=blocked;
+    act.disabled=!!blocked&&blocked!==lockedReason;act.title=blocked;
     text(act,actionOf(s)==='start'?'启动':'停止');
    });
   }
@@ -758,7 +766,8 @@ async function init(){
  $('#unlock').onclick=()=>unlock({password:$('#adminPassword').value});
  $('#adminPassword').onkeydown=e=>{if(e.key==='Enter')$('#unlock').click()};
  $('#lock').onclick=()=>unlock({lock:true});
- for(const action of ['Start','Stop','Warm'])$('#service'+action).onclick=()=>serviceAction(action.toLowerCase());
+ for(const action of ['Start','Stop','Warm'])$('#service'+action).onclick=()=>
+  action!=='Warm'&&!canControl()?askUnlock():serviceAction(action.toLowerCase());
  $('#serviceQuick').onclick=()=>serviceProbe();
  $('#serviceLatency').onclick=()=>serviceProbe('latency');
  $('#serviceThroughput').onclick=()=>serviceProbe('throughput');
