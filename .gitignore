@@ -15,6 +15,9 @@
 !/web.py
 !/workbench.py
 !/routing.py
+!/catalog.py
+!/probe.py
+!/ir_worker.py
 !/ingest.py
 !/workbench.js
 !/test_workbench.py

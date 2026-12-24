@@ -10,10 +10,12 @@ import threading
 import time
 import wave
 from argparse import Namespace
+from contextlib import AsyncExitStack
 from pathlib import Path
 
 from campus import Trace, ask, load, stage
 from ingest import InputError, decode_files, ingest
+from probe import SPECS, measure
 
 
 ONLINE = ("asr", "plan", "calendar", "terms", "query_embedding", "recall", "rerank", "answer", "ttft")
@@ -97,6 +99,19 @@ def validate(data, indexes, limit):
     if not isinstance(data, dict):
         raise InputError("无效任务 / Invalid job")
     kind = data.get("kind")
+    if kind == "probe":
+        if set(data) != {"kind", "role"} or not isinstance(data["role"], str) or data["role"] not in SPECS:
+            raise InputError("无效测速节点 / Invalid probe")
+        return None
+    if kind == "pipeline":
+        online = dict(data, kind="ask")
+        upload = {k: online.pop(k) for k in ("authorized", "files") if k in online}
+        audio = validate(online, indexes, limit)
+        if upload:
+            if online["index"] != "sample" or upload.get("authorized") is not True:
+                raise InputError("请选择新建并确认授权 / Confirm upload")
+            return audio, decode_files(upload.get("files"))
+        return audio, None
     if kind == "build":
         if len(indexes) >= 4:
             raise InputError("每会话最多 4 个索引 / Index limit")
@@ -132,7 +147,13 @@ class Job:
     def __init__(self, data):
         self.id = secrets.token_hex(10)
         self.kind = data["kind"]
-        self.options = {k: data[k] for k in ("index", "parallel", "warm", "total", "sample") if k in data}
+        self.options = {k: data[k] for k in ("index", "parallel", "warm", "total", "sample", "role") if k in data}
+        self.phase = "等待 / Waiting"
+        self.submitted = time.monotonic()
+        self.setup = {}
+        self.audio = "wav" in data
+        self.profile = {}
+        self.offline = None
         self.cancel = threading.Event()
         self.rows = []
         self.start = self.end = None
@@ -148,21 +169,41 @@ class Job:
         times = sorted(r["trace"]["total"] for r in for_metrics if r["ok"])
         elapsed = ((self.end or time.monotonic()) - self.start) if self.start else 0
         summary = dict(ok=len(times), failed=len(for_metrics)-len(times),
+                       wall_ms=round(((self.end or time.monotonic())-self.submitted)*1000, 3),
                        warmed=sum(r["warm"] and r["finished"] for r in rows),
                        seconds=round(elapsed, 3), rps=round(len(times)/elapsed, 3) if elapsed else None)
         for p in (50, 95):
             summary[f"p{p}"] = times[math.ceil(len(times)*p/100)-1] if times else None
         details = []
+        keys = OFFLINE if offline else ONLINE
+        if self.kind == "probe":
+            key = self.options["role"]
+            keys = (key, "ttft") if key in ("plan", "terms", "answer") else (key,)
+            measured = [r["trace"] for r in for_metrics if r["ok"]]
+            counts = [t.counts.get(key, t.usage.get(key, {}).get("completion_tokens")) for t in measured]
+            duration = sum(t[key] for t in measured)
+            summary.update(unit=UNITS[key], rate=round(sum(counts)*1000/duration, 2)
+                           if duration and None not in counts else None,
+                           ttft=round(sum(t["ttft"] for t in measured)/len(measured), 2)
+                           if measured and all("ttft" in t for t in measured) else None)
         for row in rows:
             trace = row["trace"]
             details.append(dict(warm=row["warm"], ok=row["ok"], finished=row["finished"],
                                 error=row.get("error"), answer=row.get("answer"),
                                 ms=trace.copy(), ts=trace.timestamps.copy(), counts=trace.counts.copy(),
-                                nodes=snapshot(trace, OFFLINE if offline else ONLINE, row["finished"])))
+                                nodes=snapshot(trace, keys, row["finished"])))
+        build = None
+        if self.offline is not None:
+            t = self.offline
+            build = dict(ms=t.copy(), ts=t.timestamps.copy(), counts=t.counts.copy(),
+                         nodes=snapshot(t, OFFLINE, "total" in t))
         return dict(id=self.id, kind=self.kind, status=self.status, problem=self.problem,
+                    phase=self.phase, offline=build, profile=self.profile, setup_ms=self.setup.copy(),
                     options=self.options, created=self.created, rows=details, summary=summary, route=self.route)
 
     async def execute(self, api, session, sample, text, files):
+        if self.kind == "probe":
+            return await measure(self, api)
         if self.kind == "build":
             self.start = time.monotonic()
             trace = Trace(self.cancel)
@@ -174,11 +215,30 @@ class Job:
                 trace.check()
                 load(target, api)
             self.created = self.id
-            session.indexes[self.id] = f"{'样例' if self.options.get('sample') else '上传'} · {len(session.indexes)+1} · {trace.counts['chunk']} chunks"
+            session.indexes[self.id] = f"{'样例' if self.options.get('sample') else '上传'} · {len(session.indexes)+1} · {trace.counts['chunk']} chunks · {api.model}"
             row.update(ok=True, finished=True)
             return
         index = self.options["index"]
-        search = sample if index == "sample" else load(session.root / index, api)
+        if self.kind == "pipeline":
+            files, upload = files
+        if self.kind == "pipeline" and index == "sample":
+            self.phase = "建库 / Indexing"
+            self.offline = Trace(self.cancel)
+            docs = upload or {p.name: p.read_bytes() for p in Path("samples/office").glob("*.md")}
+            with tempfile.TemporaryDirectory(dir=session.root) as folder, stage(self.offline, "total"):
+                await ingest(docs, Path(folder), api, self.offline)
+                search = load(Path(folder), api)
+            self.phase = "在线问答 / Ask"
+        elif index == "sample":
+            if api.model.endswith(":FP16"):
+                raise InputError("内置索引为 INT8，请启动整个 Pipeline / Rebuild FP16")
+            search = sample
+        else:
+            try:
+                search = load(session.root / index, api)
+            except ValueError as exc:
+                raise InputError("索引不兼容，请重新建库 / Incompatible index") from exc
+            self.phase = "复用索引 / Reuse index"
         args = Namespace(text=text, audio=None, wav=files, calendar=Path("samples/office.json"))
 
         async def request(warm):
@@ -193,7 +253,7 @@ class Job:
                 with stage(trace, "total"):
                     answer = await ask(args, api, search, trace)
                     trace.check()
-                if self.kind == "ask":
+                if self.kind in ("ask", "pipeline"):
                     row["answer"] = answer
                 row["ok"] = True
             except (ValueError, RuntimeError, OSError, KeyError, TypeError, IndexError) as exc:
@@ -253,25 +313,30 @@ class Workbench:
             session.used = now
             return token, session
 
-    def start(self, session, data, operation, sample, route):
+    def start(self, session, data, operation, sample, route, catalog=None, metadata=None):
         if not self.slot.acquire(blocking=False):
             raise BlockingIOError
         try:
             files = validate(data, session.indexes, self.limit)
             job = Job(data)
             job.route = route.copy()
+            job.profile = metadata or {}
             with self.lock:
                 session.jobs = [job, *session.jobs[:7]]
             threading.Thread(target=self.run, args=(job, operation, session, sample,
-                                                    data.get("question"), files), daemon=True).start()
+                                                    data.get("question"), files, catalog), daemon=True).start()
             return job.id
         except (RuntimeError, OSError, TypeError, ValueError, KeyError):
             self.slot.release()
             raise
 
-    def run(self, job, operation, session, sample, text, files):
+    def run(self, job, operation, session, sample, text, files, catalog):
         async def work(api):
-            await job.execute(api, session, sample, text, files)
+            async with AsyncExitStack() as stack:
+                if catalog:
+                    await catalog.prepare(api, job, stack)
+                await job.execute(api, session, sample, text, files)
+                job.end = time.monotonic()
         status = "failed"
         try:
             asyncio.run(operation(work))
@@ -279,9 +344,9 @@ class Workbench:
         except InputError as exc:
             job.problem = str(exc)
         except (OSError, ValueError, TypeError, RuntimeError, KeyError, IndexError, ImportError) as exc:
-            job.problem = type(exc).__name__
+            job.problem = job.phase+" · "+type(exc).__name__
         finally:
-            job.end = time.monotonic()
+            job.end = job.end or time.monotonic()
             if job.kind == "build" and not job.created and (session.root / job.id).exists():
                 shutil.rmtree(session.root / job.id, ignore_errors=True)
             for row in job.rows:

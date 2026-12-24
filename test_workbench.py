@@ -1,15 +1,54 @@
 import tempfile
 import unittest
+from argparse import Namespace
 from pathlib import Path
 
 from campus import Trace, stage
+from catalog import Catalog
+from ir_worker import rank_pairs
 from ingest import InputError, decode_files
 from routing import freeze
 from services import Demo, record_usage
-from workbench import Job, Workbench, snapshot, validate
+from workbench import Job, Workbench, profile, snapshot, validate
 
 
 class DeskTests(unittest.IsolatedAsyncioTestCase):
+    def test_rank_pairs(self):
+        def rerank(query, texts):
+            self.assertEqual(len(texts), 1)
+            return [(0, float(texts[0]))]
+        self.assertEqual(rank_pairs(rerank, "?", ["1", "3", "2"]), [(1, 3.), (2, 2.), (0, 1.)])
+
+    def test_catalog_selection(self):
+        args = Namespace(mode="demo", weights=None, uhd_port_offset=None, ir_root=None, vl_root=None)
+        catalog = Catalog(args, {}, profile("demo", {}))
+        self.assertEqual(len(catalog.options), 12)
+        with self.assertRaises(InputError):
+            catalog.select(dict(catalog.baseline, rerank="/other"), self.query)
+        with self.assertRaises(InputError):
+            validate(dict(kind="probe", role="calendar"), {}, 2)
+        with self.assertRaises(InputError):
+            validate(dict(kind="probe", role="doc", url="other"), {}, 2)
+
+    async def test_whole_pipeline(self):
+        spec = dict(self.query, kind="pipeline")
+        job = Job(spec)
+        await job.execute(Demo(), self.ws, None, spec["question"], validate(spec, {}, 2))
+        self.assertEqual(job.view()["offline"]["counts"]["doc"], 11)
+        self.assertIn("风险清单", job.view()["rows"][0]["answer"])
+        self.assertFalse(self.ws.indexes)
+
+    def test_hot_samples_only(self):
+        job = Job(dict(kind="probe", role="answer"))
+        job.setup["answer"] = 5000
+        for i, ms in enumerate((700, 100, 200, 300)):
+            t = Trace()
+            t.update(total=ms, answer=ms, ttft=ms/10)
+            t.usage["answer"] = {"completion_tokens": 10}
+            job.rows.append(dict(trace=t, ok=True, finished=True, warm=i == 0))
+        result = job.view()["summary"]
+        self.assertEqual((result["p50"], result["p95"], result["ttft"], result["rate"]), (200, 300, 20, 50))
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

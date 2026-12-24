@@ -6,7 +6,7 @@ const labels={asr:'语音 ASR',plan:'日期解析 Plan',calendar:'日程查询 C
  doc:'文档编码 Doc embedding',index:'向量索引 Index',save:'持久化 Persist'};
 const states={waiting:'等待',running:'运行',done:'完成',skipped:'跳过',failed:'失败',stopped:'已停止'};
 const keys=Object.keys(labels),online=keys.slice(0,9),offline=keys.slice(9);
-const val=x=>x??'N/A',error=e=>$('#error').textContent=e.message;
+const val=x=>x??'N/A',error=e=>{$('#error').textContent=e.message;$('#error').scrollIntoView({block:'nearest'})};
 let token=sessionStorage.workspace||'',info,current,trace,selected=-1;
 function el(tag,text,cls=''){
  const node=document.createElement(tag);node.textContent=text;node.className=cls;return node;
@@ -18,31 +18,79 @@ async function post(path,data={}){
  return result;
 }
 const route=()=>Object.fromEntries(Object.keys(info.choices).map(k=>[k,$('#r-'+k).value]));
+const modelName=p=>p.slice(0,2).join(' · ');
+function topology(job){
+ const draft=route(),frozen=job?.route||draft,active=new Set();
+ if(job?.status==='running'){
+  for(const r of [job.offline,...job.rows])if(r)for(const [k,n] of Object.entries(r.nodes))if(n.state==='running')active.add(k);
+  if(job.phase.startsWith('加载'))active.add(job.phase.split(' · ')[1]);
+ }
+ const dirty=Object.keys(draft).some(k=>draft[k]!==frozen[k]);
+ $('#live').textContent=job?`${states[job.status]} / ${job.status} · ${job.phase} ${dirty?'· 新配置待应用 / Pending':''}`:'待应用 / Pending';
+ $('#topology').replaceChildren(...Object.entries({CPU:'CPU · i7-13700',UHD770:'iGPU · UHD 770',B70:'dGPU · Arc Pro B70'}).map(([device,name])=>{
+  const box=el('div','','chip'),groups=new Map();box.append(el('h3',name));
+  for(const [k,id] of Object.entries(frozen)){
+   const choice=info.options[k][id],p=job?job.profile[k]:choice.profile;
+   if((choice?.device||id.split(':').at(-1))!==device)continue;
+   const title=`${modelName(p)} · ${p[4]}`;
+   if(!groups.has(title))groups.set(title,[]);
+   groups.get(title).push(k);
+  }
+  if(!groups.size)box.append(el('small','空闲 / Idle'));
+  for(const [title,tasks] of groups){
+   const line=el('div',title,tasks.some(k=>active.has(k))?'live':'');
+   const shared=tasks.length>1&&!tasks.includes('index')?(tasks.includes('plan')||frozen[tasks[0]].includes(':')?' · 复用 / Shared':' · 独立服务 / Separate'):'';
+   line.append(el('br',''),el('small',tasks.map(k=>(active.has(k)?'▶ ':'')+labels[k]).join(' / ')+shared));box.append(line);
+  }
+  return box;
+ }));
+}
 function describe(){
- $('#preset').textContent='展开逐项选择 / Devices · '+Object.entries(route()).filter(([,v])=>v!=='CPU').map(([k,v])=>`${labels[k]}: ${v}`).join(' · ')+' · 其余 CPU';
+ for(const n of document.querySelectorAll('.probeResult'))n.textContent='';
+ if(current?.kind==='probe'&&current.status!=='running'){
+  $('#summary').textContent='';$('#rows').replaceChildren();$('tbody').replaceChildren();$('output').textContent='';
+  flow(online);flow(offline);current=null;$('#export').disabled=true;$('#history').selectedIndex=-1;
+ }
+ $('#save').textContent='保存自定义 / Save';
+ topology(current?.status==='running'?current:null);
 }
 function preset(saved,hybrid=false){
  const values=Object.entries(info.choices).map(([k,v])=>[k,saved?saved[k]:v[hybrid?v.length-1:0]]);
- if(values.some(([k,d])=>!info.choices[k].includes(d)))return error(Error('保存的设备不可用'));
- for(const [k,d] of values)$('#r-'+k).value=d;
+ if(values.some(([k,d])=>!info.options[k][d]))return error(Error('保存的设备不可用'));
+ for(const [k,d] of values){
+  const m=$('#m-'+k);m.value=modelName(info.options[k][d].profile);m.fill();$('#r-'+k).value=d;
+ }
  describe();
 }
-function routes(){
- for(const [k,v] of Object.entries(info.choices)){
-  const label=el('label',labels[k]),s=el('select','');s.id='r-'+k;
-  for(const d of ['CPU','UHD770','B70']){
-   const supported=v.includes(d),engine=info.profile[k][4];
-   const opt=new Option(supported?`${engine} · ${d}`:`${d} · 未部署/不支持`,d);
-   opt.disabled=!supported;s.add(opt);
-  }
-  s.onchange=describe;label.append(s);$('#routes').append(label);
+function routes(saved){
+ $('#routes').replaceChildren();
+ $('#inventory').replaceChildren(...Object.entries(info.inventory).map(([name,state])=>el('div',`${name} · ${state}`)));
+ $('#preset').textContent=`模型清单 / Inventory · ${Object.keys(info.inventory).length} · 展开查看状态与原因`;
+ for(const k of [...offline,...online].filter(k=>k in info.options)){
+  const entries=Object.entries(info.options[k]),row=el('div','','task'),m=el('select',''),s=el('select','');
+  m.id='m-'+k;s.id='r-'+k;m.ariaLabel=labels[k]+' Model';s.ariaLabel=labels[k]+' Engine';
+  for(const title of new Set(entries.map(([,v])=>modelName(v.profile))))m.add(new Option(title,title));
+  m.fill=()=>{
+   s.replaceChildren();
+   for(const [id,v] of entries.filter(([,v])=>modelName(v.profile)===m.value)){
+    const opt=new Option(`${v.profile[4]} · ${v.device} · ${{ready:'就绪 Ready',start:'可启动 Load',missing:'离线 Offline'}[v.state]}`,id);
+    opt.disabled=v.state==='missing';s.add(opt);
+   }
+  };
+  m.fill();m.onchange=()=>{m.fill();describe()};s.onchange=describe;
+  row.append(el('span',labels[k]),m,s);
+  if(entries[0][1].model){
+   const b=el('button','测速 / Test','run'),result=el('small','','probeResult');
+   b.id='test-'+k;result.id='result-'+k;b.onclick=()=>start('probe',k);row.append(b,result);
+  }else row.append(el('span','工具 / Tool'));
+  $('#routes').append(row);
  }
  $('#base').onclick=()=>preset();$('#mix').onclick=()=>preset(null,true);
  $('#mix').disabled=!Object.values(info.choices).some(v=>v.includes('UHD770'));
  $('#save').onclick=()=>{localStorage.caseRoute=JSON.stringify(route());$('#restore').disabled=false;$('#save').textContent='已保存 / Saved'};
  $('#restore').disabled=!localStorage.caseRoute;
  $('#restore').onclick=()=>preset(JSON.parse(localStorage.caseRoute));
- preset();
+ preset(saved);
 }
 function indexes(items,chosen){
  const s=$('#index'),previous=chosen||s.value||'sample';
@@ -56,7 +104,7 @@ function flow(list,nodes={}){
  }));
 }
 function details(list,row){
- trace=row;flow(list,row?.nodes);
+ trace=row;
  $('tbody').replaceChildren(...list.map(k=>{
   const n=row?.nodes[k],[model,precision,params,size,engine,hw]=(current?.profile||info.profile)[k];
   const tr=el('tr','',n?.state);
@@ -72,18 +120,35 @@ function busy(active){
 }
 function render(job){
  current=job;
+ topology(job);
  const {summary:s,rows,options:o,status}=job,build=job.kind==='build';
  const row=rows[selected]||rows.find(r=>!r.finished)||rows.at(-1),c=row?.counts||{};
- $('#summary').textContent=`${states[status]} / ${status} · ${s.seconds} s · `+(build?
+ flow(offline,build||offline.includes(o.role)?row?.nodes:job.offline?.nodes);
+ flow(online,build?{}:row?.nodes);
+ $('#summary').textContent=`${states[status]} / ${status} · ${job.kind==='pipeline'?`整链路 ${s.wall_ms} ms · 在线`:''} ${s.seconds} s · `+(build?
   `${c.files||0} 文件 · ${c.parse||0} 页 · ${c.chunk||0} 块 · 已编码 ${c.doc||0}`:
   `预热 ${s.warmed}/${o.warm} · 完成 ${s.ok+s.failed}/${o.total} · 成功 ${s.ok} / 失败 ${s.failed} · ${val(s.rps)} req/s · P50 ${val(s.p50)} / P95 ${val(s.p95)} ms`)+
   '\n'+Object.entries(job.route).filter(([k])=>(build?offline:online).includes(k)).map(([k,d])=>`${labels[k]} ${d}`).join(' · ');
+ if(job.kind==='probe'){
+  const p=job.profile[o.role],desc=`${labels[o.role]} · ${modelName(p)} · ${p[4]} · ${p[5]} · ${o.spec||job.phase}`;
+  const stats=`${job.route[o.role].includes(':')?'加载 Load '+val(job.setup_ms[o.role])+' ms':'常驻 / Resident'} · 预热 ${s.warmed}/1 · ${s.ok}/3 · P50 ${val(s.p50)} / P95 ${val(s.p95)} ms · ${val(s.rate)} ${s.unit}/s`+
+   (s.unit==='output tokens'?` · TTFT ${val(s.ttft)} ms`:'');
+  $('#summary').textContent=desc+'\n'+stats;
+  if(route()[o.role]===job.route[o.role])$('#result-'+o.role).textContent=`${states[status]} · ${desc} · ${stats}`;
+ }
+ $('#summary').textContent+='\n'+Object.entries(job.setup_ms).filter(([k])=>k!==o.role).map(([k,t])=>`${k==='preflight'?'服务检查 Preflight':'加载 Load '+labels[k]} ${t} ms`).join(' · ');
  $('output').textContent=row?.answer||job.problem||row?.error||'';
+ if(job.offline)$('#summary').textContent+=`\n建库 / Index ${val(job.offline.ms.total)} ms · ${job.offline.counts.chunk||0} chunks`;
  $('#rows').replaceChildren(...rows.map((r,i)=>{
   const b=el('button',`${r.warm?'预热':'#'}${i+1} · ${r.error||(r.ok?'成功':'运行中')} · ${val(r.ms.total)} ms`);
   b.onclick=()=>{selected=i;render(job)};return b;
  }));
- details(build?offline:online,row);
+ if(job.offline){
+  const b=el('button','建库 / Index');b.onclick=()=>details(offline,job.offline);$('#rows').prepend(b);
+ }
+ if(job.kind==='probe')details(Object.keys(row?.nodes||{}),row);
+ else if(job.offline&&!row)details(offline,job.offline);
+ else details(build?offline:online,row);
 }
 async function watch(id,fresh=false){
  busy(true);selected=-1;
@@ -105,27 +170,36 @@ function encoded(file){
   reader.onload=()=>resolve(reader.result.split(',')[1]);reader.readAsDataURL(file);
  });
 }
-async function start(kind){
+async function start(kind,role){
  busy(true);$('#stop').disabled=true;$('#error').textContent='';
  try{
   const data={kind,route:route()};
-  if(kind==='build'){
-   const files=[...$('#files').files];
-   if(!$('#auth').checked||!files.length||files.length>4||files.reduce((a,f)=>a+f.size,0)>4194304)throw Error('请确认授权、文件数和大小');
-   data.authorized=true;data.files=await Promise.all(files.map(async f=>({name:f.name,data:await encoded(f)})));
-  }else if(kind==='sample'){data.kind='build';data.sample=true}
-  else{
+  if(kind==='probe')data.role=role;
+  else if(kind==='sample'){data.kind='build';data.sample=true}
+  else if(kind!=='build'){
    const bench=kind==='bench',wav=$('#wav').files[0];
    Object.assign(data,{question:$('#q').value,index:$('#index').value,total:bench?+$('#total').value:1,
     parallel:bench?+$('#parallel').value:1,warm:bench?+$('#warm').value:0});
    if(wav){if(wav.size>1000000)throw Error('WAV 过大');data.wav=await encoded(wav)}
+  }
+  if(kind==='build'||(kind==='pipeline'&&$('#useFiles').checked)){
+   if(kind==='pipeline')data.index='sample';
+   const files=[...$('#files').files];
+   if(!$('#auth').checked||!files.length||files.length>4||files.reduce((a,f)=>a+f.size,0)>4194304)throw Error('请确认授权、文件数和大小');
+   data.authorized=true;data.files=await Promise.all(files.map(async f=>({name:f.name,data:await encoded(f)})));
   }
   const {id}=await post('start',data);await watch(id,true);
  }catch(e){error(e);busy(false)}
 }
 async function init(){
  $('nav').hidden=!report;busy(true);info=await post('session');token=sessionStorage.workspace=info.token;
- routes();indexes(info.indexes);flow(offline);details(online);
+ routes();indexes(info.indexes);flow(offline);flow(online);details(online);
+ $('#pipeline').onclick=()=>start('pipeline');
+ $('#refresh').onclick=async()=>{
+  busy(true);$('#stop').disabled=true;$('#live').textContent='刷新 / Discovering';
+  try{const saved=route();info=await post('refresh');routes(saved)}
+  catch(e){error(e)}finally{busy(false)}
+ };
  for(const c of [1,2,4])if(c<=info.limit)$('#parallel').add(new Option(c,c));
  $('form').onsubmit=e=>{e.preventDefault();start('ask')};
  for(const k of ['sample','bench','upload'])$('#'+k).onclick=()=>start(k==='upload'?'build':k);

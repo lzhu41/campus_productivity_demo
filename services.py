@@ -56,6 +56,8 @@ class Demo:
 class External:
     def __init__(self, config, client):
         self.config = config
+        self.native = {}
+        self.native_lock = asyncio.Lock()
         self.client = client
         self.model = config["doc"]["model"]
         if self.model != config["query"]["model"]:
@@ -87,6 +89,9 @@ class External:
 
     async def embed(self, role, texts):
         prefix = self.config[role].get("prefix", "")
+        if role in self.native:
+            async with self.native_lock:
+                return await self.native[role].infer([prefix + t for t in texts])
         data = await self.post(role, input=[prefix + t for t in texts])
         rows = sorted(data["data"], key=lambda row: row["index"])
         if [row["index"] for row in rows] != list(range(len(texts))):
@@ -146,8 +151,13 @@ class External:
 
     async def rank(self, query, docs):
         count = min(3, len(docs))
-        data = await self.post("rerank", query=query, documents=docs, top_n=count)
-        ids = [r["index"] for r in data["results"][:count]]
+        if "rerank" in self.native:
+            async with self.native_lock:
+                rows = await self.native["rerank"].infer(query, docs)
+            ids = [i for i, _ in rows[:count]]
+        else:
+            data = await self.post("rerank", query=query, documents=docs, top_n=count)
+            ids = [r["index"] for r in data["results"][:count]]
         if (len(ids) != count or any(type(i) is not int or not 0 <= i < len(docs)
                                      for i in ids) or len(set(ids)) != count):
             raise ValueError("重排序返回序号错误")

@@ -19,30 +19,63 @@ canvas{width:100%;background:#193b50}output,#numbers,#summary{white-space:pre-li
 .skipped{opacity:.65}table{border-collapse:collapse;width:100%;font-size:13px;text-align:left}td,th{padding:7px;border-bottom:1px solid #dae4ec;white-space:pre-line}
 .scroll{overflow:auto}#summary{color:#075e56;font-weight:600}#stop{background:#a34227}summary{cursor:pointer}
 @media(max-width:980px){main{display:block;padding:9px}aside{position:sticky;bottom:0;top:auto;max-height:28vh;margin:0}section{padding:10px}}
+/* Keep authorization and counter limitations visible even on narrow screens. */
+:root{--accent:#2255bb;--ink:#18344a;--line:#d8e2ed;--card:#fff;--muted:#516880;--paper:#f3f6fa;--tint:#eaf1ff;--alert:#933813;--warn:#fff0da}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--ink:#e6effb;--line:#37485b;--card:#182534;--muted:#b6c7dc;--paper:#101a25;--tint:#253f68;--accent:#90b9ff;--alert:#ffd098;--warn:#59351c}}
+body{color:var(--ink);background:var(--paper);font-variant-numeric:tabular-nums}
+main{max-width:none;grid-template-columns:minmax(0,1fr) clamp(330px,25vw,480px)}
+main>div{min-width:0}section,input,select,button{background:var(--card);color:var(--ink);border:1px solid var(--line)}
+section{border-radius:12px;padding:16px}small,summary{color:var(--muted)}a,#summary{color:var(--accent)}
+button:hover:enabled,.flow .done{background:var(--tint);color:var(--accent)}
+#pipeline,#pipeline:hover{background:#2457c2;color:white;padding:10px 17px}#stop{color:white}button{font-weight:500}
+.toolbar,form,header{display:flex;flex-wrap:wrap;align-items:center;gap:5px}header{justify-content:space-between;margin:0 0 9px}
+#q{flex:1;min-width:min(300px,100%)}#topology{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:12px 0}
+.chip{background:var(--paper);border-radius:9px;padding:10px;position:relative;overflow-wrap:anywhere}
+.chip+.chip:before{content:'';position:absolute;left:-12px;width:12px;top:24px;border-top:2px solid var(--line)}
+.chip h3{font-size:15px;margin:0 0 6px}.chip div{border-left:3px solid var(--line);padding-left:8px;margin:7px 0;font-size:13px}
+.chip .live,.flow .running,#error:not(:empty),.flow .failed{background:var(--warn);color:var(--alert);border-color:var(--alert)}
+.flow span{background:var(--paper)}.task{display:grid;grid-template-columns:1.1fr 2fr 2.3fr 110px;align-items:center;gap:6px;border-bottom:1px solid var(--line);padding:5px 0}
+.task>*{min-width:0}.task select{width:100%;margin:0;font-size:13px}.task small{grid-column:2/-1}
+#inventory{columns:2;overflow-wrap:anywhere}#inventory div{break-inside:avoid;margin-bottom:5px}
+#live{font-weight:550;color:var(--accent)}#error:not(:empty){padding:9px}h1{font-size:21px}
+td:last-child,td:nth-last-child(2){text-align:right}td,th{border-color:var(--line)}
+@media(min-width:1900px){main>div{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-content:start}header,#overview{grid-column:1/-1}#config{grid-row:span 3}section{margin:0}#q{max-width:1100px}#cores{grid-template-columns:1fr 1fr}}
+@media(max-width:1150px){.task{grid-template-columns:1fr 1fr}.task small{grid-column:1/-1}.task button{grid-area:1/2;justify-self:end}#inventory{columns:1}}
+@media(max-width:750px){#topology{grid-template-columns:1fr;gap:5px}.chip+.chip:before{display:none}#q{width:100%;min-width:0;flex-basis:100%}section{padding:10px}.task{display:flex;flex-wrap:wrap;justify-content:space-between}.task select{order:2}.task small{order:3}input,select{max-width:calc(100% - 6px)}.chip div{margin:3px 0}#cores{font-size:11px}h1{font-size:18px}aside{max-height:22vh}main{padding:7px}button{padding:6px 9px}}
+@media(max-width:750px){aside{position:relative;top:auto;max-height:none}#topology{grid-template-columns:1fr}tbody tr{display:grid;grid-template-columns:1fr 1fr;border-bottom:1px solid var(--line)}td:first-child{grid-column:1/-1;font-weight:600}td{border:0;overflow-wrap:anywhere}td:nth-last-child(2){text-align:left}td:nth-last-child(2):after{content:" ms"}thead{display:none}table,tbody{display:block}}
+@media(min-width:1900px){#config{align-self:start}.chip{display:grid;grid-template-columns:1fr 1fr;align-content:start}.chip h3{grid-column:1/-1}}
 </style>
 <main><div>
-<h1>星舟 · 会议助手　<small>{{label}}</small></h1>
-<nav hidden><a href="/report" target="_blank" rel="noopener">历史实测报告</a>　<a href="/download" download>下载报告 HTML</a></nav>
-<section><h2>任务编排 / Routing</h2>
+<header><h1>星舟 · 会议助手　<small>{{label}}</small></h1>
+<nav hidden><a href="/report" target="_blank" rel="noopener">历史实测报告</a>　<a href="/download" download>下载报告 HTML</a></nav></header>
+<section id="overview">
+<div class="toolbar"><h2>硬件拓扑 / Topology</h2><span id="live" aria-live="polite">加载中 / Loading</span></div>
+<form><input id="q" aria-label="会议问题" maxlength="200" required value="2030-04-08 的项目评审会议几点开始，需要准备什么？"><select id="index" aria-label="索引"></select>
+<button class="run" id="pipeline" type="button">启动整个 Pipeline</button><button class="run" id="ask">仅问答 / Ask</button><button id="stop" type="button" disabled>停止 / Stop</button></form>
+<div role="alert" id="error"></div>
+<div id="topology"></div><output></output>
+<div class="flow" id="offline"></div><div class="flow" id="online"></div>
+</section>
+<section id="config"><div class="toolbar"><h2>任务编排 / Routing</h2>
 <button id="base">基线 / Baseline</button><button id="mix">异构 / Hybrid</button>
 <button id="save">保存自定义 / Save</button><button id="restore">复用 / Restore</button>
-<details id="routing"><summary id="preset"></summary><div id="routes" class="grid"></div>
-<small>灰色：未部署或不兼容 / Unavailable. 工具与 FAISS 仅 CPU；35B 仅 B70。修改仅影响新任务。</small></details></section>
-<section><h2>在线问答 / Ask　<select id="index" aria-label="索引"></select></h2>
-<form><input id="q" aria-label="会议问题" maxlength="200" required value="2030-04-08 的项目评审会议几点开始，需要准备什么？"><button class="run" id="ask">查询会议 →</button></form>
+<button class="run" id="refresh">刷新 / Discover</button></div>
+<details><summary id="preset"></summary><div id="inventory"></div></details>
+<div id="routes"></div><small>固定合成输入 / Synthetic · 1 预热 + 3 次测量 · P50 / P95</small></section>
+<section><h2>输入 / Input</h2>
 <small>合成日程 · 可选语音替代文字 / WAV 16 kHz PCM16 单声道 ≤30s</small><input id="wav" type="file" accept=".wav">
 <h2>并发测试 / Benchmark</h2>
 并发 <select id="parallel"></select> 请求 <input type="number" id="total" value="4" min="1" max="24">
 预热 <input type="number" id="warm" value="1" min="0" max="3"><button class="run" id="bench">运行 / Run</button>
-<div class="flow" id="online"></div></section>
+</section>
 <section><h2>离线建库 / Indexing　<button class="run" id="sample">一键样例 / Sample</button></h2>
 <small>仅授权非敏感资料 · TXT/MD/PDF/PNG/JPEG · 1–4 文件共 ≤4 MiB、12 页 · 会话闲置 2 小时过期</small><br>
 <input id="files" type="file" multiple accept=".txt,.md,.pdf,.png,.jpg,.jpeg">
 <label><input type="checkbox" id="auth">已获授权</label><button class="run" id="upload">上传建库 / Build</button>
-<div class="flow" id="offline"></div></section>
+<label><input type="checkbox" id="useFiles">整链路使用这些文件 / Pipeline upload</label></section>
 <section><h2>任务记录 / History　<select id="history"></select>
-<button id="stop" disabled>停止 / Stop</button><button id="export" disabled>下载 JSON</button></h2>
-<div role="alert" id="error"></div><div id="summary" aria-live="polite"></div><output></output>
+<button id="export" disabled>下载 JSON</button></h2>
+<div id="summary" aria-live="polite"></div>
 <div id="rows"></div><h2>请求耗时 / Stage details</h2>
 <small>实测数量 ÷ 阶段秒数；输出 token 取自服务。↳ 子指标已包含在上级。— 不适用，N/A 未提供。GB = 10⁹ 字节。</small>
 <div class="scroll"><table><thead><tr><th>阶段 / Stage</th><th>模型或算法 · 精度<br>参数量 · 权重 GB</th><th>引擎 / Device</th><th>时间 ms</th><th>吞吐 / Rate</th></tr></thead><tbody></tbody></table></div></section>

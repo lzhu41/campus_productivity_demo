@@ -11,7 +11,7 @@ from pathlib import Path
 from campus import Trace, ask, build, load, stage
 from services import Demo, External, Extractive
 from ingest import InputError
-from routing import devices, freeze
+from catalog import Catalog
 from workbench import Workbench, profile
 
 
@@ -91,39 +91,45 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(data, dict):
             raise InputError("无效请求 / Invalid request")
         token, session = desk.session(self.headers.get("X-Workspace"), self.path == "/session")
-        if self.path == "/session":
-            return self.respond(200, token=token, limit=desk.limit, choices=srv.choices,
+        if self.path in ("/session", "/refresh"):
+            if self.path == "/refresh":
+                if data or not desk.slot.acquire(blocking=False):
+                    raise BlockingIOError
+                try:
+                    srv.catalog = Catalog(srv.args, srv.config, srv.profile)
+                finally:
+                    desk.slot.release()
+            catalog = srv.catalog
+            return self.respond(200, token=token, limit=desk.limit, choices=catalog.remote,
+                                options=catalog.options, inventory=catalog.inventory,
                                 profile=srv.profile, indexes=session.indexes.copy(),
                                 jobs=[dict(id=j.id, kind=j.kind, status=j.status) for j in session.jobs])
         if self.path == "/start":
             route = data.pop("route", None)
-            config = freeze(srv.config, srv.choices, route, srv.offset)
+            catalog = srv.catalog
+            config, metadata = catalog.select(route, data)
             if "wav" in data and srv.mode == "demo":
                 raise InputError("演示模式不支持语音 / ASR unavailable")
 
             async def operation(fn):
                 return await office(srv.mode, config, fn)
-            job_id = desk.start(session, data, operation, srv.search, route)
+            job_id = desk.start(session, data, operation, srv.search, route, catalog, metadata)
             return self.respond(202, id=job_id)
         job = next((j for j in session.jobs if j.id == data.get("id")), None)
         if not job:
             return self.respond(404, error="任务不存在 / Job unavailable")
         if self.path == "/stop":
             job.cancel.set()
-        metadata = {k: list(v) for k, v in srv.profile.items()}
-        for key, device in job.route.items():
-            if device == "UHD770":
-                metadata[key][-1] = "Intel UHD 770"
-        return self.respond(200, job=dict(job.view(), profile=metadata), indexes=session.indexes.copy())
+        return self.respond(200, job=job.view(), indexes=session.indexes.copy())
 
     def do_POST(self):
-        if self.path not in ("/ask", "/session", "/start", "/poll", "/stop"):
+        if self.path not in ("/ask", "/session", "/start", "/poll", "/stop", "/refresh"):
             return self.send(404)
         if self.headers.get_content_type() != "application/json":
             return self.send(415)
         try:
             size = int(self.headers.get("Content-Length", "0"))
-            if not 0 < size <= (5700000 if self.path == "/start" else 2048):
+            if not 0 < size <= (7000000 if self.path == "/start" else 2048):
                 return self.send(413)
             data = json.loads(self.rfile.read(size).decode("utf-8"))
             if self.path != "/ask":
@@ -167,6 +173,9 @@ if __name__ == "__main__":
     parser.add_argument("--samples", type=Path)
     parser.add_argument("--weights", type=Path, help="Verified P1 model root for metadata")
     parser.add_argument("--uhd-port-offset", type=int)
+    parser.add_argument("--ir-root", type=Path)
+    parser.add_argument("--hf-root", type=Path)
+    parser.add_argument("--vl-root", type=Path)
     parser.add_argument("--max-concurrency", type=int, choices=(1, 2, 4), default=4)
     parser.add_argument("--workspaces", type=Path, default=Path(".local/workspaces"))
     args = parser.parse_args()
@@ -176,9 +185,9 @@ if __name__ == "__main__":
         server.report, server.samples = args.report, args.samples
         server.config = {} if args.mode == "demo" else tomllib.loads(args.config.read_text("utf-8-sig"))
         server.javascript = Path("workbench.js").read_bytes()
-        server.offset = args.uhd_port_offset
-        server.choices = devices(args.mode, server.config, args.weights, server.offset)
+        server.args = args
         server.profile = profile(args.mode, server.config, args.weights)
+        server.catalog = Catalog(args, server.config, server.profile)
         asyncio.run(prepare(server, Path(tmp)))
         server.page = server.page.replace(b"{{report}}", str(bool(args.report)).lower().encode())
         server.page = server.page.replace(b"{{samples}}", str(bool(args.samples)).lower().encode())
