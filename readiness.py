@@ -126,7 +126,8 @@ class Services:
             self.items[ident] = Service(ident, key, device, url.geturl(), model,
                                         tuple(catalog.options[key][device]["profile"]))
             if self.broker:
-                role, port = catalog.owned[key, "owned:"+device]
+                extra = key == "query_embedding" and device in catalog.combined
+                role, port = catalog.owned[key, ("extra:" if extra else "owned:")+device]
                 ident = "managed/"+role
                 self.owned[ident] = role
                 self.items[ident] = Service(ident, key, device, f"http://127.0.0.1:{port}"+url.path, model,
@@ -136,6 +137,22 @@ class Services:
             option = catalog.options[key][ident]
             self.items[ident] = Service(ident, key, option["device"], "", option["profile"][0],
                                         tuple(option["profile"]))
+
+    def logical(self, observations, operator):
+        groups = {}
+        for ident in self.items:
+            row = self.public(ident, observations[ident], operator)
+            group = groups.setdefault(row["logical_id"], dict(
+                id=row["logical_id"], model=row["model"], precision=row["precision"],
+                framework=row["framework"], device=row["device"], roles=[], instances=[]))
+            group["instances"].append(row)
+            group["roles"].extend(k for k in row["roles"] if k not in group["roles"])
+        for group in groups.values():
+            instances = group["instances"]
+            states = {i["state"] for i in instances}
+            group["state"] = next(s for s in ("online", "loading", "fault", "stopped") if s in states)
+            group["busy"] = any(i["busy"] for i in instances)
+        return list(groups.values())
 
     def public(self, ident, observation, operator):
         state, instance = observation
@@ -167,6 +184,12 @@ class Services:
             reason = info.get("reason") or ("" if operator else "请用 SSH 操作者入口启动独立服务")
             if not info:
                 reason = "代理不可用 · 请联系操作者 / Broker unavailable"
+        if not native and item.device in self.catalog.combined:
+            if item.key == "doc":
+                result["roles"] = ["doc", "query_embedding"]
+            elif item.key == "query_embedding":
+                choice = ("extra:" if owned else "legacy:")+item.device
+        result["logical_id"] = " · ".join(result[k] for k in ("model", "precision", "framework", "device"))
         if item.device in ("CPU", "B70"):
             result.update(defaults=defaults(item.device), settings=info.get("affinity") if native else info.get("settings"),
                           cpus=info.get("cpus") or [], verified=bool(info.get("verified") and state == "online"))
@@ -206,6 +229,10 @@ class Services:
             return choice
         if (key, choice) in self.catalog.owned:
             return "managed/"+self.catalog.owned[key, choice][0]
+        if key == "query_embedding":
+            if choice in self.catalog.combined:
+                key = "doc"
+            choice = choice.removeprefix("legacy:")
         return "B70/vLLM" if key in LLM else f"{choice}/OVMS/{ROLES[key]}"
 
     async def observe(self, chosen):

@@ -11,7 +11,12 @@ def relay(path, token, data):
         raise InputError("旧版操作不可用 / Previous workspace only")
     if not token or not re.fullmatch(r"[A-Za-z0-9_-]{43}", token):
         raise PermissionError
-    conn = HTTPConnection("127.0.0.1", 48838, timeout=180)
+    if path in ("/preview", "/trial", "/prepare", "/start"):
+        route = data.get("route")
+        if not isinstance(route, dict) or any(isinstance(v, str) and v.startswith("owned:")
+                                             for v in route.values()):
+            raise InputError("旧会话不再占用托管容器，请打开新版 / Open a new workspace")
+    conn = HTTPConnection("127.0.0.1", 48839, timeout=180)
     try:
         def request(endpoint, body):
             conn.request("POST", endpoint, json.dumps(body).encode(),

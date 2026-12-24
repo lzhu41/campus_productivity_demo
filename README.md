@@ -61,7 +61,13 @@ ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:18837:/home/intel/lingyun/e2e_de
 
 ### 独立托管与启动配置
 
-当前新版的 P1 私有入口为 `campus-controls.sock`，跳板机对应 `campus-controls-relay.sock`。旧入口保留给旧会话。授权操作者在可信单用户终端执行以下命令，再访问 `http://127.0.0.1:18839/`：
+**逻辑服务与物理实例**：`/services` 的 `services` 数组按模型（含版本）、精度、框架版本和物理设备分组。每组的 `instances` 才是物理实例清单。组内任一实例在线不意味着所有角色都可用；图中按角色、实际状态和选定实例校验。详情保留各自的 URL、权限、运行/预热状态和核映射。托管槽位未启动不计为已加载，逻辑分组也不会释放已有容器。
+
+P1 上 `BAAI/bge-large-zh-v1.5` INT8 OVMS 的文档与查询在同设备默认共用一个端点：CPU `39121`、UHD `39221`。仅对已适配部署、相同 IR 和 tokenizer、启用归一化的组合合并路由。文档按原批量编码，查询在客户端加一次检索前缀。旧外部查询 `39122`、`39222` 仍为独立、仅查询的兼容项。不同设备不合并，选定实例离线时不切换到其他实例。
+
+独立 CPU/UHD 托管编码器 `39321`、`39421` 同时支持两个角色。高级详情允许另选独立查询实例、单独分配 CPU；启动或应用新容器必须由操作者显式确认独立实例。重复启动同一在线实例或重复应用相同参数直接复用。单服务预热按物理实例记账；离线和在线整链路仍须分别预热。历史导出在 `deployment` 中保留实际物理 ID、逻辑组合、角色及脱敏 URL；旧记录不回写。
+
+当前新版的 P1 私有入口为 `campus-logical.sock`，跳板机对应 `campus-controls-relay.sock`。旧会话保留原历史。授权操作者在可信单用户终端执行以下命令，再访问 `http://127.0.0.1:18839/`：
 
 ```bash
 ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:18839:/home/intel/lingyun/e2e_demo_for_solution/campus_productivity/private/campus-controls-relay.sock intel@JUMP
@@ -84,7 +90,7 @@ SOCK="$(realpath ../private)/campus-managed.sock"
 ../.venv/bin/python container_broker.py --socket "$SOCK" --weights "$(realpath ../models)"
 ```
 
-默认不给予 B70 独立启动许可；即使有 SSH 操作者身份也不允许抢占现有显卡。需要管理员先协调维护窗口、确认共享实例已退出并独占资源，再显式启用代理的 `--allow-b70`。不能证明空闲时拒绝启动。不可通过工作台迁移、停止、重配原有外部实例。`--retain-previous` 仅用于从 P1 旧工作台 48838 平滑切换，保留该进程与旧会话至过期；新会话使用独立目录。
+默认不给予 B70 独立启动许可；即使有 SSH 操作者身份也不允许抢占现有显卡。需要管理员先协调维护窗口、确认共享实例已退出并独占资源，再显式启用代理的 `--allow-b70`。不能证明空闲时拒绝启动。不可通过工作台迁移、停止、重配原有外部实例。`--retain-previous` 用于从 P1 旧工作台 48839 平滑切换，保留旧进程与会话至过期；旧会话可读原历史，使用托管容器时需另开新会话。新会话使用独立目录。
 
 ### 双设备部署与 CLI
 

@@ -88,11 +88,17 @@ class External:
         return data["text"]
 
     async def embed(self, role, texts):
-        prefix = self.config[role].get("prefix", "")
+        prefix = self.config[role].get("prefix", "") if role == "query" else ""
+        inputs = []
+        for text in texts:
+            if prefix:
+                while text.startswith(prefix):
+                    text = text[len(prefix):]
+            inputs.append(prefix + text)
         if role in self.native:
             async with self.native_lock:
-                return await self.native[role].infer([prefix + t for t in texts])
-        data = await self.post(role, input=[prefix + t for t in texts])
+                return await self.native[role].infer(inputs)
+        data = await self.post(role, input=inputs)
         rows = sorted(data["data"], key=lambda row: row["index"])
         if [row["index"] for row in rows] != list(range(len(texts))):
             raise ValueError("embedding 返回序号错误")

@@ -69,11 +69,12 @@
   async function submit(change){
    const settings=read();
    if(change&&!confirm(`确认应用到 ${s.name}？需要启动或重启独立实例，原预热将失效。外部共享服务不变。`))return;
+   if(change&&s.owned&&!confirmExtra(s))return;
    busy(true);document.querySelector('#stop').disabled=true;
    message.textContent=change?'正在应用 / Applying…':'正在校验 / Checking…';
    try{
     if(change){
-     const reply=await post('service',{id:s.id,action:'apply',settings,confirm:true});
+     const reply=await post('service',{id:s.id,action:'apply',settings,confirm:true,...(s.owned?{extra:true}:{})});
      message.textContent=reply.message;
      for(const side of Object.keys(steps)){
       const step=steps[side];

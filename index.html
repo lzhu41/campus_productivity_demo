@@ -129,6 +129,18 @@ main>header,#services{grid-column:1/-1;margin:0}
 #serviceList button>span:first-child{min-width:0;overflow-wrap:anywhere}
 #serviceList button>span:last-child{flex-shrink:0}
 #serviceList [aria-pressed=true],#endpoint{background:var(--tint);border-color:var(--accent)}
+#instanceDetails{margin:10px 0;border-block:1px solid var(--line);padding:8px 0}
+#instanceDetails summary,#bindingDetails summary{min-height:44px;display:flex;align-items:center;color:var(--accent)}
+#instanceDetails summary:before,#bindingDetails summary:before{content:"＋";margin-right:6px}
+#instanceDetails[open] summary:before,#bindingDetails[open] summary:before{content:"−"}
+#instanceList{display:grid;gap:6px;max-height:325px;overflow:auto;padding:5px}
+#instanceList button{margin:0;text-align:left;overflow-wrap:anywhere;width:100%}
+#instanceList [aria-pressed=true]{border-color:var(--accent);box-shadow:inset 3px 0 var(--accent)}
+#instanceList small,#instanceList code{white-space:normal}
+#instanceList code{font-size:12px}
+#bindingDetails{margin:8px 0;border-top:1px solid var(--line)}
+#bindingInfo,#migration{overflow-wrap:anywhere;color:var(--accent)}
+.binding{font-size:12px;color:var(--muted);overflow-wrap:anywhere}
 [data-state=fault],.issue,#endpointError{color:var(--alert)}
 [data-state=online]{color:var(--accent)}
 #endpoint,.tasks>div{padding:14px;border-radius:10px}
@@ -163,8 +175,11 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <div class="toolbar"><input type="search" id="serviceSearch" placeholder="搜索模型、角色、设备 / Search" aria-label="搜索服务 / Search services">
 <select id="serviceFilter" aria-label="状态 / Status"><option value="">全部状态 / All</option><option value="online">在线 / Online</option><option value="stopped">已停止 / Stopped</option><option value="loading">加载中 / Loading</option><option value="fault">故障 / Fault</option></select>
 <span id="serviceMatches"></span></div>
-<div id="serviceList" aria-label="模型服务 / Endpoints"></div></div>
+<div id="serviceList" aria-label="逻辑服务 / Logical services"></div></div>
 <div id="endpoint" hidden>
+<details id="instanceDetails"><summary id="instanceSummary">高级 · 物理实例 / Instances</summary>
+<small>选择下方实例作为服务操作目标，不改变链路绑定 / Service actions only</small>
+<div id="instanceList" role="group" aria-label="物理实例 / Physical instances"></div></details>
 <h3 id="endpointName"></h3><div id="endpointState"></div><code id="endpointUrl"></code>
 <small id="endpointInfo"></small><small id="timings"></small><div id="endpointError"></div>
 <div class="toolbar"><button id="serviceStart">启动 / Start</button><button id="serviceWarm">单服务预热 / Warmup</button><button id="serviceStop">停止 / Stop</button></div>
@@ -191,6 +206,7 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <div class="toolbar"><button id="base">外围模型用 CPU</button><button id="mix">外围模型用 UHD 770</button><span id="variant"></span>
 <button id="save">保存 / Save</button><button id="restore">恢复 / Restore</button><button class="run" id="refresh">刷新模型 / Discover</button></div>
 <small id="policy"></small>
+<div id="migration" role="status"></div>
 <details><summary id="preset"></summary><div id="inventory"></div></details></div>
 <div class="toolbar"><span id="flowMode"></span><button id="draft" hidden>返回草稿 / Draft</button><button id="copy" hidden>复制配置到草稿 / Copy</button></div>
 <div><h2>离线建库 / Offline <small id="offProgress"></small></h2><div class="chain" id="offline"></div></div>
@@ -249,6 +265,10 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <div id="nodeSettings">
 <label>模型与精度 / Model &amp; precision<select id="model"></select></label>
 <label>引擎与设备 / Engine &amp; device<select id="engine"></select></label>
+<small id="bindingInfo"></small>
+<details id="bindingDetails"><summary>高级 · 绑定物理实例 / Bind instance</summary>
+<label>兼容的在线实例 / Online instances<select id="binding"></select></label>
+<small>仅修改当前节点，离线时不自动切换 / No automatic failover</small></details>
 <small id="constraint"></small>
 <h3>单模型测试 / Benchmark</h3><small>合成输入 · 预热 1 次 · 快测 3 次</small>
 <label>计时模式 / Mode<select id="metric"><option value="latency">延迟 / Latency ×1</option><option value="throughput">吞吐 / Throughput</option></select></label>

@@ -140,8 +140,7 @@ class Handler(BaseHTTPRequestHandler):
                     srv.health_services = services
                     srv.health_time = time.monotonic()
                     srv.health_timestamp = int(time.time()*1000)
-                items = [srv.health_services.public(id, srv.health[id], self.operator)
-                         for id in srv.health_services.items]
+                items = srv.health_services.logical(srv.health, self.operator)
             return self.respond(200, services=items, observed_at=srv.health_timestamp, operator=self.operator)
         if self.path in ("/report", "/download") and self.server.report:
             try:
@@ -274,7 +273,8 @@ class Handler(BaseHTTPRequestHandler):
                 for ident, instance in instances.items():
                     record = services.public(ident, ("online", instance), self.operator)
                     deployment[ident] = {k: record[k] for k in (
-                        "device", "framework", "precision", "model", "settings", "cpus", "verified",
+                        "logical_id", "url", "roles", "choice", "device", "framework", "precision",
+                        "model", "settings", "cpus", "verified",
                         "start_ms", "load_ms") if k in record}
                 job_id = desk.start(session, data, operation, route, metadata, locked=True,
                                     guard=guard, release=services.release, deployment=deployment)
@@ -325,6 +325,10 @@ class Handler(BaseHTTPRequestHandler):
         fields = {"id", "action"} if action == "warm" else {"id", "action", "confirm"}
         if action == "apply":
             fields.add("settings")
+        if action in ("start", "apply") and ident in srv.services.owned:
+            fields.add("extra")
+            if data.get("extra") is not True:
+                raise InputError("请在高级详情确认独立实例 / Confirm separate instance")
         if set(data) != fields or (action != "warm" and data["confirm"] is not True):
             raise InputError("请明确确认受管实例变更 / Confirmation required")
         if not srv.desk.slot.acquire(blocking=False):
@@ -342,6 +346,13 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     settings = validate_settings(item.device, data.get("settings", defaults(item.device)))
                     if ident in services.owned:
+                        if action in ("start", "apply"):
+                            observed = asyncio.run(services.observe((ident,)))[ident]
+                            actual = services.broker_state.get(services.owned[ident], {})
+                            if observed[0] == "online" and (action == "start" or actual.get("settings") == settings):
+                                return self.respond(200, message="复用原实例 / Already running", reused=True)
+                            if observed[0] not in ("stopped", "online"):
+                                raise InputError("实例状态异常，禁止重复加载 / Check instance status")
                         reply = services.broker.request(action, id=services.owned[ident], settings=settings,
                                                         confirm=True)
                         message = reply["message"]
@@ -505,11 +516,11 @@ if __name__ == "__main__":
     parser.add_argument("--operator-socket", type=Path, help="Private Unix socket for SSH operators")
     parser.add_argument("--broker-socket", type=Path, help="Optional private fixed-project container broker")
     parser.add_argument("--retain-previous", action="store_true",
-                        help="Drain existing workspaces from the previous P1 listener on loopback:48838")
+                        help="Drain existing workspaces from the previous P1 listener on loopback:48839")
     args = parser.parse_args()
     with ThreadingHTTPServer((args.host, args.port), Handler) as server:
         server.mode = args.mode
-        if args.retain_previous and args.port == 48838:
+        if args.retain_previous and args.port in (48838, 48839):
             parser.error("Cannot drain this listener into itself")
         server.previous = args.retain_previous
         server.desk = Workbench(args.workspaces, args.max_concurrency)

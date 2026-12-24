@@ -1,6 +1,7 @@
 """Operator-owned model inventory. Only opaque choices and profiles cross HTTP."""
 from importlib.metadata import PackageNotFoundError, version
 from copy import deepcopy
+from filecmp import cmp
 from urllib.parse import urlsplit
 from deployment_config import managed_target
 
@@ -12,6 +13,28 @@ LLM = ("plan", "terms", "answer")
 TOOLS = ("calendar", "index", "recall")
 BGE = {"bge-large-zh-v1.5": ("doc", "query_embedding"),
        "bge-reranker-base": ("rerank",), "bge-reranker-large": ("rerank",)}
+
+
+def interchangeable(root, config):
+    """Only the qualified, normalized BGE deployment can combine both roles."""
+    if not root or any(config[k].get("model") != "bge-large-zh-v1.5" for k in ("doc", "query")):
+        return False
+    if not config["query"].get("prefix") or config["doc"].get("prefix"):
+        return False
+    for key, port in (("doc", 39121), ("query", 39122)):
+        if config[key].get("url") != f"http://127.0.0.1:{port}/v3/embeddings":
+            return False
+    a, b = root/"embedding", root/"query"
+    try:
+        for folder in (a, b):
+            if "normalize_embeddings: true" not in (folder/"graph.pbtxt").read_text():
+                return False
+        files = {p.relative_to(a) for p in a.rglob("*") if p.suffix in (".xml", ".bin")}
+        return ({"openvino_model.bin", "openvino_tokenizer.bin"} <= {p.name for p in files}
+                and files == {p.relative_to(b) for p in b.rglob("*") if p.suffix in (".xml", ".bin")}
+                and all(cmp(a/p, b/p, shallow=False) for p in files))
+    except OSError:
+        return False
 
 
 def service(client, cfg, key):
@@ -61,6 +84,7 @@ class Catalog:
         self.options = {k: {} for k in self.remote}
         self.native = {}
         self.owned = {}
+        self.combined = set()
         self.inventory = {}
         self.baseline = {k: v[0] for k, v in self.remote.items()}
         for device in ("baseline", "UHD770"):
@@ -83,6 +107,8 @@ class Catalog:
                     role, port = managed_target(device, "answer" if k in LLM else k)
                     self.owned[k, choice] = (role, port)
                     self.add(k, choice, device, list(meta), "start", True)
+        if args.weights and args.mode != "demo":
+            self.combine_embeddings(args.weights)
         if args.ir_root and args.mode != "demo":
             self.discover(args.ir_root.resolve())
         if args.weights and args.mode != "demo":
@@ -101,6 +127,22 @@ class Catalog:
                         self.inventory[name+" IR "+precision] = "不兼容 / VL subgraph"
         self.inventory.setdefault("Qwen3.6-27B-AWQ", "未部署 / No service")
         self.inventory.setdefault("BAAI/bge-reranker-v2-m3", "未部署 / No service")
+
+    def combine_embeddings(self, root):
+        key = "query_embedding"
+        for device in self.remote[key]:
+            if device not in self.remote["doc"] or not interchangeable(
+                    root/"uhd" if device == "UHD770" else root, self.config):
+                continue
+            self.combined.add(device)
+            self.options[key]["legacy:"+device] = self.options[key][device]
+            self.options[key][device] = self.options["doc"][device]
+            owned = "owned:"+device
+            if (key, owned) in self.owned:
+                self.options[key]["extra:"+device] = self.options[key][owned]
+                self.owned[key, "extra:"+device] = self.owned[key, owned]
+                self.owned[key, owned] = self.owned["doc", owned]
+                self.options[key][owned] = self.options["doc"][owned]
 
     def add(self, key, ident, device, meta, state, model):
         self.options[key][ident] = dict(device=device, profile=meta, state=state, model=model)
@@ -174,11 +216,17 @@ class Catalog:
                 raise InputError("模型已变化，请刷新 / Unknown model")
             meta[k] = self.options[k][ident]["profile"]
             if ident not in self.native and (k, ident) not in self.owned:
-                remote[k] = ident
+                remote[k] = self.options[k][ident]["device"]
         if len({route[k] for k in LLM}) != 1:
             raise InputError("规划、检索词与回答必须复用同一个 LLM / Select one shared LLM")
         meta["ttft"] = meta["answer"]
         cfg = freeze(self.config, self.remote, remote, self.args.uhd_port_offset)
+        query = route["query_embedding"]
+        if query in self.combined:
+            # Query and document devices may differ. Never borrow the current doc route.
+            target = urlsplit(self.config["doc"]["url"])
+            port = target.port + (self.args.uhd_port_offset if query == "UHD770" else 0)
+            cfg["query"]["url"] = target._replace(netloc=f"127.0.0.1:{port}").geturl()
         for k, ident in route.items():
             if (k, ident) in self.owned:
                 _, port = self.owned[k, ident]
