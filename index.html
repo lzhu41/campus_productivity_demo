@@ -34,8 +34,6 @@ button:hover:enabled,.flow .done{background:var(--tint);color:var(--accent)}
 .chip+.chip:before{content:'';position:absolute;left:-12px;width:12px;top:24px;border-top:2px solid var(--line)}
 .chip h3{font-size:15px;margin:0 0 6px}.chip div{border-left:3px solid var(--line);padding-left:8px;margin:7px 0;font-size:13px}
 .chip .live,.flow .running,#error:not(:empty),.flow .failed{background:var(--warn);color:var(--alert);border-color:var(--alert)}
-.flow span{background:var(--paper)}.task{display:grid;grid-template-columns:1.1fr 2fr 2.3fr 110px;align-items:center;gap:6px;border-bottom:1px solid var(--line);padding:5px 0}
-.task>*{min-width:0}.task select{width:100%;margin:0;font-size:13px}.task small{grid-column:2/-1}
 #inventory{columns:2;overflow-wrap:anywhere}#inventory div{break-inside:avoid;margin-bottom:5px}
 #live{font-weight:550;color:var(--accent)}#error:not(:empty){padding:9px}h1{font-size:21px}
 td:last-child,td:nth-last-child(2){text-align:right}td,th{border-color:var(--line)}
@@ -54,7 +52,6 @@ td:last-child,td:nth-last-child(2){text-align:right}td,th{border-color:var(--lin
 .chain .skipped{border-style:dashed;opacity:1;color:var(--muted)}
 .chain em{font-size:12px;font-style:normal;margin-top:6px}
 #flows h2{display:flex;justify-content:space-between;align-items:center;font-size:16px}#flows h2 small{font-weight:400}
-.task{grid-template-columns:1fr 1.8fr 2fr 162px}.task .actions{display:flex}.actions button{padding:5px 7px;white-space:nowrap}
 #runPanel{background:var(--tint);padding:10px;border-radius:8px;white-space:pre-line}progress{width:100%;accent-color:var(--accent)}
 aside details{margin-top:10px;border-top:1px solid #476074;padding-top:8px;white-space:pre-line}
 aside summary{color:#e6f2ff}aside h2{margin:0}#plots figure{margin:6px 0}#plots figcaption{display:flex;justify-content:space-between;align-items:baseline}
@@ -69,6 +66,19 @@ aside summary{color:#e6f2ff}aside h2{margin:0}#plots figure{margin:6px 0}#plots 
 .stageMeta span:first-child{font-weight:550}.stageMeta b,#flowMode{color:var(--accent);font-weight:600}
 .chain em{min-height:32px;margin:0}#plots figcaption{flex-wrap:wrap;gap:3px}
 @media(max-width:600px){.chain article:nth-child(n){grid-template-columns:1fr 1.6fr 1fr;gap:4px}.chain strong{grid-area:1/1;align-self:end}.chain small{grid-area:2/1;align-self:start}.stageMeta{grid-area:1/2/3/3;border:0;padding:3px;margin:0}.chain em{grid-area:1/3/3/4}#plots figcaption{flex-direction:column}}
+.chain article{cursor:pointer}
+.chain article:hover,.chain article:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.nodeAction{font-size:12px;color:var(--accent);margin-top:4px;font-weight:550}
+#flows{gap:13px}.presets{border-bottom:1px solid var(--line);padding-bottom:9px}
+.presets [aria-pressed=true]{border-color:var(--accent);color:var(--accent);background:var(--tint)}
+#variant{font-weight:600}#editor{margin:0 0 0 auto;width:min(450px,100%);height:100dvh;max-height:100dvh;max-width:100%;box-sizing:border-box;padding:24px;background:var(--card);color:var(--ink);border:none;border-left:1px solid var(--line);overflow-wrap:anywhere}
+#editor::backdrop{background:#10233755}#editor label{display:block;margin:14px 0}
+#editor select{display:block;width:100%;margin:5px 0;padding:9px}#editor h3{font-size:15px;margin:18px 0 4px}
+#editorInfo,#nodeResult,#nodeError{white-space:pre-line;margin:12px 0}#nodeError{color:var(--alert)}
+#nodeResult:not(:empty){background:var(--tint);border-radius:9px;padding:12px}
+#quick,#minute{background:#2457c2;color:white}
+@media(prefers-reduced-motion:no-preference){#editor[open]{animation:drawer .25s ease-out}@keyframes drawer{from{transform:translateX(100%)}}}
+@media(max-width:600px){#editor{padding:16px}.nodeAction{grid-area:3/1/4/4}#flows{order:-2}aside{order:-1}}
 </style>
 <main><div>
 <header><h1>星舟 · 会议助手　<small>{{label}}</small></h1>
@@ -82,20 +92,16 @@ aside summary{color:#e6f2ff}aside h2{margin:0}#plots figure{margin:6px 0}#plots 
 <output></output>
 </section>
 <section id="flows">
-<div class="toolbar"><span id="flowMode"></span><button id="draft" hidden>返回草稿 / Draft</button></div>
+<div class="presets">
+<div class="toolbar"><button id="base">外围模型用 CPU</button><button id="mix">外围模型用 UHD 770</button><span id="variant"></span>
+<button id="save">保存 / Save</button><button id="restore">恢复 / Restore</button><button class="run" id="refresh">刷新模型 / Discover</button></div>
+<small id="policy"></small>
+<details><summary id="preset"></summary><div id="inventory"></div></details></div>
+<div class="toolbar"><span id="flowMode"></span><button id="draft" hidden>返回草稿 / Draft</button><button id="copy" hidden>复制配置到草稿 / Copy</button></div>
 <div><h2>离线建库 / Offline <small id="offProgress"></small></h2><div class="chain" id="offline"></div></div>
 <div><h2>在线问答 / Online <small id="onProgress"></small></h2><div class="chain" id="online"></div></div>
 </section>
 <section style="grid-column:1/-1"><h2>硬件拓扑 / Topology</h2><div id="topology"></div></section>
-<section id="config"><div class="toolbar"><h2>任务编排 / Routing</h2>
-<button id="base">基线 / Baseline</button><button id="mix">异构 / Hybrid</button>
-<button id="save">保存自定义 / Save</button><button id="restore">复用 / Restore</button>
-<button class="run" id="refresh">刷新 / Discover</button></div>
-<details><summary id="preset"></summary><div id="inventory"></div></details>
-<div class="toolbar">单模型基准 / 60 s
-<select id="metric" aria-label="基准模式"><option value="latency">延迟 / Latency ×1</option><option value="throughput">吞吐 / Throughput</option></select>
-并发 N <select id="workers" disabled aria-label="单模型并发"></select></div>
-<small>合成输入 · 预热 1 次 · 快测 3 次 · 原生 GenAI 仅单并发 / Native ×1</small><div id="routes"></div></section>
 <section><h2>输入 / Input</h2>
 <small>合成日程 · 可选语音替代文字 / WAV 16 kHz PCM16 单声道 ≤30s</small><input id="wav" type="file" accept=".wav">
 <h2>并发测试 / Benchmark</h2>
@@ -107,7 +113,7 @@ aside summary{color:#e6f2ff}aside h2{margin:0}#plots figure{margin:6px 0}#plots 
 <input id="files" type="file" multiple accept=".txt,.md,.pdf,.png,.jpg,.jpeg">
 <label><input type="checkbox" id="auth">已获授权</label><button class="run" id="upload">上传建库 / Build</button>
 <label><input type="checkbox" id="useFiles">整链路使用这些文件 / Pipeline upload</label></section>
-<section><h2>任务记录 / History　<select id="history"></select>
+<section style="grid-column:1/-1"><h2>任务记录 / History　<select id="history"></select>
 <button id="export" disabled>下载 JSON</button></h2>
 <div id="summary" aria-live="polite"></div>
 <div id="rows"></div><h2>请求耗时 / Stage details</h2>
@@ -121,5 +127,20 @@ aside summary{color:#e6f2ff}aside h2{margin:0}#plots figure{margin:6px 0}#plots 
 <details><summary>内存与 PCIe 带宽 / GB/s</summary><div id="numbers"></div></details>
 <details><summary>逐核负载与频率 / Cores · MHz</summary><div id="totals"></div><small>Σ 物理核合计 · 单核 100% · SMT 取平均</small><div id="cores"></div></details>
 <details><summary>不可用指标 / N/A</summary><small>DRAM：IMC 无读取权限或无样本。GPU：驱动未提供部分带宽计数器。UHD 共享内存不累加。断流处不补零。</small></details></aside></main>
+<dialog id="editor" aria-labelledby="editorTitle">
+<header><h2 id="editorTitle"></h2><button id="closeEditor" autofocus>关闭 / Esc</button></header>
+<div id="editorInfo"></div>
+<div id="nodeSettings">
+<label>模型与精度 / Model &amp; precision<select id="model"></select></label>
+<label>引擎与设备 / Engine &amp; device<select id="engine"></select></label>
+<small id="constraint"></small>
+<h3>单模型测试 / Benchmark</h3><small>合成输入 · 预热 1 次 · 快测 3 次 · 原生 GenAI 仅单并发</small>
+<label>60 秒模式 / Mode<select id="metric"><option value="latency">延迟 / Latency ×1</option><option value="throughput">吞吐 / Throughput</option></select></label>
+<label>并发 / Workers<select id="workers" disabled></select></label>
+<button class="run" id="quick">快测 / Test</button><button class="run" id="minute">基准 / 60 s</button>
+</div>
+<div id="nodeError" role="alert"></div><div id="nodeResult" aria-live="polite"></div>
+<button id="panelStop" hidden>停止 / Stop</button><button id="panelCopy" hidden>复制到草稿并编辑 / Copy</button>
+</dialog>
 <script>const mode='{{mode}}',report={{report}},samples={{samples}};</script>
 <script src="/workbench.js"></script></html>

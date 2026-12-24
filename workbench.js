@@ -6,7 +6,10 @@ const labels={asr:'语音 ASR',plan:'日期解析 Plan',calendar:'日程查询 C
  doc:'文档编码 Doc embedding',index:'向量索引 Index',save:'持久化 Persist'};
 const states={waiting:'等待',running:'运行',done:'完成',skipped:'跳过',failed:'失败',stopped:'已停止',reuse:'复用'};
 const keys=Object.keys(labels),online=keys.slice(0,9),offline=keys.slice(9);
-const val=x=>x??'N/A',error=e=>{$('#error').textContent=e.message;$('#error').scrollIntoView({block:'nearest'})};
+const val=x=>x??'N/A',error=e=>{
+ const target=$('#editor').open?$('#nodeError'):$('#error');
+ target.textContent=e.message;target.scrollIntoView({block:'nearest'});
+};
 let token=sessionStorage.workspace||'',info,current,trace,selected=-1;
 function el(tag,text,cls=''){
  const node=document.createElement(tag);node.textContent=text;node.className=cls;return node;
@@ -17,7 +20,24 @@ async function post(path,data={}){
  if(!r.ok)throw Error(result.error||`请求失败 / HTTP ${r.status}`);
  return result;
 }
-const route=()=>Object.fromEntries(Object.keys(info.choices).map(k=>[k,$('#r-'+k).value]));
+let draftRoute={},panelKey=null,working=false;
+const route=()=>({...draftRoute});
+const peripheral=['det','rec','doc','asr','query_embedding','rerank'];
+const isModel=k=>Object.values(info.options[k]||{}).some(v=>v.model);
+const defaults=uhd=>Object.fromEntries(Object.entries(info.choices).map(([k,v])=>
+ [k,uhd&&peripheral.includes(k)?'UHD770':v[0]]));
+const available=r=>Object.keys(info.options).every(k=>['ready','start'].includes(info.options[k][r[k]]?.state));
+function presetStatus(r){
+ const same=p=>Object.keys(p).every(k=>r[k]===p[k]);
+ const cpu=same(defaults(false)),uhd=same(defaults(true));
+ $('#base').setAttribute('aria-pressed',cpu);
+ $('#mix').setAttribute('aria-pressed',uhd);
+ $('#variant').textContent=cpu||uhd?'':'自定义 / Custom';
+ $('#base').disabled=working||!available(defaults(false));
+ $('#mix').disabled=working||!available(defaults(true));
+ $('#save').disabled=working||!!current;
+ $('#restore').disabled=working||!localStorage.caseRoute;
+}
 function visibleProfile(){
  if(current)return current.profile;
  const profile={...info.profile};
@@ -33,8 +53,10 @@ function topology(job){
   if(job.phase.startsWith('加载'))active.add(job.phase.split(' · ')[1]);
  }
  const dirty=Object.keys(draft).some(k=>draft[k]!==frozen[k]);
+ presetStatus(frozen);
  $('#flowMode').textContent=job?`${job.status==='running'?'运行中 · 冻结配置 / Frozen':'历史结果 / History'} · ${job.id.slice(0,6)}${dirty?' · 草稿不同 / Draft differs':''}`:'编排草稿 / Draft';
  $('#draft').hidden=!job||job.status==='running';
+ $('#copy').hidden=$('#draft').hidden;
  $('#live').textContent=job?`${states[job.status]} / ${job.status} · ${job.phase} ${dirty?'· 新配置待应用 / Pending':''}`:'待应用 / Pending';
  $('#topology').replaceChildren(...Object.entries({CPU:'CPU · i7-13700',UHD770:'iGPU · UHD 770',B70:'dGPU · Arc Pro B70'}).map(([device,name])=>{
   const box=el('div','','chip'),groups=new Map();box.append(el('h3',name));
@@ -56,54 +78,102 @@ function topology(job){
  }));
 }
 function describe(){
- $('#save').textContent='保存自定义 / Save';
+ $('#save').textContent='保存 / Save';
  if(current?.status==='running'){topology(current);return}
- for(const n of document.querySelectorAll('.probeResult'))n.textContent='';
  $('#runPanel').hidden=true;
  $('#summary').textContent='';$('#rows').replaceChildren();$('output').textContent='';
  current=null;$('#export').disabled=true;$('#history').selectedIndex=-1;
  flow(online);flow(offline);details(online);topology(null);
 }
 function preset(saved,hybrid=false){
- const values=Object.entries(info.choices).map(([k,v])=>[k,saved?saved[k]:v[hybrid?v.length-1:0]]);
- if(values.some(([k,d])=>!info.options[k][d]))return error(Error('保存的设备不可用'));
- for(const [k,d] of values){
-  const m=$('#m-'+k);m.value=modelName(info.options[k][d].profile);m.fill();$('#r-'+k).value=d;
- }
+ const next=saved||defaults(hybrid);
+ if(!available(next)){error(Error('配置不可用，请刷新模型 / Unavailable'));return false}
+ draftRoute=Object.fromEntries(Object.keys(info.options).map(k=>[k,next[k]]));
  describe();
+ return true;
 }
 function routes(saved){
- $('#routes').replaceChildren();
  $('#inventory').replaceChildren(...Object.entries(info.inventory).map(([name,state])=>el('div',`${name} · ${state}`)));
  $('#preset').textContent=`模型清单 / Inventory · ${Object.keys(info.inventory).length} · 展开查看状态与原因`;
- for(const k of [...offline,...online].filter(k=>k in info.options)){
-  const entries=Object.entries(info.options[k]),row=el('div','','task'),m=el('select',''),s=el('select','');
-  m.id='m-'+k;s.id='r-'+k;m.ariaLabel=labels[k]+' Model';s.ariaLabel=labels[k]+' Engine';
-  for(const title of new Set(entries.map(([,v])=>modelName(v.profile))))m.add(new Option(title,title));
-  m.fill=()=>{
+ $('#policy').textContent=mode==='external'?'预设：外围模型 OVMS · 规划 / 检索词 / 回答共用 B70 大模型 · 工具 CPU':
+  '规则规划与回答 / Rules · 工具 CPU';
+ $('#base').onclick=()=>preset();$('#mix').onclick=()=>preset(null,true);
+ $('#save').onclick=()=>{localStorage.caseRoute=JSON.stringify(route());$('#restore').disabled=false;$('#save').textContent='已保存 / Saved'};
+ $('#restore').onclick=()=>preset(JSON.parse(localStorage.caseRoute));
+ draftRoute=saved||defaults(false);
+ describe();
+ if(!available(draftRoute))error(Error('部分节点未就绪，请重新选择 / Check model availability'));
+}
+const tools={
+ parse:'读取 UTF-8 文本与 PDF 文本层。无文本页转 OCR。',ocr:'CPU 负责图像预处理和拼接。请分别配置检测与识别。',
+ chunk:'按段切分，每块最多 400 字，相邻长块重叠 40 字。',index:'在 CPU 上构建归一化向量索引。',
+ save:'在当前会话隔离目录写入索引和元数据。',calendar:'按规划日期执行一次只读日程查询。',
+ recall:'从当前索引召回至多 10 个候选。'
+};
+function panel(){
+ const k=panelKey,p=visibleProfile()[k],model=isModel(k);
+ $('#editorTitle').textContent=labels[k];
+ $('#editorInfo').textContent=`${p[0]} · ${p[1]}\n${p[4]} · ${p[5]}\n`+
+  (model?`参数 ${p[2]} · ${p[3]} GB`:`固定工具 / Fixed · ${tools[k]||'规则处理'}`);
+ $('#nodeSettings').hidden=!model||!!current;
+ $('#panelCopy').hidden=!current||working;
+ $('#panelStop').hidden=current?.status!=='running';
+ $('#nodeResult').textContent='';
+ if(current){
+  const row=current.offline&&offline.includes(k)?current.offline:current.rows[selected]||current.rows.at(-1);
+  const n=row?.nodes[k];
+  $('#nodeResult').textContent=current.kind==='probe'&&current.options.role===k?
+   `${states[current.status]} · ${current.phase}\n${$('#summary').textContent}\n${current.problem||row?.error||''}`:
+   `只读 / Read only · ${states[current.status]}\n${n?`${states[n.state]} · ${val(n.ms)} ms`:current.phase}`;
+ }
+}
+function openNode(k){
+ panelKey=k;
+ const editor=$('#editor'),m=$('#model'),s=$('#engine');
+ $('#nodeError').textContent='';
+ if(!current&&isModel(k)){
+  const entries=Object.entries(info.options[k]);
+  m.replaceChildren(...Array.from(new Set(entries.map(([,v])=>modelName(v.profile))),name=>new Option(name,name)));
+  const fill=()=>{
    s.replaceChildren();
    for(const [id,v] of entries.filter(([,v])=>modelName(v.profile)===m.value)){
-    const opt=new Option(`${v.profile[4]} · ${v.device} · ${{ready:'就绪 Ready',start:'可启动 Load',missing:'离线 Offline'}[v.state]}`,id);
+    const opt=new Option(`${v.profile[4]} · ${v.device==='UHD770'?'iGPU UHD 770':v.device} · ${{ready:'就绪',start:'可启动',missing:'未部署'}[v.state]}`,id);
     opt.disabled=v.state==='missing';s.add(opt);
    }
   };
-  m.fill();m.onchange=()=>{m.fill();describe()};s.onchange=describe;
-  row.append(el('span',labels[k]),m,s);
-  if(entries[0][1].model){
-   const b=el('button','快测 Test','run'),result=el('small','','probeResult');
-   const actions=el('div','','actions'),minute=el('button','基准 60s','run');
-   minute.id='minute-'+k;minute.onclick=()=>start('probe',k,true);
-   b.id='test-'+k;result.id='result-'+k;b.onclick=()=>start('probe',k);
-   actions.append(b,minute);row.append(actions,result);
-  }else row.append(el('span','工具 / Tool'));
-  $('#routes').append(row);
+  const apply=()=>{
+   if(!s.value||s.selectedOptions[0].disabled){
+    $('#nodeError').textContent='该组合不可用 / Unavailable';
+    $('#quick').disabled=$('#minute').disabled=true;return;
+   }
+   draftRoute[k]=s.value;
+   $('#nodeError').textContent='';
+   $('#quick').disabled=$('#minute').disabled=working;
+   describe();panel();
+  };
+  m.value=modelName(visibleProfile()[k]);fill();s.value=draftRoute[k];
+  m.onchange=()=>{
+   const device=info.options[k][s.value]?.device;fill();
+   const same=[...s.options].find(o=>!o.disabled&&info.options[k][o.value].device===device);
+   if(same)s.value=same.value;
+   apply();
+  };
+  s.onchange=apply;
+  $('#constraint').textContent=['doc','query_embedding'].includes(k)?'文档与查询模型、精度须一致。':
+   entries.length===1?'仅此部署可用 / Single backend':'选择立即写入草稿 / Applied to draft';
  }
- $('#base').onclick=()=>preset();$('#mix').onclick=()=>preset(null,true);
- $('#mix').disabled=!Object.values(info.choices).some(v=>v.includes('UHD770'));
- $('#save').onclick=()=>{localStorage.caseRoute=JSON.stringify(route());$('#restore').disabled=false;$('#save').textContent='已保存 / Saved'};
- $('#restore').disabled=!localStorage.caseRoute;
- $('#restore').onclick=()=>preset(JSON.parse(localStorage.caseRoute));
- preset(saved);
+ panel();
+ if(!editor.open)editor.showModal();
+}
+function setupEditor(){
+ const editor=$('#editor');
+ $('#closeEditor').onclick=()=>editor.close();
+ editor.onclose=()=>{document.querySelector(`[data-stage="${panelKey}"]`)?.focus({preventScroll:true});panelKey=null};
+ $('#copy').onclick=()=>preset(current.route);
+ $('#panelCopy').onclick=()=>{if(preset(current.route))openNode(panelKey)};
+ $('#quick').onclick=()=>start('probe',panelKey);
+ $('#minute').onclick=()=>start('probe',panelKey,true);
+ $('#panelStop').onclick=()=>$('#stop').click();
 }
 function indexes(items,chosen){
  const s=$('#index'),previous=chosen||s.value||'sample';
@@ -124,6 +194,9 @@ function flow(list,nodes={},reuse=false){
   if(state==='done'||text)done++;
   else if(state==='skipped')skip++;
   node.dataset.stage=k;
+  node.tabIndex=0;node.setAttribute('role','button');node.setAttribute('aria-haspopup','dialog');
+  node.onclick=()=>openNode(k);
+  node.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openNode(k)}};
   const [name,precision,,,engine,hardware]=profile[k];
   const device={'Intel Core i7-13700 CPU':'CPU','Intel UHD 770':'iGPU UHD 770','Intel Arc Pro B70':'B70'}[hardware]||hardware;
   const runtime=engine.replace(/ \d+\.\d+\.\d+(\.\d+)?$/,'');
@@ -133,6 +206,7 @@ function flow(list,nodes={},reuse=false){
   meta.append(el('span',runtime),el('b',device));
   node.append(el('strong',cn),el('small',en),meta,el('em',text?'文本 · Text':`${states[state]} ${state}`));
   if(n?.ms!=null)node.lastChild.append(el('br',''),`${+n.ms.toFixed(2)} ms`);
+  node.append(el('span',!isModel(k)?'ⓘ 说明':current?'查看 / View':'✎ 配置','nodeAction'));
   if(i<7){
    const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
    svg.setAttribute('viewBox','0 0 20 12');svg.setAttribute('aria-hidden','true');
@@ -142,7 +216,9 @@ function flow(list,nodes={},reuse=false){
   }
   return node;
  });
- $(net?'#online':'#offline').replaceChildren(...cards);
+ const root=$(net?'#online':'#offline'),focused=document.activeElement.dataset.stage;
+ root.replaceChildren(...cards);
+ if(focused)root.querySelector(`[data-stage="${focused}"]`)?.focus({preventScroll:true});
  $(net?'#onProgress':'#offProgress').textContent=reuse?'复用索引 / Reused':`${done} 完成 · ${skip} 跳过 / 8`+
   (net&&nodes.ttft?.ms!=null?` · TTFT ${nodes.ttft.ms} ms`:'');
 }
@@ -159,8 +235,10 @@ function details(list,row){
  }));
 }
 function busy(active){
+ working=active;
  for(const b of document.querySelectorAll('.run,#history'))b.disabled=active;
  $('#stop').disabled=!active;$('#export').disabled=active||!current;
+ if(info){presetStatus(current?.route||draftRoute);if(panelKey)panel()}
 }
 function render(job){
  current=job;
@@ -183,7 +261,6 @@ function render(job){
    $('#minuteStats').textContent=`${desc}\n${stats} · 尾时 ${s.tail_s} s`;
    $('progress').value=Math.min(60,s.seconds);
   }
-  if(route()[o.role]===job.route[o.role])$('#result-'+o.role).textContent=`${states[status]} · ${desc} · ${stats}`;
  }
  $('#summary').textContent+='\n'+Object.entries(job.setup_ms).filter(([k])=>k!==o.role).map(([k,t])=>`${k==='preflight'?'服务检查 Preflight':'加载 Load '+labels[k]} ${t} ms`).join(' · ');
  $('output').textContent=row?.answer||job.problem||row?.error||'';
@@ -198,6 +275,7 @@ function render(job){
  if(job.kind==='probe')details(Object.keys(row?.nodes||{}),row);
  else if(job.offline&&!row)details(offline,job.offline);
  else details(build?offline:online,row);
+ if(panelKey)panel();
 }
 async function watch(id,fresh=false){
  busy(true);selected=-1;
@@ -220,7 +298,11 @@ function encoded(file){
  });
 }
 async function start(kind,role,timed=false){
+ if(current&&Object.keys(current.route).some(k=>current.route[k]!==draftRoute[k])){
+  error(Error('请先返回草稿或复制历史配置 / Select a draft first'));return;
+ }
  busy(true);$('#stop').disabled=true;$('#error').textContent='';
+ $('#nodeError').textContent='';
  try{
   const data={kind,route:route()};
   if(timed){
@@ -243,13 +325,13 @@ async function start(kind,role,timed=false){
    data.authorized=true;data.files=await Promise.all(files.map(async f=>({name:f.name,data:await encoded(f)})));
   }
   const {id}=await post('start',data);
-  if(timed||kind==='build')$('#overview').scrollIntoView();
+  if(kind==='build')$('#overview').scrollIntoView();
   await watch(id,true);
  }catch(e){error(e);busy(false)}
 }
 async function init(){
  $('nav').hidden=!report;busy(true);info=await post('session');token=sessionStorage.workspace=info.token;
- routes();indexes(info.indexes);
+ setupEditor();routes();indexes(info.indexes);
  $('#draft').onclick=describe;
  $('#pipeline').onclick=()=>start('pipeline');
  $('#refresh').onclick=async()=>{
