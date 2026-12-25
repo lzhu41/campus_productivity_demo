@@ -309,7 +309,37 @@ function endpointView(){
  text($('#serviceHint'),[blocked,unavailable===blocked?'':unavailable,duration||'计时范围 1–300 s'].filter(Boolean).join(' · '));
  window.renderDeployment?.(s,working||!fresh||s.busy);
 }
+// Toggle filters above the table. Choices within a row widen it, rows narrow each other.
+const facets={kind:['类型',s=>groupName(s).split(' ')[0]],
+ engine:['引擎',s=>s.framework.replace('OpenVINO ','').split(' ')[0]],
+ precision:['精度',s=>s.precision.split(' ')[0]]};
+const chosen=Object.fromEntries(Object.keys(facets).map(k=>[k,new Set()]));
+const filtered=s=>Object.entries(facets).every(([key,[,of]])=>!chosen[key].size||chosen[key].has(of(s)));
+function filterView(){
+ const root=$('#filters'),options=Object.fromEntries(Object.entries(facets).map(([key,[,of]])=>[key,[...new Set(services.map(of))]]));
+ // A choice that no longer exists must not hide everything.
+ for(const [key,set] of Object.entries(chosen))for(const value of set)if(services.length&&!options[key].includes(value))set.delete(value);
+ const signature=JSON.stringify(options);
+ if(root.dataset.options!==signature){
+  root.dataset.options=signature;
+  root.replaceChildren(...Object.entries(facets).map(([key,[title]])=>{
+   const group=el('div');group.append(el('small',title));
+   for(const value of options[key]){
+    const b=el('button',value);b.dataset.facet=key;b.dataset.value=value;
+    b.onclick=()=>{chosen[key].delete(value)||chosen[key].add(value);serviceView()};
+    group.append(b);
+   }
+   return group;
+  }));
+  const clear=el('button','清除筛选 / Clear','clear');
+  clear.onclick=()=>{Object.values(chosen).forEach(set=>set.clear());serviceView()};
+  root.append(clear);
+ }
+ for(const b of root.querySelectorAll('[data-facet]'))b.setAttribute('aria-pressed',chosen[b.dataset.facet].has(b.dataset.value));
+ root.querySelector('.clear').hidden=!Object.values(chosen).some(set=>set.size);
+}
 function serviceView(){
+ filterView();
  const n=k=>services.filter(s=>s.state===k).length;
  $('#serviceCounts').textContent=fresh?`${n('online')}/${services.length} 在线 · ${n('loading')} 加载中 · ${n('fault')} 故障 · ${clock(serviceTime)}`:'状态不可用 / Stale';
  const root=$('#serviceList'),scroll=root.scrollTop;
@@ -322,7 +352,7 @@ function serviceView(){
  }
  const groups=new Map();let count=0;
  for(const s of services){
-  if(filter&&filter!==s.state)continue;
+  if(filter&&filter!==s.state||!filtered(s))continue;
   const words=[s.id,s.name,s.url,s.choice,s.model,s.precision,s.framework,s.device,...s.roles,...s.roles.map(k=>labels[k])];
   if(!words.join(' ').toLowerCase().includes(query))continue;
   count++;

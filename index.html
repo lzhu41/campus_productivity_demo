@@ -128,6 +128,10 @@ main>header,#services{grid-column:1/-1;margin:0}
 #deployed .model{display:block;text-align:left;padding:5px 9px;min-width:0;min-height:0}
 #deployed .model[aria-pressed=true]{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
 #deployed .model strong,#deployed .model small{display:block;overflow-wrap:anywhere}#deployed .model strong{font-size:12px;font-weight:600}#deployed .model small{font-size:11px}
+#filters{display:flex;flex-wrap:wrap;gap:4px 16px;margin:6px 0 8px}
+#filters>div{display:flex;flex-wrap:wrap;align-items:center;gap:4px}#filters small{margin-right:2px}
+#filters button{font-size:12px;padding:2px 9px;min-height:26px}
+#filters button[aria-pressed=true]{background:var(--tint);color:var(--accent);border-color:var(--accent)}
 /* A square marks which model; round dots are for the running state. */
 #deployed .model strong::before,.svcModel span::before{content:"";display:inline-block;width:9px;height:9px;margin-right:6px;border-radius:2px;background:var(--model)}
 #deployed .model[data-state=loading]{border-style:dashed}#deployed .model[data-state=fault]{border-color:var(--alert)}
@@ -200,6 +204,7 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <div class="toolbar"><input type="search" id="serviceSearch" placeholder="搜索模型、角色、设备 / Search" aria-label="搜索服务 / Search services">
 <select id="serviceFilter" aria-label="状态 / Status"><option value="">全部状态 / All</option><option value="online">在线 / Online</option><option value="stopped">已停止 / Stopped</option><option value="loading">加载中 / Loading</option><option value="fault">故障 / Fault</option></select>
 <span id="serviceMatches"></span></div>
+<div id="filters" aria-label="筛选 / Filters"></div>
 <div class="svcRow svcHead" aria-hidden="true"><div>模型 · 精度 · 引擎</div><div>CPU</div><div data-site="igpu">UHD 770</div><div data-site="third">B70</div></div>
 <div id="serviceList" aria-label="模型服务 / Model services"></div></div>
 <div id="endpoint" hidden>
