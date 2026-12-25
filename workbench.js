@@ -768,7 +768,10 @@ function allocation(s){
  return share==null?'':`GPU_mem_util ${num(share*100)}%`;
 }
 // Weight files of a model, and what its running service holds. N/A rather than a guess.
-function weightText(s){return s.size_gb==null?'权重 N/A':`权重 ${num(s.size_gb)}\u00a0GB`}
+function weightText(s){
+ const g=s.size_gb;
+ return g==null?'权重 N/A':g<.01?`权重 ${num(g*1000)}\u00a0MB`:`权重 ${num(g)}\u00a0GB`;
+}
 function memoryText(s){
  if(!['online','loading'].includes(s.state)||(s.id==='B70/vLLM'&&site.llm_remote))return '';
  const gb=v=>v==null?'N/A':`${num(v)}\u00a0GB`,m=s.memory||{};

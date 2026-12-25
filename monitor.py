@@ -169,11 +169,12 @@ def process_memory(pids, group=None, root=Path("/proc")):
     """System and video memory held by these processes in GB; None for what cannot be read.
 
     `group` is (anonymous, shared, swapped) bytes counted once for the whole group.
-    Reclaimable file cache is left out; swapped pages are reported on their own.
+    File pages count as far as the processes have them mapped (their proportional share), which
+    is where weight files show; other file cache is left out. Swapped pages are reported apart.
     """
     unit = dict(KiB=1024, MiB=1048576, GiB=1073741824)
     size = lambda text: int(text.split()[0])*unit.get((text.split()+[""])[1], 1)
-    anon = shared = swapped = 0
+    anon = shared = swapped = mapped = 0
     clients, seen, complete = {}, False, True
     for pid in pids:
         folder = root/str(pid)
@@ -182,6 +183,8 @@ def process_memory(pids, group=None, root=Path("/proc")):
             anon += size(status.get("RssAnon", "0 KiB").replace("kB", "KiB"))
             shared += size(status.get("RssShmem", "0 KiB").replace("kB", "KiB"))
             swapped += size(status.get("VmSwap", "0 KiB").replace("kB", "KiB"))
+            rollup = dict(line.split(":", 1) for line in (folder/"smaps_rollup").read_text().splitlines()[1:])
+            mapped += size(rollup.get("Pss_File", "0 KiB").replace("kB", "KiB"))
             seen = True
             entries = list((folder/"fdinfo").iterdir())
         except (OSError, ValueError):
@@ -203,7 +206,7 @@ def process_memory(pids, group=None, root=Path("/proc")):
         return dict(host_gb=None, vram_gb=None, swap_gb=None)
     # An integrated GPU's buffers are system memory. i915 charges them to the group's shared
     # pages; xe charges them to no group, so only the driver's own count has them.
-    host = anon+max(shared, total("drm-total-system", "drm-total-gtt", "drm-total-stolen"))
+    host = anon+mapped+max(shared, total("drm-total-system", "drm-total-gtt", "drm-total-stolen"))
     return dict(host_gb=round(host/1e9, 3), swap_gb=round(swapped/1e9, 3),
                 vram_gb=round(total("drm-total-vram")/1e9, 3) if complete else None)
 
