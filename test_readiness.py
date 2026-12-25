@@ -105,6 +105,11 @@ class HttpWorkflowTests(unittest.TestCase):
 
             try:
                 token = call("session")["token"]
+                srv.samples = Path(root)/"host.jsonl"
+                self.assertTrue(call("sampling", {"paused": True}, token)["paused"])
+                self.assertTrue(srv.samples.with_suffix(".paused").exists())
+                self.assertFalse(call("sampling", {"paused": False}, token)["paused"])
+                self.assertFalse(srv.samples.with_suffix(".paused").exists())
                 other = call("session")["token"]
                 route = srv.catalog.baseline
                 plan = dict(route=route, kind="build", modality="sample", index=None)

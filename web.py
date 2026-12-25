@@ -554,7 +554,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.operator and not local_request(self.headers, True):
             return self.respond(403, error="仅允许同源 SSH 操作 / Local same-origin requests only")
         if self.path not in ("/session", "/service", "/deployment", "/preview", "/trial", "/prepare", "/start", "/poll",
-                             "/stop", "/refresh", "/export"):
+                             "/stop", "/refresh", "/export", "/sampling"):
             return self.send(404)
         if self.headers.get_content_type() != "application/json":
             return self.send(415)
