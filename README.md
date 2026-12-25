@@ -195,4 +195,5 @@ Linux `/proc/stat` 差分计算逻辑线程占用，SMT 兄弟平均为物理核
 - `provision.py` 在目标机器的 `~/campus_demo` 下部署代码、模型（经 cifa 从 P1 复制）、虚拟环境和三个用户单元，并在 cifa 上建立 `campus-<id>-web` / `-llm` 隧道。可重复执行。
 - 目标机器需要：Intel 核显、docker 权限、python3-venv、约 9 GB 磁盘。部署会执行 `loginctl enable-linger`。
 - P1 以外的平台没有独显，回答步骤通过隧道调用 P1 的 B70（`site.json` 中 `llm_remote`）。
+- 目标机上有 OpenVINO 格式的 35B 时，可用 `provision.py --llm-dir DIR` 让本机核显经 OVMS 提供回答模型（硬链接到 `models/uhd/llm`，不改原目录；重新部署会沿用）。358H 已如此部署。
 - 页面没有登录验证。新平台必须给出正确的 SSH 密码，密码不落盘。
