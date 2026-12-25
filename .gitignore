@@ -70,3 +70,8 @@
 !/update.py
 !/ctl.py
 !/test_release.py
+!/library.py
+!/library.js
+!/test_library.py
+!/samples/library/
+!/samples/library/**

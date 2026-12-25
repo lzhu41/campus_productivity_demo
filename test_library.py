@@ -1,0 +1,206 @@
+import asyncio
+import importlib.util
+import json
+import shutil
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from unittest import mock
+
+import library
+from ingest import InputError
+
+VISION = bool(importlib.util.find_spec("cv2") and importlib.util.find_spec("numpy"))
+POPPLER = bool(shutil.which("prlimit") and shutil.which("pdfimages"))
+SIGNATURE = dict(det="d", rec="r", doc="e", image="s")
+
+
+def vector(text):
+    """Deterministic stand-in: one axis per keyword."""
+    return [float(word in text) for word in ("护目镜", "图书馆", "自行车")] + [0.1]
+
+
+class Images:
+    async def infer(self, texts, images):
+        return {"text": [[1.0, 0.0] for _ in texts], "image": [[0.6, 0.8] for _ in images]}
+
+
+class Api:
+    config = {"ocr": {}}
+
+    def __init__(self):
+        self.native = {"siglip": Images()}
+        self.embedded = 0
+
+    async def embed(self, role, texts):
+        self.embedded += len(texts)
+        return [vector(t) for t in texts]
+
+
+class Folders(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name).resolve()
+        self.data = self.root/"datasets"
+        (self.data/"a"/"deep").mkdir(parents=True)
+        (self.data/"b").mkdir()
+        (self.data/"a"/"one.md").write_text("进入实验室必须佩戴护目镜", "utf-8")
+        (self.data/"a"/"deep"/"two.txt").write_text("图书馆开放时间", "utf-8")
+        (self.data/"b"/"three.md").write_text("自行车停在车棚", "utf-8")
+        (self.data/"b"/"slides.pptx").write_bytes(b"x")
+        (self.data/"b"/"empty.txt").write_bytes(b"")
+        (self.data/".hidden").mkdir()
+        (self.data/".hidden"/"no.txt").write_text("secret", "utf-8")
+
+    def test_listing_and_selection(self):
+        rows = {r["id"]: r for r in library.folders(self.data)}
+        self.assertEqual(rows["datasets"]["text"], 4)
+        self.assertEqual(rows["datasets/a"]["text"], 2)
+        self.assertEqual(rows["datasets/b"]["other"], 1)
+        self.assertNotIn("datasets/.hidden", rows)
+        files, skipped = library.scan(self.data, ["datasets/a", "datasets/b", "datasets/a/deep"])
+        self.assertEqual(len(files), 3)
+        self.assertEqual({r["file"] for r in skipped}, {"datasets/b/slides.pptx", "datasets/b/empty.txt"})
+
+    def test_only_listed_folders_can_be_named(self):
+        for bad in ("/etc", "datasets/../..", "datasets/.hidden", "datasets//a", "other", 1, "datasets\\a"):
+            with self.subTest(bad=bad), self.assertRaises(InputError):
+                library.resolve(self.data, bad)
+        for bad in ("..", "a/b", ".", "", "x.", "a"*41, None):
+            with self.subTest(bad=bad), self.assertRaises(InputError):
+                library.Library(self.root, bad)
+
+
+@unittest.skipUnless(importlib.util.find_spec("numpy"), "numpy required")
+class Build(Folders):
+    def build(self, api, dirs=("datasets",), signature=SIGNATURE, cancel=None, progress=None):
+        files, skipped = library.scan(self.data, list(dirs))
+        target = library.Library(self.root/"libraries", "demo")
+        progress = {} if progress is None else progress
+
+        async def healthy():
+            pass
+        status = asyncio.run(target.build(files, skipped, list(dirs), signature, api, "siglip",
+                                          progress, cancel or threading.Event(), healthy))
+        return status, target, progress
+
+    def test_incremental_search_and_delete(self):
+        api = Api()
+        status, target, progress = self.build(api)
+        self.assertEqual((status, progress["done"], progress["chunks"], progress["reused"]), ("done", 3, 3, 0))
+        chunks, matrix, pictures, images = target.load()
+        best = library.nearest(chunks, matrix, vector("图书馆"), 2)[0]
+        self.assertEqual(best["file"], "datasets/a/deep/two.txt")
+        self.assertEqual((pictures, images), ([], None))
+        with self.assertRaises(InputError):
+            library.nearest(chunks, matrix, [1.0, 0.0], 1)
+
+        api = Api()
+        (self.data/"b"/"three.md").write_text("自行车停在南侧车棚", "utf-8")
+        (self.data/"a"/"one.md").unlink()
+        status, target, progress = self.build(api)
+        self.assertEqual((progress["total"], progress["reused"], api.embedded), (2, 1, 1))
+        self.assertEqual(len(list((target.path/"cache").glob("*.json"))), 2)
+
+        api = Api()
+        self.build(api, signature=dict(SIGNATURE, doc="other"))
+        self.assertEqual(api.embedded, 2)
+        rows = library.libraries(self.root/"libraries")
+        self.assertEqual((rows[0]["name"], rows[0]["files"], rows[0]["complete"]), ("demo", 2, True))
+        library.delete(self.root/"libraries", "demo")
+        self.assertEqual(library.libraries(self.root/"libraries"), [])
+
+    def test_bad_file_is_listed_and_cancel_keeps_progress(self):
+        (self.data/"a"/"bad.txt").write_bytes(b"\xff\xfe\x00")
+        status, _, progress = self.build(Api())
+        self.assertEqual((status, [r["file"] for r in progress["failed"]]), ("done", ["datasets/a/bad.txt"]))
+
+        library.delete(self.root/"libraries", "demo")
+        cancel = threading.Event()
+
+        class Stop(Api):
+            async def embed(self, role, texts):
+                cancel.set()
+                return await super().embed(role, texts)
+        status, target, progress = self.build(Stop(), cancel=cancel)
+        self.assertEqual(status, "stopped")
+        self.assertFalse(target.manifest()["complete"])
+        status, _, progress = self.build(Api())
+        self.assertEqual((status, progress["reused"]), ("done", len(target.manifest()["files"])-2))
+
+    @unittest.skipUnless(VISION, "OpenCV required")
+    def test_pictures_go_to_ocr_and_to_the_picture_index(self):
+        import cv2
+        import numpy as np
+        cv2.imwrite(str(self.data/"b"/"photo.png"), np.full((300, 400, 3), 128, np.uint8))
+        with mock.patch("library.read_text", return_value="T\n图书馆借书须知\n-"):
+            status, target, progress = self.build(Api(), ["datasets/b"])
+        self.assertEqual((progress["images"], progress["chunks"]), (1, 2))
+        self.assertIn("图书馆借书须知", [c["text"] for c in target.load()[0]])
+        _, _, pictures, images = target.load()
+        hit = library.nearest(pictures, images, [0.6, 0.8], 1)[0]
+        self.assertEqual((hit["file"], hit["origin"], hit["score"]), ("datasets/b/photo.png", "file", 1.0))
+        self.assertTrue(library.thumbnail(self.root/"libraries", "demo", hit["thumb"]).startswith(b"\xff\xd8"))
+        self.assertIsNone(library.thumbnail(self.root/"libraries", "demo", "../manifest"))
+
+    @unittest.skipUnless(VISION and POPPLER, "Poppler and OpenCV required")
+    def test_sample_pdfs_split_into_text_scans_and_figures(self):
+        work = self.root/"work"
+        work.mkdir()
+        with mock.patch("library.read_text", return_value=""):
+            texts, pictures = library.extract(library.SAMPLES.resolve()/"campus-transport.pdf", work,
+                                              {}, lambda: None, self.fail)
+            self.assertEqual([page for page, _ in texts], [1, 2])
+            self.assertEqual([(page, origin) for page, origin, _ in pictures], [(1, "figure")])
+            texts, pictures = library.extract(library.SAMPLES.resolve()/"equipment-scan.pdf", work,
+                                              {}, lambda: None, self.fail)
+            self.assertEqual((texts, [origin for _, origin, _ in pictures]), ([], ["scan"]))
+
+
+class Routes(unittest.TestCase):
+    def test_get_and_post(self):
+        import web
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            with ThreadingHTTPServer(("127.0.0.1", 0), web.Handler) as server:
+                from workbench import Workbench
+                server.desk = Workbench(root/"private"/"workspaces", 1)
+                server.libraries, server.datasets = root/"private"/"libraries", root/"datasets"
+                server.builder, server.library_js, server.mode = library.Builder(), b"//", "demo"
+                threading.Thread(target=server.serve_forever, daemon=True).start()
+                base = f"http://127.0.0.1:{server.server_address[1]}"
+                opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                token, _ = server.desk.session(None, True)
+
+                def call(path, data=None, page=True):
+                    headers = {"Content-Type": "application/json", "X-Workspace": token}
+                    if page:
+                        headers["X-Campus-UI"] = "1"
+                    body = None if data is None else json.dumps(data).encode()
+                    try:
+                        with opener.open(urllib.request.Request(base+path, body, headers), timeout=5) as r:
+                            return r.status, r.read()
+                    except urllib.error.HTTPError as exc:
+                        return exc.code, exc.read()
+                try:
+                    status, body = call("/library")
+                    self.assertEqual((status, json.loads(body)["job"]["status"]), (200, "idle"))
+                    self.assertEqual(call("/library.js")[0], 200)
+                    self.assertEqual(call("/library/job")[0], 200)
+                    self.assertEqual(call("/library/thumb/demo/0123456789abcdef-0")[0], 404)
+                    self.assertEqual(call("/library", {"action": "cancel"}, page=False)[0], 403)
+                    self.assertEqual(call("/library", {"action": "cancel"})[0], 200)
+                    self.assertEqual(call("/library", {"action": "delete", "name": "nothing"})[0], 400)
+                    self.assertEqual(call("/library", {"action": "build", "name": "../x"})[0], 400)
+                    self.assertTrue(server.desk.slot.acquire(blocking=False), "slot released after an error")
+                finally:
+                    server.shutdown()
+
+
+if __name__ == "__main__":
+    unittest.main()

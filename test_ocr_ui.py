@@ -37,6 +37,7 @@ class OcrUi(unittest.TestCase):
             page.route("http://fixture/", lambda r: r.fulfill(content_type="text/html", body=html))
             page.route("**/workbench.js", lambda r: r.fulfill(path="workbench.js"))
             page.route("**/deployment.js", lambda r: r.fulfill(path="deployment.js"))
+            page.route("**/library.js", lambda r: r.fulfill(content_type="text/javascript", body=""))
             page.route("**/session", lambda r: r.fulfill(json=session))
             page.route("**/topology", lambda r: r.fulfill(json=dict(total=4, p=4, e=0, cores=[])))
             page.route("**/services", lambda r: r.fulfill(json=dict(
@@ -96,6 +97,7 @@ class OcrUi(unittest.TestCase):
             page.route("http://fixture/", lambda r: r.fulfill(content_type="text/html", body=html))
             page.route("**/workbench.js", lambda r: r.fulfill(path="workbench.js"))
             page.route("**/deployment.js", lambda r: r.fulfill(content_type="text/javascript", body=""))
+            page.route("**/library.js", lambda r: r.fulfill(content_type="text/javascript", body=""))
             page.route("**/session", lambda r: r.fulfill(json=session))
             page.route("**/services", lambda r: r.fulfill(json=dict(
                 services=services, operator=False, observed_at=1700000000000)))

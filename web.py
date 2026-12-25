@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from services import Demo, External, Extractive
 from ingest import InputError
+import library
 import metrics_export
 import resources
 import site_info
@@ -152,6 +153,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, self.server.javascript, "text/javascript")
         if self.path == "/deployment.js":
             return self.send(200, self.server.deployment_js, "text/javascript")
+        if self.path == "/library.js":
+            return self.send(200, self.server.library_js, "text/javascript")
         if self.path == "/topology":
             from affinity import topology
             try:
@@ -172,6 +175,19 @@ class Handler(BaseHTTPRequestHandler):
                 mime = {".wav": "audio/wav", ".png": "image/png"}.get(testdata.SUFFIX[folder], "text/plain")
                 return self.send(200, testdata.path(role, name).read_bytes(), mime)
             return self.send(404)
+        if self.path == "/library":
+            srv = self.server
+            return self.respond(200, folders=library.folders(srv.datasets), datasets=str(srv.datasets),
+                                libraries=library.libraries(srv.libraries), job=srv.builder.view())
+        if self.path == "/library/job":
+            return self.respond(200, job=self.server.builder.view())
+        if self.path.startswith("/library/thumb/"):
+            name, _, ident = self.path.removeprefix("/library/thumb/").partition("/")
+            try:
+                data = library.thumbnail(self.server.libraries, unquote(name), ident)
+            except InputError:
+                data = None
+            return self.send(200, data, "image/jpeg") if data else self.send(404)
         if self.path == "/results":
             return self.respond(200, now=int(time.time()*1000), rows=load_results(self.server.desk.results, 200))
         if self.path == "/results.csv":
@@ -298,6 +314,8 @@ class Handler(BaseHTTPRequestHandler):
                 flag = pause_flag(srv.samples)
                 flag.touch() if data["paused"] else flag.unlink(missing_ok=True)
             return self.respond(200, paused=data["paused"])
+        if self.path == "/library":
+            return self.library_action(data)
         if self.path == "/service":
             return self.service_action(session, data)
         if self.path == "/deployment":
@@ -518,6 +536,148 @@ class Handler(BaseHTTPRequestHandler):
                 srv.health = None
             srv.desk.slot.release()
 
+    def library_services(self, data, keys):
+        """Route, metadata and observed services for a library call; image names the picture model."""
+        srv = self.server
+        catalog, services = srv.catalog, srv.services
+        if srv.mode == "demo":
+            raise InputError("演示模式没有资料库 / Not available in demo mode")
+        route, image = data.get("route"), data.get("image")
+        extra = catalog.extra.get(image) if isinstance(image, str) else None
+        if not extra or extra["key"] not in library.IMAGE_KINDS:
+            raise InputError("请选择图像向量模型 / Select an image model")
+        config, metadata = catalog.select(route, {})
+        metadata["image"] = extra["profile"]
+        ids = {key: image if key == "image" else services.resolve(key, route[key]) for key in keys}
+        if any(ident not in services.items for ident in ids.values()):
+            raise InputError("非模型服务 / Not a model endpoint")
+        observed = asyncio.run(services.observe(tuple(ids.values())))
+        online = {ident: inode for ident, (state, inode) in observed.items() if state == "online" and inode}
+        bound = dict(route, **{extra["key"]: image})
+        return services, config, metadata, ids, online, bound, extra["key"]
+
+    def library_action(self, data):
+        srv = self.server
+        desk = srv.desk
+        if self.headers.get("X-Campus-UI") != "1":
+            return self.respond(403, error="仅允许工作台页面 / Workbench page only")
+        action = data.get("action")
+        if action == "cancel":
+            srv.builder.cancel.set()
+            return self.respond(200, job=srv.builder.view())
+        if action == "delete":
+            if not desk.slot.acquire(blocking=False):
+                raise BlockingIOError
+            try:
+                library.delete(srv.libraries, data.get("name"))
+            finally:
+                desk.slot.release()
+            return self.respond(200, removed=data["name"])
+        if action == "build":
+            return self.library_build(data)
+        if action == "search":
+            return self.library_search(data)
+        raise InputError("无效操作 / Invalid action")
+
+    def library_build(self, data):
+        srv = self.server
+        desk = srv.desk
+        if not desk.slot.acquire(blocking=False):
+            raise BlockingIOError
+        transferred = False
+        try:
+            target = library.Library(srv.libraries, data.get("name"))
+            services, config, metadata, ids, instances, bound, kind = self.library_services(
+                data, ("det", "rec", "doc", "image"))
+            offline = sorted({ident for ident in ids.values() if ident not in instances})
+            if offline:
+                raise InputError("请先启动服务 / Start first: "+", ".join(offline))
+            files, skipped = library.scan(srv.datasets, data.get("dirs"))
+            signature = {key: " · ".join(metadata[key][:2]) for key in ids}
+            dirs = data["dirs"]
+            services.lease(tuple(instances))
+
+            def work(progress, cancel):
+                async def operation(api):
+                    services.bind(api, bound, instances)
+
+                    async def healthy():
+                        if not same_instances(await services.observe(tuple(instances)), instances):
+                            raise InputError("服务退出或更换，建库中止 / A service changed")
+
+                    return await target.build(files, skipped, dirs, signature, api, kind,
+                                              progress, cancel, healthy)
+                return asyncio.run(office(srv.mode, config, operation))
+
+            def finish():
+                services.release()
+                with srv.health_lock:
+                    srv.health = None
+                desk.slot.release()
+
+            srv.builder.start(target.name, work, finish)
+            transferred = True
+        finally:
+            if not transferred:
+                desk.slot.release()
+        return self.respond(202, job=srv.builder.view())
+
+    def library_search(self, data):
+        """Words search both indexes; a picture searches the picture index."""
+        srv = self.server
+        target = library.Library(srv.libraries, data.get("name"))
+        query, picture = data.get("query"), data.get("picture")
+        if picture is None:
+            if not isinstance(query, str) or not 0 < len(query.strip()) <= 200:
+                raise InputError("请输入 1–200 字 / Enter a query")
+            query, keys = query.strip(), ("query_embedding", "image")
+        else:
+            try:
+                picture = library.query_picture(base64.b64decode(picture, validate=True))
+            except (ValueError, TypeError):
+                raise InputError("图像无法解码 / Unreadable image") from None
+            keys = ("image",)
+        chunks, text_matrix, pictures, image_matrix = target.load()
+        services, config, metadata, ids, instances, bound, kind = self.library_services(data, keys)
+        built = target.manifest()["signature"]
+        notes, usable = [], {}
+        for key, ident in ids.items():
+            role = "doc" if key == "query_embedding" else key
+            label = "文本" if role == "doc" else "图像"
+            if ident not in instances:
+                notes.append(f"{label}检索未执行，服务未启动 / Service offline: {ident}")
+            elif " · ".join(metadata[key][:2]) != built[role]:
+                notes.append(f"{label}索引由 {built[role]} 生成，当前模型不同 / Model differs, rebuild")
+            else:
+                usable[key] = ident
+        if not usable:
+            raise InputError("；".join(notes))
+        for ident in usable.values():
+            if ident in srv.catalog.native:
+                services.last_use[ident] = time.monotonic()
+
+        async def operation(api):
+            services.bind(api, bound, {ident: instances[ident] for ident in usable.values()})
+            found, ms = dict(text=[], images=[]), {}
+            start = time.perf_counter()
+            if "query_embedding" in usable:
+                vector = (await api.embed("query", [query]))[0]
+                found["text"] = library.nearest(chunks, text_matrix, vector, library.TOP_TEXT)
+                ms["text"] = round((time.perf_counter()-start)*1000, 1)
+            if "image" in usable:
+                start = time.perf_counter()
+                reply = await api.native[kind].infer(*(([query], []) if picture is None else ([], [picture])))
+                vector = reply["text" if picture is None else "image"][0]
+                found["images"] = library.nearest(pictures, image_matrix, vector, library.TOP_IMAGES)
+                ms["image"] = round((time.perf_counter()-start)*1000, 1)
+            return found, ms
+
+        try:
+            found, ms = asyncio.run(office(srv.mode, config, operation))
+        except (RuntimeError, OSError, KeyError, IndexError, TypeError) as exc:
+            raise InputError("检索失败 / Search failed: "+type(exc).__name__) from exc
+        return self.respond(200, notes=notes, ms=ms, **found)
+
     def prepare_task(self, session, data):
         srv, prepare = self.server, self.path != "/preview"
         desk = srv.desk
@@ -587,13 +747,13 @@ class Handler(BaseHTTPRequestHandler):
         if self.operator and not local_request(self.headers, True):
             return self.respond(403, error="仅允许同源 SSH 操作 / Local same-origin requests only")
         if self.path not in ("/session", "/service", "/deployment", "/preview", "/trial", "/prepare", "/start", "/poll",
-                             "/stop", "/refresh", "/export", "/sampling", "/upload"):
+                             "/stop", "/refresh", "/export", "/sampling", "/upload", "/library"):
             return self.send(404)
         if self.headers.get_content_type() != "application/json":
             return self.send(415)
         try:
             size = int(self.headers.get("Content-Length", "0"))
-            if not 0 < size <= {"/start": 7000000, "/upload": 5600000}.get(self.path, 2048):
+            if not 0 < size <= {"/start": 7000000, "/upload": 5600000, "/library": 5600000}.get(self.path, 2048):
                 return self.send(413)
             data = json.loads(self.rfile.read(size).decode("utf-8"))
             return self.work(data)
@@ -639,6 +799,9 @@ if __name__ == "__main__":
         server.desk = Workbench(args.workspaces, args.max_concurrency)
         server.desk.results = args.workspaces.parent/"probe-results.jsonl"
         testdata.UPLOADS = args.workspaces.parent/"testdata"
+        server.libraries = args.workspaces.parent/"libraries"
+        server.datasets = args.workspaces.resolve().parent.parent/"datasets"
+        server.builder = library.Builder()
         server.report, server.samples = args.report, args.samples
         server.export_lock = threading.Lock()
         server.config = {} if args.mode == "demo" else tomllib.loads(args.config.read_text("utf-8-sig"))
@@ -646,6 +809,7 @@ if __name__ == "__main__":
             server.config["ocr"]["charset"] = str((args.config.parent / server.config["ocr"]["charset"]).resolve())
         server.javascript = Path("workbench.js").read_bytes()
         server.deployment_js = Path("deployment.js").read_bytes()
+        server.library_js = Path("library.js").read_bytes()
         server.args = args
         server.access = args.access_file
         server.profile = profile(args.mode, server.config, args.weights)

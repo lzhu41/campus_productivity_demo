@@ -201,6 +201,17 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 #inputAudio{width:100%;max-width:420px;height:34px}#inputAudio[hidden]{display:none}#serviceInput{max-width:100%}
 #results tr[aria-expanded]{cursor:pointer}#results td[data-mark]:before{content:attr(data-mark) " ";color:var(--muted)}
 #results tr[hidden]{display:none}#results .resultDetail>td{background:var(--paper);white-space:normal}
+.lib-grid{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:14px;margin-top:8px}
+@media(max-width:750px){.lib-grid{grid-template-columns:minmax(0,1fr)}}
+.lib-grid>div{min-width:0}#libImage{max-width:100%}
+#libFolders{max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:6px 8px;margin-bottom:8px}
+.lib-folder{display:flex;gap:6px;align-items:baseline;flex-wrap:wrap}
+.lib-models{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px}.lib-on:before{content:"● ";color:#22c55e}.lib-off{color:var(--muted)}.lib-off:before{content:"○ "}
+#libProgress{width:100%}#libQuery{flex:1;min-width:12em}#libError:not(:empty){color:#dc2626;margin:6px 0}
+#libImages{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-top:8px}
+#libImages figure{margin:0;border:1px solid var(--line);border-radius:8px;padding:6px;min-width:0}
+#libImages img{width:100%;height:120px;object-fit:contain}#libImages figcaption{font-size:11px;overflow-wrap:anywhere;color:var(--muted)}
+#libTexts li{margin:6px 0}#libTexts div{white-space:pre-wrap;overflow-wrap:anywhere}
 </style>
 <main>
 <header>
@@ -282,6 +293,24 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <div id="audioOptions" hidden><label>语音 <input id="wav" type="file" accept=".wav"></label><small>16 kHz PCM16 · 单声道 ≤30 s</small></div>
 <div id="benchOptions" hidden><label>并发 <select id="parallel"></select></label> <label>请求 <input type="number" id="total" value="4" min="1" max="24"></label></div>
 <button class="primary" id="onlineRun" disabled>执行问答 / Ask</button></div></div></div></section>
+<section id="library">
+<div class="toolbar"><h2>资料库 / Dataset library <small>目录建库 · 文搜文、文搜图、图搜图</small></h2><span id="libState" role="status"></span><button id="libReload" type="button">刷新目录 / Rescan</button></div>
+<small>勾选测试机上的目录（可多选，含子目录）；自有数据请复制到 <code id="libRoot"></code>。系统按内容分流：TXT/MD 和 PDF 文字页进文本索引；图片、PDF 扫描页和插图既做 OCR，也做图像向量。</small>
+<div id="libError" role="alert"></div>
+<div class="lib-grid">
+<div><h3>建库 / Build</h3><div id="libFolders"></div>
+<div class="lib-models" id="libModels"></div>
+<small>检测、识别、文档编码用链路编排中当前选中的模型</small>
+<div class="toolbar"><label>名称 <input id="libName" maxlength="40" value="dataset1"></label><label>图像向量 <select id="libImage"></select></label></div>
+<div class="toolbar"><button class="primary" id="libBuild" type="button" disabled>建库 / Build</button><button id="libCancel" type="button" hidden>取消 / Cancel</button></div>
+<progress id="libProgress" aria-label="建库进度" hidden></progress><div id="libSummary" role="status"></div>
+<details id="libProblems" hidden><summary></summary><ul></ul></details></div>
+<div><h3>检索 / Search</h3>
+<div class="toolbar"><label>资料库 <select id="libSelect"></select></label><button id="libDelete" type="button" disabled>删除 / Delete</button></div>
+<small id="libInfo"></small>
+<div class="toolbar"><input id="libQuery" maxlength="200" aria-label="检索内容" placeholder="输入文字，同时搜文本和图片"><button class="primary" id="libSearch" type="button" disabled>搜索 / Search</button><button id="libPictureButton" type="button" disabled>以图搜图 / By picture</button><input id="libPicture" type="file" accept=".png,.jpg,.jpeg" hidden></div>
+<small id="libNote" role="status"></small><div id="libImages"></div><ol id="libTexts"></ol></div>
+</div></section>
 <section><h2>硬件拓扑 / Topology</h2><div id="topology"></div></section>
 <section style="grid-column:1/-1"><h2>任务记录 / History</h2><label>类型 <select id="historyKind"><option value="build">离线建库</option><option value="online">在线问答 / 基准测试</option><option value="probe">单模型测速</option></select></label>
 <select id="history" aria-label="任务记录"></select>
@@ -329,4 +358,5 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <script type="application/json" id="site">{{site}}</script>
 <script>const mode='{{mode}}',report={{report}},samples={{samples}};</script>
 <script src="/deployment.js"></script>
-<script src="/workbench.js"></script></html>
+<script src="/workbench.js"></script>
+<script src="/library.js"></script></html>
