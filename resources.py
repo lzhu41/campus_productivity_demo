@@ -1,0 +1,79 @@
+"""What this machine is made of, read from the system itself for the platform strip."""
+import platform
+import re
+import shutil
+from functools import lru_cache
+from pathlib import Path
+
+import monitor
+
+
+def clean(name):
+    for noise in ("(R)", "(TM)", "(r)", "(tm)"):
+        name = name.replace(noise, "")
+    name = re.sub(r"^\d+\w\w Gen ", "", " ".join(name.split())).removeprefix("Intel ").removesuffix(" CPU")
+    return name.split(" @ ")[0].removesuffix(" (dGPU)").removesuffix(" (iGPU)").removesuffix(" Graphics")
+
+
+def field(text, key, separator=":"):
+    """Value of the first `key<separator>value` line."""
+    for line in text.splitlines():
+        name, found, value = line.partition(separator)
+        if found and name.strip() == key:
+            return value.strip().strip('"')
+    return ""
+
+
+def read(path):
+    try:
+        return Path(path).read_text("utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def cores():
+    try:
+        groups = monitor.topology()
+    except (OSError, ValueError):
+        return {}
+    counts = {}
+    for kind, _ in groups:
+        counts[kind] = counts.get(kind, 0)+1
+    return dict(cores=counts, threads=sum(len(ids) for _, ids in groups))
+
+
+def accelerators(core=None):
+    """(GPUs, NPU name) as OpenVINO sees them; identical GPUs are counted together."""
+    try:
+        if core is None:
+            import openvino as ov
+            core = ov.Core()
+        gpus, npu = {}, None
+        for device in core.available_devices:
+            if device == "NPU":
+                npu = clean(str(core.get_property(device, "FULL_DEVICE_NAME")))
+            if not device.startswith("GPU"):
+                continue
+            integrated = "INTEGRATED" in str(core.get_property(device, "DEVICE_TYPE")).upper()
+            memory = None if integrated else round(int(core.get_property(device, "GPU_DEVICE_TOTAL_MEM_SIZE"))/1e9, 1)
+            key = (clean(str(core.get_property(device, "FULL_DEVICE_NAME"))), integrated, memory)
+            gpus[key] = gpus.get(key, 0)+1
+    except (ImportError, RuntimeError, ValueError):
+        return [], None
+    rows = [dict(name=name, integrated=integrated, memory_gb=memory, count=count)
+            for (name, integrated, memory), count in gpus.items()]
+    return sorted(rows, key=lambda row: not row["integrated"]), npu
+
+
+@lru_cache(maxsize=1)
+def hardware():
+    total = field(read("/proc/meminfo"), "MemTotal").split()
+    gpus, npu = accelerators()
+    return dict(cpu=clean(field(read("/proc/cpuinfo"), "model name")), **cores(),
+                memory_gb=round(int(total[0])*1024/1e9, 1) if total else None, gpus=gpus, npu=npu,
+                os=field(read("/etc/os-release"), "PRETTY_NAME", "="), kernel=platform.release())
+
+
+def detect(folder="."):
+    disk = shutil.disk_usage(folder)
+    return dict(hardware(), disk_free_gb=round(disk.free/1e9, 1), disk_total_gb=round(disk.total/1e9, 1))

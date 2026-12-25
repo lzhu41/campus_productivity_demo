@@ -597,6 +597,44 @@ function busy(active){
  if(info){presetStatus(current?.route||draftRoute);if(panelKey)panel()}
  syncSteps();endpointView();
 }
+// Probe cards follow what is usually reported for each kind of model: [label, value].
+const metricKinds={llm:['plan','terms','answer'],asr:['asr','whisper'],
+ embedding:['query_embedding','vl_embedding','vllm_embedding','doc'],rerank:['rerank','vl_rerank','vllm_rerank'],
+ det:['det'],rec:['rec'],match:['siglip','siglip_int8']};
+function modelMetrics(role,s){
+ const kind=Object.keys(metricKinds).find(k=>metricKinds[k].includes(role)),batch=s.items>1;
+ const qps=['请求吞吐 / QPS',s.rps];
+ if(kind==='llm')return [['首字 TTFT · ms',s.ttft],['每 token TPOT · ms',s.tpot_ms],['输出 / tokens/s',s.rate],
+  ['输入长度 / tokens',s.input_tokens],['输出长度 / tokens',s.output_tokens],qps];
+ if(kind==='asr')return [['实时率 RTF',s.rtf],['实时倍数 / × real-time',s.rate==null||!s.audio_s?null:s.rate*s.audio_s],
+  ['音频时长 / Audio s',s.audio_s],qps];
+ const unit={embedding:role==='doc'?'分块吞吐 / chunks/s':'文本吞吐 / texts/s',rerank:'打分吞吐 / pairs/s',
+  det:'页面吞吐 / pages/s',rec:'识别吞吐 / lines/s',match:'图文匹配 / pairs/s'}[kind]||`吞吐 / ${s.unit||'单位'}/s`;
+ const fields=[[unit,s.rate]];
+ if(batch)fields.push(qps,[kind==='rerank'?'单对耗时 · ms':'单条耗时 · ms',s.mean_ms==null?null:s.mean_ms/s.items],
+  [kind==='rerank'?'每请求对数 / Pairs':'批大小 / Batch',count(s.items)]);
+ return fields;
+}
+// The platform strip shows what was detected on this machine, not the configured labels.
+function machineItems(m){
+ const size=v=>v==null?'':`${num(v)} GB`,cores=Object.entries(m.cores||{}).filter(([kind])=>kind!=='?')
+  .map(([kind,n])=>`${count(n)} ${kind==='LPE'?'LP-E':kind}`).join(' + ')||
+  (m.cores?.['?']?`${count(m.cores['?'])} 核`:'');
+ const gpus=integrated=>(m.gpus||[]).filter(g=>g.integrated===integrated)
+  .map(g=>[g.name,g.count>1?`×${count(g.count)}`:'',g.memory_gb?`· ${size(g.memory_gb)}`:''].filter(Boolean).join(' ')).join('，');
+ return [['CPU',m.cpu],['核心 / 线程',cores&&`${cores} · ${count(m.threads)} 线程`],['内存 / Memory',size(m.memory_gb)],
+  ['核显 / iGPU',gpus(true)],['独显 / dGPU',gpus(false)],['NPU',m.npu],
+  ['磁盘可用 / Disk',m.disk_free_gb==null?'':`${size(m.disk_free_gb)} / ${size(m.disk_total_gb)}`],
+  ['系统 / OS',[m.os,m.kernel&&`内核 ${m.kernel}`].filter(Boolean).join(' · ')]].filter(([,value])=>value);
+}
+async function machine(){
+ const response=await fetch('platform');if(!response.ok)return;
+ const root=$('#machine');
+ root.replaceChildren(...machineItems(await response.json()).map(([label,value])=>{
+  const box=el('div');box.append(el('dt',label),el('dd',value));return box;
+ }));
+ root.hidden=false;
+}
 function resultCards(root,job,row){
  const {summary:s,options:o,kind}=job,probe=kind==='probe',build=kind==='build';
  const config=el('div','','resultConfig'),grid=el('div','','kpis');
@@ -617,11 +655,14 @@ function resultCards(root,job,row){
  if(build){
   metric('建库 / Total ms',s.total_ms);metric('页面 / pages/s',s.pages_s);metric('分块 / chunks/s',s.chunks_s);
  }else{
-  metric('成功 / Success',count(s.ok));metric('失败 / Failed',count(s.failed),s.failed>0);metric('吞吐 / req/s',s.rps);
-  metric('延迟 P50 · ms',s.p50);metric('延迟 P95 · ms',s.p95);metric('首字 TTFT · ms',s.ttft??s.ttft_ms);
-  if(probe){
-   metric('预热 / Warm ms',s.warm_ms);metric('客户端 / Client ms',row?.ms?.[o.role]);
-   metric('内部 / Internal ms',row?.internal_ms?.[o.role]);metric(`${s.unit||'单位'}/s`,s.rate);
+  metric('成功 / Success',count(s.ok));metric('失败 / Failed',count(s.failed),s.failed>0);
+  if(probe)for(const [label,value] of modelMetrics(o.role,s))metric(label,value);
+  else metric('吞吐 / req/s',s.rps);
+  metric('延迟 P50 · ms',s.p50);metric('延迟 P95 · ms',s.p95);
+  if(!probe)metric('首字 TTFT · ms',s.ttft??s.ttft_ms);
+  else{
+   metric('预热 / Warm ms',s.warm_ms);
+   const internal=row?.internal_ms?.[o.role];if(typeof internal==='number')metric('内部 / Internal ms',internal);
    if(o.mode){
     metric('计时 / Elapsed s',s.seconds);metric('在途 / In flight',count(s.inflight));metric('尾时 / Tail s',s.tail_s);
    }
@@ -795,7 +836,7 @@ function sortable(bar,hub){
  bar.ondrop=e=>e.preventDefault();
 }
 async function init(){
- platforms();
+ platforms();machine().catch(()=>{});
  $('#reportLinks').hidden=!report;busy(true);info=await post('session');token=sessionStorage.workspace=info.token;
  setupEditor();routes();indexes(info.indexes);
  $('#checkServices').onclick=refreshServices;

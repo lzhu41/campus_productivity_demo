@@ -116,6 +116,13 @@ main>header,#services{grid-column:1/-1;margin:0}
 #services .svcCell .svcPick[data-state=loading]{color:#8a5a00}
 #services .svcCell .svcPick[data-state=fault]{color:var(--alert)}
 #services .svcCell .svcPick[aria-pressed=true]{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+#machine{flex-basis:100%;display:flex;flex-wrap:wrap;gap:7px;margin:3px 0 0}#machine[hidden]{display:none}
+#machine>div{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 11px}
+#machine dt{font-size:12px;color:var(--muted)}#machine dd{margin:0;font-size:14px;font-weight:600;color:var(--ink)}
+/* A running service lights up like an indicator lamp; the selected one keeps its accent ring. */
+#services .svcCell .svcPick[data-state=online]{color:#08612c;background:#e2fbea;border-color:#22b45a;font-weight:600;box-shadow:0 0 9px 2px rgba(34,197,94,.6),inset 0 0 6px rgba(34,197,94,.25)}
+#services .svcCell .svcPick[data-state=online][aria-pressed=true]{box-shadow:0 0 0 2px var(--accent),0 0 11px 4px rgba(34,197,94,.6)}
+@media(prefers-color-scheme:dark){#services .svcCell .svcPick[data-state=online]{color:#9dffc0;background:#10391f}}
 #endpoint{max-height:720px;overflow:auto}
 #serviceSearch{flex:1;min-width:min(100%,190px)}
 #services label,#services input,#services select,#services button{max-width:calc(100% - 6px)}
@@ -171,7 +178,8 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <main>
 <header>
 <nav id="platforms" aria-label="平台 / Platform" hidden></nav><h1>Campus Productivity Solution Demo　<small>{{label}}</small></h1>
-<nav id="reportLinks" hidden><a href="/report" target="_blank" rel="noopener">历史实测报告</a>　<a href="/download" download>下载报告 HTML</a></nav></header>
+<nav id="reportLinks" hidden><a href="/report" target="_blank" rel="noopener">历史实测报告</a>　<a href="/download" download>下载报告 HTML</a></nav>
+<dl id="machine" aria-label="平台资源 / Platform resources" hidden></dl></header>
 <section id="services">
 <div class="toolbar"><h2><i>01</i><span data-site="name">P1</span> 模型服务 / Services</h2><span id="serviceCounts" role="status">探测中 / Checking</span><button id="checkServices">刷新 / Check</button></div>
 <div class="console">

@@ -28,6 +28,31 @@ UNITS = dict(plan="output tokens", calendar="queries", terms="output tokens",
              chunk="chunks", doc="chunks", index="vectors", save="chunks", **extra_models.UNITS)
 
 
+# seconds of audio in the fixed probe clip, for the real-time factor
+AUDIO_S = dict(asr=2.7, whisper=2.0)
+
+
+def typed_metrics(key, measured, counts):
+    """Per-request figures that only some model types have."""
+    def mean(values):
+        return round(sum(values)/len(values), 3) if values else None
+    result = dict(mean_ms=mean([t[key] for t in measured]))
+    if key in ("plan", "terms", "answer"):
+        usage = [(t, t.usage.get(key, {})) for t in measured]
+        result.update(
+            input_tokens=mean([u["prompt_tokens"] for _, u in usage if "prompt_tokens" in u]),
+            output_tokens=mean([u["completion_tokens"] for _, u in usage if "completion_tokens" in u]),
+            tpot_ms=mean([(t[key]-t["ttft"])/(u["completion_tokens"]-1) for t, u in usage
+                          if "ttft" in t and u.get("completion_tokens", 0) > 1]))
+    else:
+        result["items"] = counts[0] if counts else None
+        if key in AUDIO_S:
+            result["audio_s"] = AUDIO_S[key]
+            result["rtf"] = (round(result["mean_ms"]/1000/AUDIO_S[key], 4)
+                             if result["mean_ms"] is not None else None)
+    return result
+
+
 def history_group(kind):
     return "online" if kind in ("ask", "bench") else kind
 
@@ -219,6 +244,7 @@ class Job:
                            tail_s=round(max(0, elapsed-self.options["duration_s"]), 3) if timed else None,
                            ttft=round(sum(t["ttft"] for t in measured)/len(measured), 2)
                            if measured and all("ttft" in t for t in measured) else None)
+            summary.update(typed_metrics(key, measured, counts))
             if timed and not export:
                 rows = [r for r in rows if not r["finished"]] + for_metrics[-5:]
         for row in rows:

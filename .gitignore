@@ -56,3 +56,6 @@
 !/vram.py
 !/test_vram.py
 !/vllm_pooling.py
+!/BACKLOG.md
+!/resources.py
+!/test_resources.py

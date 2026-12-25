@@ -15,6 +15,7 @@ from pathlib import Path
 
 from services import Demo, External, Extractive
 from ingest import InputError
+import resources
 import site_info
 import vram
 from catalog import Catalog
@@ -139,6 +140,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(200, **topology())
             except (OSError, ValueError, AttributeError):
                 return self.respond(503, error="无法确认可用物理核 / Topology unavailable")
+        if self.path == "/platform":
+            return self.respond(200, **resources.detect())
         if self.path == "/services":
             srv = self.server
             with srv.health_lock:

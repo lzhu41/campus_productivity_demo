@@ -179,6 +179,8 @@ class DeskTests(unittest.IsolatedAsyncioTestCase):
             job.rows.append(dict(trace=t, ok=True, finished=True, warm=i == 0))
         result = job.view()["summary"]
         self.assertEqual((result["p50"], result["p95"], result["ttft"], result["rate"]), (200, 300, 20, 50))
+        self.assertEqual((result["mean_ms"], result["output_tokens"]), (200, 10))
+        self.assertAlmostEqual(result["tpot_ms"], 20)
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
