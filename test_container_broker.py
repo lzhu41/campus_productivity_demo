@@ -134,6 +134,20 @@ class BrokerTests(unittest.TestCase):
         self.containers["case1-b70-35-39127"]["State"]["Status"] = "exited"
         self.assertTrue(self.call(key="B70/llm")["ok"])
 
+    def test_large_model_spans_tp_times_dp_cards(self):
+        self.broker.allow_b70 = True
+        cards = [(Path(f"/dev/dri/renderD{n}"), 44, None) for n in (129, 130)]
+        settings = dict(defaults("B70"), tensor_parallel_size=2)
+        with patch("container_broker.renders", return_value=cards):
+            self.assertTrue(self.call(key="B70/llm", settings=settings)["ok"])
+            args, = self.created
+            self.assertEqual([args[i+1] for i, a in enumerate(args) if a == "--device"],
+                             ["/dev/dri/renderD129", "/dev/dri/renderD130"])
+            self.assertEqual(args[args.index("--tensor-parallel-size")+1], "2")
+            self.assertNotIn("--data-parallel-size", args)
+            self.assertFalse(self.call("apply", "B70/llm",
+                                       settings=dict(settings, data_parallel_size=2))["ok"])
+
     def test_foreign_container_is_never_touched(self):
         unit = self.broker.units["CPU/doc"]
         for change in (lambda c: c.update(Image="sha256:other"),

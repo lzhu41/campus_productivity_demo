@@ -58,11 +58,20 @@
    const memory=number('memory','显存比例',initial.gpu_memory_utilization,.5,.90,.01);
    const length=select('length','上下文上限',{2048:2048,4096:4096,8192:8192},initial.max_model_len);
    const seqs=number('sequences','并行序列',initial.max_num_seqs,1,4);
+   // Only a machine with several cards of its own can split or replicate the large model.
+   const cards=(detected.gpus||[]).filter(g=>!g.integrated).reduce((n,g)=>n+g.count,0);
+   const tp=select('tp','TP 张量并行',Object.fromEntries([1,2,4].filter(n=>n===1||n<=cards).map(n=>[n,n])),initial.tensor_parallel_size??1);
+   const dp=select('dp','DP 数据并行',Object.fromEntries([1,2,3,4].filter(n=>n===1||n<=cards).map(n=>[n,n])),initial.data_parallel_size??1);
+   const need=create('small');
+   const count=()=>{need.textContent=`占用 ${tp.value*dp.value} / ${cards} 张卡`+(tp.value*dp.value>cards?' · 超过卡数':'')};
+   tp.onchange=dp.onchange=count;count();
+   if(cards>1)fields.append(need);else tp.parentElement.hidden=dp.parentElement.hidden=true;
    select('mtp','MTP',{off:'不启用'},'off').disabled=true;
    number('tokens','推测 token',0,0,0).disabled=true;
    root.append(create('small',s.mtp_reason));
    read=()=>({gpu_memory_utilization:memory.valueAsNumber,max_model_len:+length.value,
-    max_num_seqs:seqs.valueAsNumber,mtp:false,num_speculative_tokens:0});
+    max_num_seqs:seqs.valueAsNumber,mtp:false,num_speculative_tokens:0,
+    tensor_parallel_size:+tp.value,data_parallel_size:+dp.value});
   }
   const hint=create('small');
   root.append(preview,apply,hint,message);
@@ -98,7 +107,7 @@
    if(service.verified&&service.settings){
     const active=service.settings;
     detail=cpu?`生效 · ${active.mode} · 逻辑 CPU ${service.cpus.join(', ')}`:
-     `生效 · 显存 ${active.gpu_memory_utilization} · 上下文 ${active.max_model_len.toLocaleString('en-US')} · 并行序列 ${active.max_num_seqs} · MTP ${active.mtp?'On':'Off'}`;
+     `生效 · 显存 ${active.gpu_memory_utilization} · 上下文 ${active.max_model_len.toLocaleString('en-US')} · 并行序列 ${active.max_num_seqs} · TP ${active.tensor_parallel_size??1} · DP ${active.data_parallel_size??1} · MTP ${active.mtp?'On':'Off'}`;
    }else if(service.state==='stopped')detail='未启动 · 下列配置尚未生效';
    effective.textContent=detail;
    apply.disabled=locked||!service.managed;

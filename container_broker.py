@@ -25,7 +25,7 @@ import time
 import affinity
 import ovms_extra
 import vllm_pooling
-from deployment_config import validate_settings
+from deployment_config import defaults, validate_settings
 
 
 OVMS_IMAGE = "openvino/model_server:2026.5.0-gpu"
@@ -148,7 +148,12 @@ def vacant(port):
             raise Refused("Loopback port unavailable") from None
 
 
-def render(device):
+def parallel(settings):
+    """How many cards a vLLM launch takes: each data-parallel replica spans TP cards."""
+    return settings["tensor_parallel_size"]*settings["data_parallel_size"]
+
+
+def renders(device):
     # "UHD770" is the service key of the integrated GPU, which always sits on PCI bus 00.
     matches = []
     for drm in Path("/sys/class/drm").glob("renderD[0-9]*"):
@@ -165,8 +170,25 @@ def render(device):
                 and re.fullmatch(r"[\da-f]{4}:[\da-f]{2}:[\da-f]{2}\.[0-7]", pci.name),
                 "Unverified DRM device")
         matches.append((node, st.st_gid, pci))
-    require(len(matches) == 1, "Missing or ambiguous Intel device")
-    return matches[0]
+    require(matches and (device == "B70" or len(matches) == 1), "Missing or ambiguous Intel device")
+    return sorted(matches, key=lambda m: m[2].name)
+
+
+def render(device):
+    """The first card in PCI order; only the large model ever spans more than one."""
+    return renders(device)[0]
+
+
+def nodes(unit, settings):
+    """(node, gid) of every GPU a container maps."""
+    if unit.device == "CPU":
+        return []
+    need = parallel(settings) if is_vllm(unit) else 1
+    if need == 1:
+        return [render(unit.device)[:2]]
+    cards = renders("B70")
+    require(need <= len(cards), "TP x DP exceeds the number of B70 cards")
+    return [card[:2] for card in cards[:need]]
 
 
 def is_pooling(unit):
@@ -245,6 +267,9 @@ def command(unit, settings):
         args = ["/model", "--served-model-name", LLM]
         for key in ("max_model_len", "max_num_seqs"):
             args += ["--"+key.replace("_", "-"), str(settings[key])]
+        for key in ("tensor_parallel_size", "data_parallel_size"):
+            if settings[key] > 1:  # Omitted at 1, so containers started before these stay recognized.
+                args += ["--"+key.replace("_", "-"), str(settings[key])]
         return args + ["--language-model-only", "--enforce-eager",
                        "--gpu-memory-utilization", str(settings["gpu_memory_utilization"])]
     args = ["--model_path", "/model", "--model_name", unit.model]
@@ -261,7 +286,9 @@ def launch_settings(unit, info):
         return validate_settings("B70", dict(
             gpu_memory_utilization=float(value("--gpu-memory-utilization")),
             max_model_len=int(value("--max-model-len")), max_num_seqs=int(value("--max-num-seqs")),
-            mtp=False, num_speculative_tokens=0))
+            mtp=False, num_speculative_tokens=0,
+            **{k: int(value("--"+k.replace("_", "-"))) if "--"+k.replace("_", "-") in cmd else 1
+               for k in ("tensor_parallel_size", "data_parallel_size")}))
     if unit.device != "CPU":
         return {}
     saved = (info["Config"].get("Labels") or {}).get(LABEL)
@@ -339,7 +366,7 @@ class Broker:
             host = info["HostConfig"]
             mounts = [m for m in info["Mounts"] if m["Destination"] == "/model"]
             devices = [d["PathOnHost"] for d in host.get("Devices") or []]
-            expected = [] if unit.device == "CPU" else [str(render(unit.device)[0])]
+            expected = [str(node) for node, _ in nodes(unit, launch_settings(unit, info))]
             return (info["Image"] == (VLLM_ID if is_vllm(unit) or is_pooling(unit) else OVMS_ID)
                     and info["Config"]["Cmd"] == command(unit, launch_settings(unit, info))
                     and host["PortBindings"] == {"8000/tcp": [{"HostIp": "127.0.0.1",
@@ -349,12 +376,13 @@ class Broker:
         except (Refused, *LOCAL_ERRORS):
             return False
 
-    def startable(self, unit):
+    def startable(self, unit, settings=None):
         if unit.device == "B70":
             require(self.allow_b70, "B70 disabled by operator")
             if is_vllm(unit):  # Foreign users of the card still block it; our small models do not.
-                gpu_free(render("B70")[0], unit.name,
-                         {u.name for u in self.units.values() if u.device == "B70"})
+                ours = {u.name for u in self.units.values() if u.device == "B70"}
+                for node, _ in nodes(unit, settings or defaults("B70")):
+                    gpu_free(node, unit.name, ours)
         model_dir(self.root, unit)
 
     def prepare(self, unit, settings):
@@ -370,8 +398,11 @@ class Broker:
                 require(cpus and all(type(n) is int and n >= 0 for n in cpus), "Invalid affinity")
                 args += ["--cpuset-cpus", ",".join(map(str, cpus))]
         else:
-            node, gid, _ = render(unit.device)
-            args += ["--device", str(node), "--group-add", str(gid)]
+            mapped = nodes(unit, settings)
+            for node, _ in mapped:
+                args += ["--device", str(node)]
+            for gid in sorted({gid for _, gid in mapped}):
+                args += ["--group-add", str(gid)]
         if is_vllm(unit) or is_pooling(unit):
             args += ["--shm-size", "2g", "-e", "HOME=/tmp", "-e", "HF_HUB_OFFLINE=1",
                      "-e", "VLLM_NO_USAGE_STATS=1", VLLM]
@@ -420,7 +451,7 @@ class Broker:
         info = self.current(unit)
         running = bool(info) and info["State"]["Status"] == "running"
         require(action == "apply" or not running, "Already started")
-        self.startable(unit)
+        self.startable(unit, settings)
         previous = launch_settings(unit, info) if running else None
         if info:
             self.remove(unit)

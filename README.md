@@ -196,6 +196,7 @@ Linux `/proc/stat` 差分计算逻辑线程占用，SMT 兄弟平均为物理核
 - 目标机器需要：Intel 核显、docker 权限、python3-venv、约 9 GB 磁盘。部署会执行 `loginctl enable-linger`。
 - P1 以外的平台没有独显，回答步骤通过隧道调用 P1 的 B70（`site.json` 中 `llm_remote`）。
 - 目标机上有 OpenVINO 格式的 35B 时，可用 `provision.py --llm-dir DIR` 让本机核显经 OVMS 提供回答模型（硬链接到 `models/uhd/llm`，不改原目录；重新部署会沿用）。358H 已如此部署。
+- 目标机带自己的 B70 时用 `provision.py --own-card`：大模型在本机独显经 vLLM 提供（复制 P1 的镜像和权重，不建借用隧道）。多张卡可在“vLLM 启动配置”里选 TP（1/2/4）和 DP（1–4），TP×DP 不超过卡数，从第一张卡起占用。
 - 页面没有登录验证。新平台必须给出正确的 SSH 密码，密码不落盘。
 
 ## B70 上的小模型

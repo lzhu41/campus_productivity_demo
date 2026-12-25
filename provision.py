@@ -176,8 +176,22 @@ gid=$(stat -c %g /dev/dri/renderD128)
     return run(host, f"test -f {folder}/graph.pbtxt && echo yes || true").strip() == "yes"
 
 
-def site_script(root, name, hub_port, local=False):
-    third, dgpu = ("LLM", "") if local else ("远程 B70", "Core 13700+1xB70 · Arc Pro B70")
+def card_llm(host, root):
+    """Give a machine with its own B70 the source's vLLM image and large-model weights."""
+    from container_broker import LLM, VLLM, VLLM_ID
+    if VLLM_ID not in run(host, f"docker image inspect --format '{{{{.Id}}}}' {VLLM_ID} 2>/dev/null || true"):
+        step("从 P1 复制 vLLM 镜像")
+        stream([*SSH, SOURCE, f"docker save {VLLM.split('@')[0]}"], [*SSH, host, "docker load"])
+    if "ready" not in run(host, f"test -f {root}/models/{LLM}/model.safetensors.index.json && echo ready || true"):
+        step("复制大模型权重")
+        run(host, f"mkdir -p {root}/models")
+        stream([*SSH, SOURCE, f"tar -C {SOURCE_ROOT}/models -cf - {LLM}"], [*SSH, host, f"tar -C {root}/models -xf -"])
+
+
+def site_script(root, name, hub_port, local=False, card=False):
+    remote = not (local or card)
+    third, dgpu = (("LLM", "") if local else ("B70", "Arc Pro B70") if card
+                   else ("远程 B70", "Core 13700+1xB70 · Arc Pro B70"))
     return f"""
 cd {root}/private
 {root}/.venv/bin/python - <<'PY'
@@ -192,7 +206,7 @@ igpu = igpu.replace("Intel ", "")
 if igpu == "Intel":  # the driver reports no model name
     igpu = "核显"
 json.dump(dict(name={name!r}, cpu=cpu, cpu_short=cpu.replace("Intel Core ", ""), igpu=igpu, third={third!r},
-               dgpu={dgpu!r} or igpu, llm_remote={not local}, llm_local={local}, hub_port={hub_port}),
+               dgpu={dgpu!r} or igpu, llm_remote={remote}, llm_local={local}, hub_port={hub_port}),
           open("site.json", "w"), ensure_ascii=False)
 print(cpu, "/", igpu)
 PY
@@ -261,7 +275,7 @@ PY
 """
 
 
-def provision(host, ident, name, port, hub_port, llm_dir=None):
+def provision(host, ident, name, port, hub_port, llm_dir=None, own_card=False):
     step("检查目标机器")
     facts = check(host)
     root = f"{facts['HOME']}/{DEST}"
@@ -280,8 +294,10 @@ set -a; . /etc/environment; set +a
 """, timeout=1800)
     prepare_ovms(host, root, folder)
     local_model = local_llm(host, root, llm_dir)
+    if own_card:
+        card_llm(host, root)
     step("识别硬件")
-    print(run(host, site_script(root, name, hub_port, local_model)).strip(), flush=True)
+    print(run(host, site_script(root, name, hub_port, local_model, own_card)).strip(), flush=True)
     step("启动工作台服务")
     run(host, f"loginctl enable-linger\nln -sfn {folder} {root}/running\n" + install(units(root), root+"/running"))
     step("建立访问隧道")
@@ -291,7 +307,7 @@ set -a; . /etc/environment; set +a
         f"campus-{ident}-web": tunnel(f"-L {BIND}:{port}:127.0.0.1:48860", host),
     }
     remove = ""
-    if local_model:
+    if local_model or own_card:
         remote = f"campus-{ident}-llm"
         local = {f"campus-{ident}-web": local[f"campus-{ident}-web"]}
         remove = (f"export XDG_RUNTIME_DIR=/run/user/$(id -u)\nif [[ -f $HOME/.config/systemd/user/{remote}.service ]]; then\n"
@@ -310,9 +326,10 @@ if __name__ == "__main__":
     parser.add_argument("--port", required=True, type=int)
     parser.add_argument("--hub-port", type=int, default=8850)
     parser.add_argument("--llm-dir", help="OpenVINO LLM IR on the target; serve it there instead of using P1")
+    parser.add_argument("--own-card", action="store_true", help="serve the large model on the target's own B70(s)")
     args = parser.parse_args()
     try:
-        provision(args.host, args.id, args.name, args.port, args.hub_port, args.llm_dir)
+        provision(args.host, args.id, args.name, args.port, args.hub_port, args.llm_dir, args.own_card)
     except (Failed, subprocess.SubprocessError, OSError) as exc:
         print("失败: "+str(exc), flush=True)
         sys.exit(1)

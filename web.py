@@ -343,7 +343,9 @@ class Handler(BaseHTTPRequestHandler):
         if running[ident][0] in ("online", "loading"):
             return
         if item.key == "answer":
-            vram.large(settings["gpu_memory_utilization"], card_memory())
+            cards = settings["tensor_parallel_size"]*settings["data_parallel_size"]
+            for card in range(cards):  # xpu-smi numbers the cards from 0, ahead of the integrated GPU.
+                vram.large(settings["gpu_memory_utilization"], card_memory((card,) if cards > 1 else (0, 1, 2, 3)))
             return
         if running.get("B70/vLLM", ("",))[0] == "loading":
             raise InputError("大模型正在加载，完成后再启动小模型 / Wait for the large model")

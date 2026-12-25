@@ -7,7 +7,7 @@ from ingest import InputError
 
 
 VLLM = dict(gpu_memory_utilization=.88, max_model_len=8192, max_num_seqs=4,
-            mtp=False, num_speculative_tokens=0)
+            mtp=False, num_speculative_tokens=0, tensor_parallel_size=1, data_parallel_size=1)
 MTP_REASON = ("此模型含 MTP 层，但 vLLM 0.35 XPU + Qwen3.6-35B-A3B-AWQ 尚无本机验证；"
               "禁止推测解码 / Not qualified on this XPU stack")
 def defaults(device):
@@ -33,6 +33,10 @@ def validate_settings(device, settings):
                 or type(length) is not int or length not in (2048, 4096, 8192)
                 or type(seqs) is not int or not 1 <= seqs <= 4):
             raise InputError("显存比例 0.50–0.90 · 上下文 2048/4096/8192 · 并发序列 1–4")
+        tp, dp = settings["tensor_parallel_size"], settings["data_parallel_size"]
+        if (type(tp) is not int or tp not in (1, 2, 4) or type(dp) is not int or not 1 <= dp <= 4
+                or tp*dp > 8):
+            raise InputError("TP 1/2/4 · DP 1–4 · TP×DP 不超过卡数")
         if settings["mtp"] is not False or type(tokens) is not int or tokens != 0:
             raise InputError(MTP_REASON)
     elif device != "UHD770" or settings:
@@ -50,7 +54,8 @@ def plan(item, settings):
     elif item.device == "B70":
         result["mtp_reason"] = MTP_REASON
         result["arguments"] = {f"--{k.replace('_', '-')}": settings[k]
-                               for k in ("gpu_memory_utilization", "max_model_len", "max_num_seqs")}
+                               for k in ("gpu_memory_utilization", "max_model_len", "max_num_seqs",
+                                         "tensor_parallel_size", "data_parallel_size")}
     return result
 
 
