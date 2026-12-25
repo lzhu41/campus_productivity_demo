@@ -9,11 +9,13 @@ import json
 import shlex
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SOURCE = "intel@10.239.89.51"
 SOURCE_ROOT = "/home/intel/lingyun/e2e_demo_for_solution/campus_productivity"
+SOURCE_IR = "/home/intel/lingyun/corecl/models_genai"
 BIND = "10.112.106.87"  # where the hub host publishes platform pages
 DEST = "campus_demo"    # under the target user's home
 OVMS = "openvino/model_server:2026.5.0-gpu"
@@ -107,6 +109,22 @@ echo IMAGE=$(docker image inspect --format '{{{{.Id}}}}' {OVMS} 2>/dev/null || t
     return facts
 
 
+def version():
+    try:
+        return (HERE/"VERSION").read_text("utf-8").split()[0]
+    except (OSError, IndexError):
+        return "dev"
+
+
+def copy_code(host, root):
+    """Unpack this code next to earlier releases; returns the new folder."""
+    folder = f"{root}/releases/{version()}-{time.strftime('%m%d%H%M%S')}"
+    run(host, f"mkdir -p {folder} {root}/app {root}/private; chmod 700 {root}/private")
+    stream(["tar", "-C", str(HERE), "--exclude=__pycache__", "--exclude=p1.local.toml", "--exclude=hub_data",
+            "-cf", "-", "."], [*SSH, host, f"tar -C {folder} -xf -"])
+    return folder
+
+
 def copy_models(host, root):
     base = f"{root}/models"
     have = run(host, f"mkdir -p {root}/app {root}/private {base}/uhd {root}/models_extra; chmod 700 {root}/private\n"
@@ -123,11 +141,23 @@ def copy_models(host, root):
             step("复制模型 "+name)
             stream([*SSH, SOURCE, f"tar -C {SOURCE_ROOT}/models_extra -cf - {name}"],
                    [*SSH, host, f"tar -C {root}/models_extra -xf -"])
+    if "ready" not in run(host, f"test -f {root}/models_genai/bge-reranker-base/int8/openvino_model.bin && echo ready || true"):
+        step("复制模型 bge-reranker-base INT8")
+        run(host, f"mkdir -p {root}/models_genai")
+        stream([*SSH, SOURCE, f"tar -C {SOURCE_IR} -cf - bge-reranker-base/int8"],
+               [*SSH, host, f"tar -C {root}/models_genai -xf -"])
     step("生成核显模型目录")
     # Weights are hard links; the few GPU graph files are unlinked and replaced by P1's.
     run(host, f"cd {base}; for n in embedding query rerank whisper det rec; do [[ -e uhd/$n ]] || cp -al $n uhd/$n; done")
     stream([*SSH, SOURCE, f"cd {SOURCE_ROOT}/models && find uhd -name graph.pbtxt -o -name '*.json' | tar -cf - -T -"],
            [*SSH, host, f"tar -C {base} --unlink-first -xf -"])
+
+
+def prepare_ovms(host, root, folder):
+    """The OVMS variants are hard links to weights already copied, plus one graph per device."""
+    step("准备 OVMS INT8 模型")
+    run(host, f"cd {folder} && {root}/.venv/bin/python ovms_extra.py --weights {root}/models "
+              f"--extra-root {root}/models_extra --ir-root {root}/models_genai")
 
 
 def local_llm(host, root, source):
@@ -172,7 +202,7 @@ PY
 def units(root):
     python = root+"/.venv/bin/python"
     web = (f"{python} web.py --mode external --config {root}/app/p1.local.toml --site {root}/private/site.json "
-           f"--host 127.0.0.1 --port 48860 --weights {root}/models --uhd-port-offset 100 --max-concurrency 4 "
+           f"--host 0.0.0.0 --port 48860 --access-file {root}/private/access-token --weights {root}/models --uhd-port-offset 100 --max-concurrency 4 "
            f"--workspaces {root}/private/workspaces --samples {root}/private/host.jsonl "
            f"--extra-root {root}/models_extra --operator-socket {root}/private/operator.sock "
            f"--broker-socket {root}/private/broker.sock")
@@ -239,8 +269,7 @@ def provision(host, ident, name, port, hub_port, llm_dir=None):
         stream([*SSH, SOURCE, f"docker save {OVMS}"], [*SSH, host, "docker load"])
     copy_models(host, root)
     step("复制代码")
-    stream(["tar", "-C", str(HERE), "--exclude=__pycache__", "--exclude=p1.local.toml", "--exclude=hub_data",
-            "-cf", "-", "."], [*SSH, host, f"tar -C {root}/app -xf -"])
+    folder = copy_code(host, root)
     run(host, f"cat > {root}/app/p1.local.toml <<'TOML'\n{CONFIG}TOML\n")
     step("安装 Python 依赖")
     run(host, f"""
@@ -248,11 +277,12 @@ set -a; . /etc/environment; set +a
 [[ -x {root}/.venv/bin/python ]] || python3 -m venv {root}/.venv
 {root}/.venv/bin/pip install -q --no-cache-dir --timeout 90 {PACKAGES}
 """, timeout=1800)
+    prepare_ovms(host, root, folder)
     local_model = local_llm(host, root, llm_dir)
     step("识别硬件")
     print(run(host, site_script(root, name, hub_port, local_model)).strip(), flush=True)
     step("启动工作台服务")
-    run(host, "loginctl enable-linger\n" + install(units(root), root+"/app"))
+    run(host, f"loginctl enable-linger\nln -sfn {folder} {root}/running\n" + install(units(root), root+"/running"))
     step("建立访问隧道")
     local = {
         "campus-hub-llm": tunnel(f"-L 127.0.0.1:{LLM_PORT}:127.0.0.1:{LLM_PORT}", SOURCE),

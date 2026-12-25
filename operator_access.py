@@ -1,4 +1,7 @@
 """An SSH-forwardable Unix listener with no TCP management port."""
+import base64
+import binascii
+import hmac
 import os
 import re
 import socket
@@ -6,6 +9,22 @@ import socketserver
 import struct
 import threading
 from contextlib import contextmanager
+
+
+def allowed(path, headers):
+    """True when there is no access token, or the request carries it as a Basic password."""
+    try:
+        token = path.read_text("utf-8").strip()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    scheme, _, value = headers.get("Authorization", "").partition(" ")
+    try:
+        given = base64.b64decode(value, validate=True).decode("utf-8").partition(":")[2]
+    except (binascii.Error, UnicodeDecodeError):
+        return False
+    return not token or scheme == "Basic" and hmac.compare_digest(given.encode(), token.encode())
 
 
 def local_request(headers, post):

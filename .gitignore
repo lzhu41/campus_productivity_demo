@@ -61,3 +61,7 @@
 !/test_resources.py
 !/ovms_extra.py
 !/test_ovms_extra.py
+!/apply.py
+!/update.py
+!/ctl.py
+!/test_release.py

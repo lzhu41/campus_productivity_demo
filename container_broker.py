@@ -74,8 +74,10 @@ def units(prefix="case1", offset=0, igpu_llm=False, weights=None):
             result[f"B70/{name}"] = Unit("B70", name, small+offset, folder, folder,
                                          f"{prefix}-{name.replace('_', '-')}-{small+offset}")
     for name, item in ovms_extra.VARIANTS.items():
-        if weights and not igpu_llm and ovms_extra.present(weights, name):
+        if weights and ovms_extra.present(weights, name):
             for device in ovms_extra.OFFSET:
+                if device == "B70" and igpu_llm:
+                    continue
                 own = ovms_extra.port(name, device, offset)
                 result[f"{device}/{name}"] = Unit(device, name, own, name, item.model,
                                                  f"{prefix}-{name.replace('_', '-')}-{own}")

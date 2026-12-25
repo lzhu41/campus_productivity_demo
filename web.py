@@ -23,7 +23,7 @@ from extra_models import KINDS
 from chain import exercise
 from deployment_config import defaults, plan, validate_settings
 from monitor import card_memory
-from operator_access import local_request, operator_socket
+from operator_access import allowed, local_request, operator_socket
 from readiness import ROUTE_KEYS, TTL, Services, modality
 from workbench import Workbench, profile, validate
 
@@ -125,7 +125,20 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def permitted(self):
+        """With <root>/private/access-token present, every TCP request needs it; read each time."""
+        access = getattr(self.server, "access", None)
+        if self.operator or not access or allowed(access, self.headers):
+            return True
+        self.send_response(401)
+        self.send_header("WWW-Authenticate", 'Basic realm="campus", charset="UTF-8"')
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+        return False
+
     def do_GET(self):
+        if not self.permitted():
+            return
         if self.operator and not local_request(self.headers, False):
             return self.send(403)
         if self.path == "/":
@@ -490,6 +503,8 @@ class Handler(BaseHTTPRequestHandler):
             desk.slot.release()
 
     def do_POST(self):
+        if not self.permitted():
+            return
         if self.operator and not local_request(self.headers, True):
             return self.respond(403, error="仅允许同源 SSH 操作 / Local same-origin requests only")
         if self.path not in ("/session", "/service", "/deployment", "/preview", "/trial", "/prepare", "/start", "/poll",
@@ -534,6 +549,7 @@ if __name__ == "__main__":
     parser.add_argument("--operator-socket", type=Path, help="Private Unix socket for SSH operators")
     parser.add_argument("--broker-socket", type=Path, help="Optional private fixed-project container broker")
     parser.add_argument("--site", type=Path, help="JSON describing this machine; defaults to P1")
+    parser.add_argument("--access-file", type=Path, help="Optional file holding an access token")
     args = parser.parse_args()
     if args.site:
         site_info.load(args.site)
@@ -549,6 +565,7 @@ if __name__ == "__main__":
         server.javascript = Path("workbench.js").read_bytes()
         server.deployment_js = Path("deployment.js").read_bytes()
         server.args = args
+        server.access = args.access_file
         server.profile = profile(args.mode, server.config, args.weights)
         server.catalog = Catalog(args, server.config, server.profile)
         from native_pool import Pool

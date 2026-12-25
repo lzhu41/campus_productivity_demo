@@ -148,7 +148,7 @@ class Catalog:
                 self.extra["B70/vLLM/"+kind.removeprefix("vllm_")] = dict(key=kind, device="B70", profile=[
                     vllm_pooling.MODELS[kind][0], "FP16", "N/A", round(size/1e9, 3), "vLLM XPU 0.35.0",
                     device_label("B70")])
-        if args.weights and args.mode != "demo" and card_present():
+        if args.weights and args.mode != "demo":
             self.discover_ovms(args.weights.resolve())
         if args.vl_root:
             for role in ("Embedding", "Reranker"):
@@ -206,6 +206,8 @@ class Catalog:
             if not ovms_extra.present(weights, name):
                 continue
             for device in ovms_extra.OFFSET:
+                if device == "B70" and not card_present():
+                    continue
                 ident = f"{name}:{device}"
                 if item.key in extra_models.KINDS:
                     meta = [item.title, item.precision, "N/A", 0, "", ""]

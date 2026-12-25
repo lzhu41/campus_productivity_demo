@@ -656,7 +656,7 @@ function machineItems(m){
  return [['CPU',m.cpu],['核心 / 线程',cores&&`${cores} · ${count(m.threads)} 线程`],['内存 / Memory',size(m.memory_gb)],
   ['核显 / iGPU',gpus(true)],['独显 / dGPU',gpus(false)],['NPU',m.npu],
   ['磁盘可用 / Disk',m.disk_free_gb==null?'':`${size(m.disk_free_gb)} / ${size(m.disk_total_gb)}`],
-  ['系统 / OS',[m.os,m.kernel&&`内核 ${m.kernel}`].filter(Boolean).join(' · ')]].filter(([,value])=>value);
+  ['系统 / OS',[m.os,m.kernel&&`内核 ${m.kernel}`].filter(Boolean).join(' · ')],['版本 / Version',m.version]].filter(([,value])=>value);
 }
 // Which models each piece of hardware is running right now, from the same list as the table.
 let detected={};

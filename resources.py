@@ -75,6 +75,11 @@ def hardware():
                 os=field(read("/etc/os-release"), "PRETTY_NAME", "="), kernel=platform.release())
 
 
+def release():
+    """Written next to the code when a release is made: "<commit> <date>"."""
+    return read(Path(__file__).resolve().parent/"VERSION").split(" ")[0].strip() or "dev"
+
+
 def detect(folder="."):
     disk = shutil.disk_usage(folder)
-    return dict(hardware(), disk_free_gb=round(disk.free/1e9, 1), disk_total_gb=round(disk.total/1e9, 1))
+    return dict(hardware(), version=release(), disk_free_gb=round(disk.free/1e9, 1), disk_total_gb=round(disk.total/1e9, 1))
