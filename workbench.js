@@ -758,7 +758,34 @@ async function platforms(){
   const list=await (await fetch(hub+'/platforms',{signal:AbortSignal.timeout(5000)})).json();
   const add=tag('＋ 添加 / Add',hub+'/');add.className='add';
   bar.replaceChildren(...list.map(p=>tag(p.name,`${host}:${p.port}/`,p.name===site.name)),add);
+  sortable(bar,hub);
  }catch{}
+}
+// Drag a platform tag to reorder; the hub keeps the order for every page and visitor.
+function sortable(bar,hub){
+ let dragged=null,before='';
+ const tags=()=>[...bar.querySelectorAll('a:not(.add)')],names=()=>tags().map(a=>a.textContent);
+ for(const a of tags()){
+  a.draggable=true;a.title='拖动排序 / Drag to reorder';
+  a.ondragstart=e=>{dragged=a;before=names().join('\n');e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',a.textContent)};
+  a.ondragend=async()=>{
+   dragged=null;
+   if(names().join('\n')===before)return;
+   try{
+    const r=await fetch(hub+'/order',{method:'POST',headers:{'Content-Type':'application/json','X-Campus-UI':'1'},body:JSON.stringify({names:names()})});
+    if(!r.ok)throw Error();
+   }catch{platforms()}  // Not saved: show the order the hub still has.
+  };
+ }
+ bar.ondragover=e=>{
+  if(!dragged)return;
+  e.preventDefault();
+  const over=e.target.closest('a:not(.add)');
+  if(!over||over===dragged)return;
+  const box=over.getBoundingClientRect();
+  bar.insertBefore(dragged,e.clientX<box.left+box.width/2?over:over.nextSibling);
+ };
+ bar.ondrop=e=>e.preventDefault();
 }
 async function init(){
  platforms();

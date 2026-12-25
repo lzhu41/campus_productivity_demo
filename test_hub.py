@@ -49,6 +49,18 @@ class LocalLlmTests(unittest.TestCase):
         self.assertEqual((unit.device, unit.port, unit.folder), ("UHD770", 39127, "llm"))
 
 
+class OrderTests(unittest.TestCase):
+    def test_tags_keep_the_dragged_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            hub = Hub(Path(tmp))
+            hub.items = [dict(name=n, port=i, state="就绪") for i, n in enumerate("abc")]
+            hub.reorder(["c", "a"])
+            self.assertEqual([p["name"] for p in Hub(Path(tmp)).platforms()], ["c", "a", "b"])
+            for bad in ("abc", ["a", "a"], [1]):
+                with self.assertRaises(ValueError):
+                    hub.reorder(bad)
+
+
 class RotationTests(unittest.TestCase):
     def test_sample_file_is_rotated_past_the_limit(self):
         with tempfile.TemporaryDirectory() as tmp:

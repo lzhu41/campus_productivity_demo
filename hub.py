@@ -15,6 +15,7 @@ import threading
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlsplit
 
 HERE = Path(__file__).resolve().parent
 FIRST_PORT = 8847
@@ -83,6 +84,15 @@ class Hub:
     def platforms(self):
         with self.lock:
             return [dict(name=p["name"], port=p["port"]) for p in self.items if p["state"] == "就绪"]
+
+    def reorder(self, names):
+        """Put the named platforms in this order; any not named keep their places at the end."""
+        if not isinstance(names, list) or not all(isinstance(n, str) for n in names) or len(set(names)) != len(names):
+            raise ValueError("顺序格式不对")
+        with self.lock:
+            rank = {name: n for n, name in enumerate(names)}
+            self.items.sort(key=lambda p: rank.get(p["name"], len(rank)))
+            self.save()
 
     def status(self):
         with self.lock:
@@ -186,8 +196,41 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, self.server.hub.status())
         self.reply(404, dict(error="Not found"))
 
+    def workbench_origin(self):
+        """The origin of a workbench page: this host on another port."""
+        origin = self.headers.get("Origin", "")
+        mine = urlsplit("//"+self.headers.get("Host", "")).hostname
+        return origin if mine and urlsplit(origin).hostname == mine else None
+
+    def do_OPTIONS(self):
+        # Only the tag order may be changed from a workbench page, and only one on this host.
+        origin = self.workbench_origin()
+        if self.path != "/order" or not origin:
+            return self.reply(403, dict(error="Forbidden"))
+        self.send_response(204)
+        for key, value in (("Access-Control-Allow-Origin", origin), ("Access-Control-Allow-Methods", "POST"),
+                           ("Access-Control-Allow-Headers", "Content-Type, X-Campus-UI")):
+            self.send_header(key, value)
+        self.end_headers()
+
+    def order(self):
+        origin = self.workbench_origin()
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+            if not origin or self.headers.get("X-Campus-UI") != "1" or not 0 < size <= 4096:
+                return self.reply(403, dict(error="Forbidden"))
+            data = json.loads(self.rfile.read(size))
+            self.server.hub.reorder(data["names"])
+        except (ValueError, KeyError, TypeError) as exc:
+            return self.reply(400, dict(error=str(exc)))
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Origin", origin)
+        self.end_headers()
+
     def do_POST(self):
-        # The custom header cannot be sent cross-site without a preflight, which is never granted.
+        if self.path == "/order":
+            return self.order()
+        # The custom header cannot be sent cross-site without a preflight, which /add never grants.
         if self.path != "/add" or self.headers.get("X-Campus-UI") != "1":
             return self.reply(403, dict(error="Forbidden"))
         hub, entry = self.server.hub, None

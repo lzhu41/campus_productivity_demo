@@ -154,7 +154,7 @@ cd {root}/private
 import json, re, openvino as ov
 core = ov.Core()
 def clean(text):
-    return " ".join(re.sub(r"\\((R|TM|iGPU|dGPU)\\)|GPU|Graphics|CPU", " ", text).split())
+    return " ".join(re.sub(r"\\d+th Gen|\\((R|TM|iGPU|dGPU)\\)|GPU|Graphics|CPU", " ", text).split())
 cpu = clean(core.get_property("CPU", "FULL_DEVICE_NAME"))
 igpu = next(clean(core.get_property(d, "FULL_DEVICE_NAME")) for d in core.available_devices
             if d.startswith("GPU") and "INTEGRATED" in str(core.get_property(d, "DEVICE_TYPE")).upper())
