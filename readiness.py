@@ -6,6 +6,7 @@ from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 from campus import Trace, stage
+import vllm_pooling
 from catalog import LLM
 from deployment_config import Broker, MTP_REASON, defaults
 from ingest import InputError
@@ -76,7 +77,10 @@ class Service:
         base = f"{u.scheme}://{u.hostname}:{u.port}"
         identity = listeners.get(self.port) if listeners is not None else None
         try:
-            if self.key == "answer":
+            if self.key in vllm_pooling.KINDS:
+                path = "/v1/models"
+                ready = await client.get(base+"/health")
+            elif self.key == "answer":
                 path = u.path.removesuffix("/chat/completions") + "/models"
                 ready = await client.get(base+("/v2/health/ready" if SITE["llm_local"] else "/health"))
             else:
@@ -132,6 +136,13 @@ class Services:
             if self.broker and key != "query_embedding" and not (key == "answer" and SITE["llm_remote"]):
                 llm = "UHD770/llm" if SITE["llm_local"] else "B70/llm"
                 self.managed[ident] = llm if key == "answer" else f"{device}/{key}"
+        for ident, option in catalog.extra.items():
+            if ident in catalog.native:
+                continue
+            self.items[ident] = Service(ident, option["key"], option["device"], vllm_pooling.url(option["key"]),
+                                        option["profile"][0], tuple(option["profile"]))
+            if self.broker:
+                self.managed[ident] = "B70/"+option["key"]
         for ident, (_, _, kind) in catalog.native.items():
             key = "doc" if kind == "embedding" else kind
             option = catalog.extra.get(ident) or catalog.options[key][ident]
@@ -169,6 +180,8 @@ class Services:
         elif ident in self.managed:
             info = self.broker_state.get(self.managed[ident], {})
             managed = info.get("enabled", False)
+            if ident in self.catalog.extra:
+                choice = ident
             reason = info.get("reason") or ("" if info else "代理不可用，无法启停 / Broker unavailable")
             result.update(start_ms=info.get("start_ms"))
             if result["state"] == "fault" and info.get("reason"):
@@ -210,6 +223,8 @@ class Services:
         for key, ident in route.items():
             if ident in ids and ident in self.catalog.native:
                 self.pool.bind(api, "query" if key == "query_embedding" else key, ident)
+            elif ident in ids and key in vllm_pooling.KINDS:
+                api.native[key] = vllm_pooling.Client(api.client, key)
 
     def resolve(self, key, choice):
         if choice in self.catalog.native:

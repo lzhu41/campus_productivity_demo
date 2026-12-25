@@ -55,3 +55,4 @@
 !/test_hub.py
 !/vram.py
 !/test_vram.py
+!/vllm_pooling.py

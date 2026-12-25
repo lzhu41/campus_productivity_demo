@@ -17,9 +17,9 @@ MODELS = {
     "vl_embedding": ("qwen3vl_embedding", "Qwen3-VL-Embedding-2B", "INT8", ("text",)),
     "vl_rerank": ("qwen3vl_reranker", "Qwen3-VL-Reranker-2B", "INT8", ("text",)),
 }
-KINDS = tuple(MODELS)
-UNITS = dict(siglip="pairs", siglip_int8="pairs", whisper="clips", vl_embedding="queries", vl_rerank="pairs")
-SPECS = dict(siglip="1 image 224×224 + 1 text", siglip_int8="1 image 224×224 + 1 text",
+KINDS = tuple(MODELS)+("vllm_embedding", "vllm_rerank")
+UNITS = dict(vllm_embedding="queries", vllm_rerank="pairs", siglip="pairs", siglip_int8="pairs", whisper="clips", vl_embedding="queries", vl_rerank="pairs")
+SPECS = dict(vllm_embedding="1 text", vllm_rerank="4 pairs", siglip="1 image 224×224 + 1 text", siglip_int8="1 image 224×224 + 1 text",
              whisper="2 s synthetic audio", vl_embedding="1 text · 256 tokens",
              vl_rerank="4 pairs · 256 tokens")
 WHISPER_FILES = tuple(f"openvino_{part}.{suffix}" for part in ("encoder_model", "decoder_model", "tokenizer",
@@ -173,6 +173,10 @@ def sample(kind):
     """Arguments and a check of the reply for one synthetic request."""
     if kind == "whisper":
         return (tone(),), lambda r: isinstance(r, str)
+    if kind == "vllm_embedding":
+        return ([QUERY],), lambda r: len(r) == 1 and len(r[0]) == 1024
+    if kind == "vllm_rerank":
+        return (QUERY, DOCS), lambda r: sorted(i for i, _ in r) == list(range(len(DOCS)))
     if kind == "vl_embedding":
         return ([QUERY],), lambda r: len(r) == 1 and len(r[0]) == 2048
     if kind == "vl_rerank":
@@ -185,4 +189,4 @@ async def invoke(api, kind):
     args, check = sample(kind)
     if not check(await api.native[kind].infer(*args)):
         raise InputError("模型输出异常 / Unexpected output")
-    return len(DOCS) if kind == "vl_rerank" else 1
+    return len(DOCS) if kind in ("vl_rerank", "vllm_rerank") else 1

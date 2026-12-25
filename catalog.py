@@ -5,6 +5,7 @@ from filecmp import cmp
 from urllib.parse import urlsplit
 
 import extra_models
+import vllm_pooling
 from ingest import InputError
 from site_info import SITE
 from routing import ROLES, SHIFT, devices, endpoint, freeze
@@ -136,6 +137,15 @@ class Catalog:
                 self.discover_ocr(extra.resolve()/f"ppocrv5_{size}_int8", f"ppocrv5-{size}-int8",
                                   f"PP-OCRv5 {size}", "INT8")
             self.discover_extra(extra.resolve())
+        if args.weights and args.mode != "demo" and "B70" in self.remote.get("rerank", ()):
+            for kind in vllm_pooling.KINDS:
+                if not vllm_pooling.present(args.weights, kind):
+                    continue
+                folder = args.weights/"vllm"/vllm_pooling.MODELS[kind][0]
+                size = sum(p.stat().st_size for p in folder.glob("*") if p.suffix in (".bin", ".safetensors"))
+                self.extra["B70/vLLM/"+kind.removeprefix("vllm_")] = dict(key=kind, device="B70", profile=[
+                    vllm_pooling.MODELS[kind][0], "FP16", "N/A", round(size/1e9, 3), "vLLM XPU 0.35.0",
+                    device_label("B70")])
         if args.vl_root:
             for role in ("Embedding", "Reranker"):
                 name = f"Qwen3-VL-{role}-2B"

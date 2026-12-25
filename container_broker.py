@@ -23,6 +23,7 @@ import threading
 import time
 
 import affinity
+import vllm_pooling
 from deployment_config import validate_settings
 
 
@@ -67,6 +68,10 @@ def units(prefix="case1", offset=0, igpu_llm=False):
         for role, (folder, model) in ROLES.items():
             small = PORTS[role] + 200 + offset
             result[f"B70/{role}"] = Unit("B70", role, small, folder, model, f"{prefix}-{role}-{small}")
+    if not igpu_llm:
+        for name, (folder, small, _) in vllm_pooling.MODELS.items():
+            result[f"B70/{name}"] = Unit("B70", name, small+offset, folder, folder,
+                                         f"{prefix}-{name.replace('_', '-')}-{small+offset}")
     if igpu_llm:  # A machine without the B70 serves the LLM with OVMS from models/uhd/llm.
         result["UHD770/llm"] = Unit("UHD770", "llm", port, "llm", LLM, f"{prefix}-llm-{port}")
     else:
@@ -155,8 +160,14 @@ def render(device):
     return matches[0]
 
 
+def is_pooling(unit):
+    return unit.role in vllm_pooling.KINDS
+
+
 def base_dir(root, unit):
-    """CPU graphs and the vLLM weights sit in the root; GPU graphs of small models in uhd."""
+    """CPU graphs and the LLM weights sit in the root; GPU graphs of small models in uhd."""
+    if is_pooling(unit):
+        return root/"vllm"/unit.folder
     return (root if unit.device == "CPU" or is_vllm(unit) else root/"uhd")/unit.folder
 
 
@@ -167,7 +178,9 @@ def model_dir(root, unit):
     files = list(folder.rglob("*"))
     require(all(not p.is_symlink() and (p.is_file() or p.is_dir()) for p in files),
             "Unsafe model tree")
-    if is_vllm(unit):
+    if is_pooling(unit):
+        require(vllm_pooling.present(root, unit.role), "Missing model weights")
+    elif is_vllm(unit):
         config = json.loads((folder/"config.json").read_text())
         q = config["quantization_config"]
         require(config["model_type"] == "qwen3_5_moe"
@@ -206,6 +219,10 @@ def cpulist(text):
 
 def command(unit, settings):
     """Container arguments after the image, identical to deploy.sh."""
+    if is_pooling(unit):
+        return ["/model", "--served-model-name", unit.model, "--runner", "pooling", "--dtype", "float16",
+                "--enforce-eager", "--max-model-len", "512",
+                "--gpu-memory-utilization", str(vllm_pooling.MODELS[unit.role][2])]
     if is_vllm(unit):
         args = ["/model", "--served-model-name", LLM]
         for key in ("max_model_len", "max_num_seqs"):
@@ -244,7 +261,7 @@ def verify(info, cpus):
 
 
 def ready(unit):
-    llm = is_vllm(unit)
+    llm = is_vllm(unit) or is_pooling(unit)
     ocr = unit.role in ("det", "rec")
     path = "/v2/models/"+unit.model if ocr else ("/v1/models" if llm else "/v3/models")
     try:
@@ -305,7 +322,7 @@ class Broker:
             mounts = [m for m in info["Mounts"] if m["Destination"] == "/model"]
             devices = [d["PathOnHost"] for d in host.get("Devices") or []]
             expected = [] if unit.device == "CPU" else [str(render(unit.device)[0])]
-            return (info["Image"] == (VLLM_ID if is_vllm(unit) else OVMS_ID)
+            return (info["Image"] == (VLLM_ID if is_vllm(unit) or is_pooling(unit) else OVMS_ID)
                     and info["Config"]["Cmd"] == command(unit, launch_settings(unit, info))
                     and host["PortBindings"] == {"8000/tcp": [{"HostIp": "127.0.0.1",
                                                               "HostPort": str(unit.port)}]}
@@ -337,7 +354,7 @@ class Broker:
         else:
             node, gid, _ = render(unit.device)
             args += ["--device", str(node), "--group-add", str(gid)]
-        if is_vllm(unit):
+        if is_vllm(unit) or is_pooling(unit):
             args += ["--shm-size", "2g", "-e", "HOME=/tmp", "-e", "HF_HUB_OFFLINE=1",
                      "-e", "VLLM_NO_USAGE_STATS=1", VLLM]
         else:

@@ -10,7 +10,8 @@ def num(value):
 
 # GB taken on the card by one instance, rounded up from measurements on the Arc Pro B70.
 NEED = dict(doc=1.0, query_embedding=1.0, rerank=1.5, asr=2.0, det=1.0, rec=.3,
-            siglip=1.0, siglip_int8=1.0, whisper=2.0, vl_embedding=2.2, vl_rerank=2.2)
+            siglip=1.0, siglip_int8=1.0, whisper=2.0, vl_embedding=2.2, vl_rerank=2.2,
+            vllm_embedding=1.7, vllm_rerank=1.7)
 RESERVE = .5  # Left free so that running models can still allocate work buffers.
 
 
