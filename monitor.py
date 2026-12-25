@@ -166,11 +166,14 @@ def shared_gb(pci, root=Path("/proc")):
 
 
 def engine_cycles(pci, root=Path("/proc")):
-    """xe busy and elapsed cycles by (client, engine); other drivers give an empty result."""
+    """Busy and elapsed counts by (client, engine): xe counts cycles, i915 nanoseconds."""
     result = {}
+    now = time.monotonic_ns()
     for client, rows in drm_clients(pci, root).items():
         for key, value in rows.items():
-            if key.startswith("drm-cycles-"):
+            if key.startswith("drm-engine-") and not key.startswith("drm-engine-capacity-"):
+                result[client, key.removeprefix("drm-engine-")] = int(value.split()[0]), now
+            elif key.startswith("drm-cycles-"):
                 engine = key.removeprefix("drm-cycles-")
                 total = rows.get("drm-total-cycles-"+engine)
                 if total:
@@ -242,11 +245,12 @@ def gpu(out, device, stop, name=""):
             # Bus 00 holds the integrated GPU, which shares system memory.
             if str(values.get("pci")).startswith("0000:00:"):
                 values.update(gb=shared_gb(values["pci"]), total_gb=None)
-                if values.get("percent") is None:  # xe iGPU: xpu-smi has no utilization
-                    previous, cycles = cycles, engine_cycles(values["pci"])
-                    values["percent"] = busy_percent(previous, cycles) if cycles else None
             else:
                 values.update(total_gb=total, name=name)
+            # Some drivers and xpu-smi versions report no utilization.
+            if values.get("percent") is None and values.get("pci"):
+                previous, cycles = cycles, engine_cycles(values["pci"])
+                values["percent"] = busy_percent(previous, cycles) if cycles else None
         except (OSError, subprocess.SubprocessError, ValueError):
             values = dict(error="xpu-smi unavailable")
         now = time.monotonic()

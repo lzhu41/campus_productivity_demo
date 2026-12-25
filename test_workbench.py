@@ -8,7 +8,7 @@ from catalog import Catalog
 from ir_worker import rank_pairs
 from probe import drive
 from web import live_point
-from monitor import average, busy_percent, discovered, low_power, npu_devices, npu_values, shared_gb
+from monitor import average, busy_percent, discovered, engine_cycles, low_power, npu_devices, npu_values, shared_gb
 from ingest import InputError, decode_files
 from routing import freeze
 from services import Demo, record_usage
@@ -68,6 +68,16 @@ class DeskTests(unittest.IsolatedAsyncioTestCase):
         data = dict(device_list=[dict(device_id=n, device_name="Intel(R) Arc(TM) Pro B60 Graphics")
                                  for n in range(8)])
         self.assertEqual(discovered(data), [(n, "Arc Pro B60") for n in range(8)])
+
+    def test_i915_engine_time_is_read_as_busy_over_elapsed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"1/fdinfo/3"
+            path.parent.mkdir(parents=True)
+            path.write_text("drm-pdev:\t0000:00:02.0\ndrm-client-id:\t7\ndrm-engine-render:\t500 ns\n"
+                            "drm-engine-capacity-video:\t2\n")
+            counts = engine_cycles("0000:00:02.0", Path(tmp))
+            self.assertEqual(list(counts), [("7", "render")])
+            self.assertEqual(counts["7", "render"][0], 500)
 
     def test_xe_busy_share_uses_the_busiest_engine(self):
         before = {("1", "ccs"): (0, 1000), ("2", "ccs"): (0, 1000), ("1", "bcs"): (0, 1000)}
