@@ -359,7 +359,7 @@ function testDocView(role){
    '快测：预热 1 次，再顺序请求 3 次，并发 1。',
    '延迟 ×1：预热 1 次，并发 1，在设定时长内一个接一个发请求。',
    '吞吐 ×N：预热 1 次，N 路并发（页面上的“并发 N”，1–4），每一路收到回复后立刻发下一个。',
-   '时长 1–300 秒，默认 60；到时不再发新请求，等在途请求完成。']),
+   '时长 1–300 秒，默认 20；到时不再发新请求，等在途请求完成。']),
   el('h4','通用指标'),list([
    'P50 / P95：调用端计时的单次请求耗时（含本机传输），取最近秩。',
    'QPS = 成功请求数 ÷ 测量时长；工作量吞吐 = 处理总量 ÷ 测量时长（快测用 3 次耗时之和）。',
@@ -1206,20 +1206,20 @@ const groups=Object.fromEntries([['cpu','CPU',site.cpu_short],['mem','系统内�
 }));
 const charts=[
  {hw:'cpu',name:'P 核',color:'#58f4c1',filter:host,value:p=>p.P.percent,group:'P',gap:500},
- {hw:'cpu',name:'E 核',color:'#83baff',dash:[6,3],filter:host,value:p=>p.E.percent,group:'E',gap:500},
- {hw:'cpu',name:'LP-E 核',color:'#c7b8ff',dash:[2,3],filter:host,value:p=>p.LPE?.percent,group:'LPE',gap:500},
+ {hw:'cpu',name:'E 核',color:'#83baff',filter:host,value:p=>p.E.percent,group:'E',gap:500},
+ {hw:'cpu',name:'LP-E 核',color:'#c7b8ff',filter:host,value:p=>p.LPE?.percent,group:'LPE',gap:500},
  {hw:'igpu',name:'利用率',color:'#ffd060',filter:integrated,value:p=>p.percent},
  {hw:'npu',name:'利用率',color:'#8ee6ff',filter:npu,value:p=>p.percent},
  {hw:'npu',name:'占用内存',color:'#ffc2d8',filter:npu,value:p=>p.mb,unit:'MB'},
- {hw:'dgpu',name:'利用率',color:'#ff96d2',dash:[10,3],filter:discrete,value:p=>p.percent},
+ {hw:'dgpu',name:'利用率',color:'#ff96d2',filter:discrete,value:p=>p.percent},
  {hw:'mem',name:'占用',color:'#c9f27a',filter:host,value:p=>p.ram_gb,unit:'GB',total:p=>p.ram_total_gb,gap:500},
  {hw:'mem',name:'带宽 读/写',color:'#7ad7ff',filter:p=>p.source==='dram',value:p=>p.read,second:p=>p.write,unit:'GB/s',gap:500},
  {hw:'igpu',name:'已分配内存',color:'#ffb27a',filter:integrated,value:p=>p.gb,unit:'GB',shared:true},
  {hw:'dgpu',name:'显存',color:'#d3a6ff',filter:discrete,value:p=>p.gb,unit:'GB',total:p=>p.total_gb},
  {hw:'dgpu',name:'显存带宽 读/写',color:'#ff9d9d',filter:discrete,value:p=>p.read,second:p=>p.write,unit:'GB/s'},
  {hw:'cpu',name:'P 核频率',color:'#58f4c1',filter:host,value:p=>p.P?.mhz,core:'P',unit:'MHz',gap:500},
- {hw:'cpu',name:'E 核频率',color:'#83baff',dash:[6,3],filter:host,value:p=>p.E?.mhz,core:'E',unit:'MHz',gap:500},
- {hw:'cpu',name:'LP-E 核频率',color:'#c7b8ff',dash:[2,3],filter:host,value:p=>p.LPE?.mhz,core:'LPE',unit:'MHz',gap:500},
+ {hw:'cpu',name:'E 核频率',color:'#83baff',filter:host,value:p=>p.E?.mhz,core:'E',unit:'MHz',gap:500},
+ {hw:'cpu',name:'LP-E 核频率',color:'#c7b8ff',filter:host,value:p=>p.LPE?.mhz,core:'LPE',unit:'MHz',gap:500},
  {hw:'igpu',name:'频率',color:'#ffd060',filter:integrated,value:p=>p.mhz,unit:'MHz'},
  {hw:'npu',name:'频率',color:'#8ee6ff',filter:npu,value:p=>p.mhz,unit:'MHz'},
  {hw:'dgpu',name:'频率',color:'#ff96d2',filter:discrete,value:p=>p.mhz,unit:'MHz'}
@@ -1228,7 +1228,7 @@ const charts=[
  caption.append(legend);
  reading.style.color=chart.color;caption.append(reading);fig.append(caption,canvas);groups[chart.hw].body.append(fig);
  canvas.ariaLabel=`${groups[chart.hw].title} ${chart.name}`;
- return {dash:[],unit:'%',gap:2200,...chart,fig,canvas,reading,legend};
+ return {unit:'%',gap:2200,...chart,fig,canvas,reading,legend};
 });
 // With several cards each chart draws one line per card, listed again as text below.
 const cardColors=['#ff96d2','#ffd060','#58f4c1','#83baff','#ff9d9d','#c9f27a','#d3a6ff','#8ee6ff'];
@@ -1255,7 +1255,7 @@ function plots(){
  const cores=points.findLast(host);
  // Only machines with an NPU send its samples.
  groups.npu.box.hidden=!points.some(npu);
- for(const {canvas,color,dash,value,second,filter,reading,gap,legend,name,group,unit,shared,total,hw,fig,core} of charts){
+ for(const {canvas,color,value,second,filter,reading,gap,legend,name,group,unit,shared,total,hw,fig,core} of charts){
   // A core type this processor does not have gets no chart.
   if(group||core)fig.hidden=!!cores&&!cores[group||core]?.capacity;
   if(groups[hw].box.hidden||folded.has(hw)||fig.hidden)continue;
@@ -1273,13 +1273,13 @@ function plots(){
    ctx.fillText(num(v),1,y+3);ctx.fillRect(29,y,w-34,.25);
   }
   ctx.fillText('−30s',29,66);ctx.fillText('−15s',x(now-15000)-10,66);ctx.fillText('0s',w-16,66);
-  ctx.lineWidth=many&&hw==='dgpu'?1.5:2.3;
+  ctx.lineWidth=1.2;
   const lines=hw==='dgpu'&&many?cards.map(c=>rows.filter(p=>p.pci===c)):[rows];
   const nearest=lines.map((line,i)=>{
    let near;
    ctx.strokeStyle=lines.length>1?cardColors[i%8]:color;
    // The second series (write) is drawn dashed over the first (read).
-   for(const [read,style,alpha] of [[value,lines.length>1?[]:dash,1],...(second?[[second,[4,3],.6]]:[])]){
+   for(const [read,style,alpha] of [[value,[],1],...(second?[[second,[4,3],.6]]:[])]){
     let prev;ctx.globalAlpha=alpha;ctx.setLineDash(style);ctx.beginPath();
     for(const p of line){
      if(!near||Math.abs(p.ts-target)<Math.abs(near.ts-target))near=p;

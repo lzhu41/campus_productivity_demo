@@ -222,7 +222,7 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <small id="endpointInfo"></small><small id="timings"></small><div id="endpointError"></div>
 <div class="toolbar"><button id="serviceStart">启动 / Start</button><button id="serviceWarm">单服务预热 / Warmup</button><button id="serviceStop">停止 / Stop</button></div>
 <div class="toolbar"><label>角色 / Role <select id="serviceRole"></select></label><label>并发 N <select id="serviceN"></select></label>
-<label>时长 / s <input type="number" id="serviceDuration" required min="1" max="300" step="1" value="60"></label></div>
+<label>时长 / s <input type="number" id="serviceDuration" required min="1" max="300" step="1" value="20"></label></div>
 <div class="toolbar"><button id="serviceQuick">快测 / Quick</button><button id="serviceLatency">延迟 / Latency ×1</button><button id="serviceThroughput">吞吐 / Throughput ×N</button></div>
 <small id="serviceHint"></small>
 <details id="testDoc"><summary>测试说明 / How the tests work</summary><div id="testDocBody"></div></details>
@@ -314,7 +314,7 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <h3>单模型测试 / Benchmark</h3><small>合成输入 · 预热 1 次 · 快测 3 次</small>
 <label>计时模式 / Mode<select id="metric"><option value="latency">延迟 / Latency ×1</option><option value="throughput">吞吐 / Throughput</option></select></label>
 <label>并发 / Workers<select id="workers" disabled></select></label>
-<label>时长 / Duration <input id="duration" type="number" required min="1" max="300" step="1" value="60"> s</label>
+<label>时长 / Duration <input id="duration" type="number" required min="1" max="300" step="1" value="20"> s</label>
 <small id="nodeHint"></small>
 <button class="run" id="quick">快测 / Test</button><button class="run" id="minute">计时测试 / Timed</button>
 </div>
