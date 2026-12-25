@@ -58,6 +58,8 @@
 !/vllm_pooling.py
 !/BACKLOG.md
 !/resources.py
+!/metrics_export.py
+!/test_metrics_export.py
 !/test_resources.py
 !/ovms_extra.py
 !/test_ovms_extra.py

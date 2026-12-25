@@ -213,3 +213,6 @@ Linux `/proc/stat` 差分计算逻辑线程占用，SMT 兄弟平均为物理核
 - **单机访问**：页面默认只监听本机（`127.0.0.1:48860`）。在机器上执行 `python ctl.py lan on`，下次更新后同一网络内可打开 `http://<机器IP>:48860/`。页面默认不设口令，任何能打开的人都能启停模型；`python ctl.py token <口令>` 启用口令（浏览器用户名任意），`token --clear` 取消。`lan` 目前只对 provision.py 部署的机器生效。
 - **命令行**：`python ctl.py status | list | start <id> | stop <id>`，远程加 `--url`，口令放环境变量 `CAMPUS_TOKEN`。
 
+## 下载指标
+
+“实时负载”面板顶部可下载最近 N 分钟（默认 5，最多 120）的采样：zip 内含每个来源一份 CSV、原样的 `raw.jsonl` 和机器信息 `info.json`。接口为 `GET /metrics.zip?minutes=N`。数值保持采样原始精度。

@@ -1,0 +1,51 @@
+import csv
+import io
+import json
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+import metrics_export
+
+NOW = 1_800_000_000_000
+
+
+class ExportTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name)/"host.jsonl"
+
+    def write(self, path, ages, source="cpu", unfinished=""):
+        path.write_text("".join(json.dumps(dict(
+            source=source, ts=NOW-age*1000,
+            cores=[dict(kind="P", ids=[0, 1], percent=age)]))+"\n" for age in ages)+unfinished)
+
+    def read(self, minutes):
+        data = metrics_export.archive(self.path, minutes, NOW, dict(name="测试机"))
+        with zipfile.ZipFile(io.BytesIO(data)) as zipped:
+            return {name: zipped.read(name).decode("utf-8-sig") for name in zipped.namelist()}
+
+    def test_window_spans_the_rotated_file_and_skips_the_unfinished_line(self):
+        self.write(self.path.with_name("host.jsonl.1"), [900, 400, 200])
+        self.write(self.path, [100, 1], unfinished='{"source":"cpu","ts":')
+        files = self.read(5)
+        rows = list(csv.DictReader(io.StringIO(files["cpu.csv"])))
+        self.assertEqual([r["cores.P0.percent"] for r in rows], ["200", "100", "1"])
+        self.assertEqual(len(files["raw.jsonl"].splitlines()), 3)
+        self.assertEqual(json.loads(files["info.json"])["records"], {"cpu": 3})
+
+    def test_blocks_do_not_split_lines(self):
+        self.write(self.path, range(200, 0, -1))
+        block, metrics_export.BLOCK = metrics_export.BLOCK, 37
+        self.addCleanup(setattr, metrics_export, "BLOCK", block)
+        self.assertEqual(len(self.read(5)["raw.jsonl"].splitlines()), 200)
+
+    def test_no_samples_still_gives_an_archive(self):
+        self.write(self.path, [])
+        self.assertEqual(sorted(self.read(5)), ["info.json", "raw.jsonl"])
+
+
+if __name__ == "__main__":
+    unittest.main()

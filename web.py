@@ -12,9 +12,11 @@ from copy import deepcopy
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 from services import Demo, External, Extractive
 from ingest import InputError
+import metrics_export
 import resources
 import site_info
 import vram
@@ -172,6 +174,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, self.server.report.read_bytes(), "text/html", self.path == "/download")
             except FileNotFoundError:
                 return self.send(404)
+        if self.path.split("?")[0] == "/metrics.zip" and self.server.samples:
+            return self.export_metrics()
         if self.path == "/samples" and self.server.samples:
             try:
                 with self.server.samples.open("rb") as f:
@@ -186,6 +190,35 @@ class Handler(BaseHTTPRequestHandler):
             except FileNotFoundError:
                 return self.send(503)
         self.send(404)
+
+    def export_metrics(self):
+        """The last N minutes of samples as a zip; one at a time, since it reads a lot."""
+        query = parse_qs(urlsplit(self.path).query)
+        try:
+            minutes = int(query.get("minutes", ["5"])[0])
+        except ValueError:
+            minutes = 0
+        if not 1 <= minutes <= metrics_export.MAX_MINUTES:
+            return self.respond(400, error=f"时长须为 1–{metrics_export.MAX_MINUTES} 分钟 / Invalid minutes")
+        if not self.server.export_lock.acquire(blocking=False):
+            return self.respond(429, error="正在生成另一份数据，请稍后 / Busy")
+        try:
+            now = time.time_ns()//1000000
+            data = metrics_export.archive(self.server.samples, minutes, now, dict(site_info.SITE, **resources.detect()))
+        except FileNotFoundError:
+            return self.send(503)
+        finally:
+            self.server.export_lock.release()
+        name = time.strftime(f"campus-metrics-%Y%m%d-%H%M%S-{minutes}min.zip")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/zip")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.end_headers()
+        self.wfile.write(data)
 
     def respond(self, status, **obj):
         self.send(status, json.dumps(obj).encode())
@@ -562,6 +595,7 @@ if __name__ == "__main__":
         server.mode = args.mode
         server.desk = Workbench(args.workspaces, args.max_concurrency)
         server.report, server.samples = args.report, args.samples
+        server.export_lock = threading.Lock()
         server.config = {} if args.mode == "demo" else tomllib.loads(args.config.read_text("utf-8-sig"))
         if server.config.get("ocr", {}).get("charset"):
             server.config["ocr"]["charset"] = str((args.config.parent / server.config["ocr"]["charset"]).resolve())
