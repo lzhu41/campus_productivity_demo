@@ -53,7 +53,7 @@ def freeze(config, choices, route, offset):
     for key, device in route.items():
         if device not in choices[key]:
             raise ValueError("设备未部署 / Device unavailable")
-        if device in SHIFT:
+        if device in SHIFT and key in ROLES:  # The large model keeps its own endpoint.
             cfg, field = endpoint(frozen, key)
             url = urlsplit(cfg[field])
             cfg[field] = url._replace(netloc=f"127.0.0.1:{url.port+offset*SHIFT[device]}").geturl()

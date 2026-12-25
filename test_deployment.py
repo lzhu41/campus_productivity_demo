@@ -60,6 +60,31 @@ class EmbeddingTests(unittest.IsolatedAsyncioTestCase):
             (root/"query"/"openvino_model.bin").write_bytes(b"different")
             self.assertNotIn("CPU", Catalog(args, cfg, profile("extract", cfg, root)).combined)
 
+    def test_small_models_get_the_card_and_the_large_model_keeps_its_endpoint(self):
+        with TemporaryDirectory() as tmp, patch("catalog.check", return_value={}), \
+                patch("catalog.has_card", return_value=True), patch.object(Catalog, "discover_ocr"):
+            root = Path(tmp)
+            for base in (root, root/"uhd"):
+                (base/"rerank").mkdir(parents=True)
+                (base/"rerank"/"openvino_model.bin").write_bytes(b"fixture")
+            args = Namespace(mode="external", weights=root, uhd_port_offset=100,
+                             ir_root=None, vl_root=None, broker_socket="fixture")
+            cfg = {k: {} for k in ("doc", "query", "asr", "ocr")}
+            cfg["rerank"] = dict(model="bge-reranker-large", url="http://127.0.0.1:39123/v3/rerank")
+            cfg["llm"] = dict(model="Qwen3.6-35B-A3B-AWQ", url="http://127.0.0.1:39127/v1/chat/completions")
+            catalog = Catalog(args, cfg, profile("external", cfg, root))
+            self.assertEqual(catalog.remote["rerank"], ["CPU", "UHD770", "B70"])
+            self.assertEqual(catalog.remote["answer"], ["B70"])
+            frozen, meta = catalog.select(dict(catalog.baseline, rerank="B70"), {})
+            self.assertIn(":39323/", frozen["rerank"]["url"])
+            self.assertIn(":39127/", frozen["llm"]["url"])
+            self.assertEqual(meta["rerank"][-1], "Intel Arc Pro B70")
+            services = Services(catalog)
+            self.assertEqual(services.managed["B70/OVMS/rerank"], "B70/rerank")
+            self.assertEqual(services.managed["B70/vLLM"], "B70/llm")
+            self.assertEqual(services.device("B70/OVMS/rerank"), "UHD770")
+            self.assertEqual(services.device("B70/vLLM"), "B70")
+
 
 class DeploymentTests(unittest.TestCase):
     def test_b70_settings(self):

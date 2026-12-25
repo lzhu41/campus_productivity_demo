@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 import extra_models
 from ingest import InputError
 from site_info import SITE
-from routing import SHIFT, devices, endpoint, freeze
+from routing import ROLES, SHIFT, devices, endpoint, freeze
 
 
 LLM = ("plan", "terms", "answer")
@@ -110,9 +110,9 @@ class Catalog:
         self.baseline = {k: v[0] for k, v in self.remote.items()}
         for device in ("baseline", *SHIFT):
             route = self.baseline if device == "baseline" else {
-                k: device if device in v else v[0] for k, v in self.remote.items()}
+                k: device if device in v and k in ROLES else v[0] for k, v in self.remote.items()}
             cfg = freeze(config, self.remote, route, args.uhd_port_offset)
-            keys = [k for k, d in route.items() if device == "baseline" or d == device]
+            keys = [k for k, d in route.items() if device == "baseline" or d == device and k in ROLES]
             models = [k for k in keys if k not in TOOLS and args.mode != "demo"
                       and (k not in LLM or args.mode == "external")]
             health = check(cfg, models) if models and args.weights else {}
