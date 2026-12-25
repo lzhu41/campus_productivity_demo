@@ -403,6 +403,8 @@ class Broker:
                 args += ["--device", str(node)]
             for gid in sorted({gid for _, gid in mapped}):
                 args += ["--group-add", str(gid)]
+            if len(mapped) > 1:  # oneCCL finds its peers' cards through these links.
+                args += ["--mount", "type=bind,src=/dev/dri/by-path,dst=/dev/dri/by-path,readonly"]
         if is_vllm(unit) or is_pooling(unit):
             args += ["--shm-size", "2g", "-e", "HOME=/tmp", "-e", "HF_HUB_OFFLINE=1",
                      "-e", "VLLM_NO_USAGE_STATS=1", VLLM]
