@@ -3,6 +3,7 @@
     python ctl.py status
     python ctl.py start CPU/ov_whisper      (ids as printed by `list`)
     python ctl.py --url http://10.0.0.5:48860 list
+    python ctl.py lan on            (on the machine; other computers may open the page after the next update)
     python ctl.py token NEW-TOKEN           (on the machine; `token --clear` removes it)
 """
 import argparse
@@ -19,10 +20,19 @@ def main():
     parser.add_argument("--url", default=BASE)
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent,
                         help="Folder that holds private/access-token")
-    parser.add_argument("command", choices=("status", "list", "start", "stop", "token"))
+    parser.add_argument("command", choices=("status", "list", "start", "stop", "token", "lan"))
     parser.add_argument("value", nargs="?")
     parser.add_argument("--clear", action="store_true")
     args = parser.parse_args()
+    if args.command == "lan":
+        if args.value not in ("on", "off"):
+            parser.error("lan on | off")
+        flag = args.root/"private"/"lan"
+        if args.value == "off":
+            flag.unlink(missing_ok=True)
+        else:
+            flag.touch()
+        return print("下次在 cifa 上点“更新”后生效" + ("；建议同时用 token 设置访问口令" if args.value == "on" else ""))
     if args.command == "token":
         path = args.root/"private"/"access-token"
         if args.clear:

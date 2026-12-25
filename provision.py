@@ -199,10 +199,11 @@ PY
 """
 
 
-def units(root):
+def units(root, lan=False):
+    """`lan` lets other machines on the network open the page; it is off unless asked for."""
     python = root+"/.venv/bin/python"
     web = (f"{python} web.py --mode external --config {root}/app/p1.local.toml --site {root}/private/site.json "
-           f"--host 0.0.0.0 --port 48860 --access-file {root}/private/access-token --weights {root}/models --uhd-port-offset 100 --max-concurrency 4 "
+           f"--host {'0.0.0.0' if lan else '127.0.0.1'} --port 48860 --access-file {root}/private/access-token --weights {root}/models --uhd-port-offset 100 --max-concurrency 4 "
            f"--workspaces {root}/private/workspaces --samples {root}/private/host.jsonl "
            f"--extra-root {root}/models_extra --operator-socket {root}/private/operator.sock "
            f"--broker-socket {root}/private/broker.sock")

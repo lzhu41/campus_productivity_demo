@@ -76,11 +76,14 @@ def switch(root, folder, write_units, page):
     except (OSError, ValueError, KeyError):
         native = []
     home = Path.home()/".config/systemd/user"
+    if not write_units and not all((home/f"{name}.service").is_file() for name in UNITS):
+        raise SystemExit("这台机器的服务还不是持久服务，无法自动更新；没有做任何改动")
     saved = {p: p.read_text() for name in UNITS if (p := home/f"{name}.service").is_file()}
     previous = os.readlink(root/"running") if (root/"running").is_symlink() else None
     point(root, folder)
     if write_units:
-        for name, command in provision.units(str(root)).items():
+        lan = (root/"private"/"lan").exists()
+        for name, command in provision.units(str(root), lan).items():
             (home/f"{name}.service").write_text(provision.unit_file(command, str(root/"running")))
     systemctl("daemon-reload")
     systemctl("restart", *UNITS)
