@@ -1065,11 +1065,22 @@ let cursor=null,windowData;
 const integrated=p=>!!p.pci&&p.pci.startsWith('0000:00:'),discrete=p=>!!p.pci&&!integrated(p);
 const host=p=>p.source==='cpu',npu=p=>p.source==='npu';
 // One block per piece of hardware, each headed by the device it measures.
+// Each hardware card folds away by its title; this browser remembers which ones.
+const folded=new Set(JSON.parse(localStorage.getItem('foldedCards')||'[]'));
 const groups=Object.fromEntries([['cpu','CPU',site.cpu_short],['mem','系统内存',''],['igpu','核显',site.igpu],['npu','NPU',''],['dgpu','独显',site.dgpu]].map(([key,title,device])=>{
  const box=el('div','','hardware'),head=el('h3',title),body=el('div','','charts');
  box.dataset.hw=key;if(device&&device!==title)head.append(el('small',device));
  if(key==='igpu')head.append(el('small',' · 内存含在系统内存中'));
  box.append(head,body);$('#plots').append(box);
+ head.tabIndex=0;head.setAttribute('role','button');
+ const show=()=>{box.classList.toggle('folded',folded.has(key));head.setAttribute('aria-expanded',!folded.has(key))};
+ head.onclick=()=>{
+  if(!folded.delete(key))folded.add(key);
+  localStorage.setItem('foldedCards',JSON.stringify([...folded]));show();
+  if(windowData)plots();  // a chart that was hidden has no size until now
+ };
+ head.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();head.click()}};
+ show();
  return [key,{title,box,body}];
 }));
 const charts=[
@@ -1126,7 +1137,7 @@ function plots(){
  for(const {canvas,color,dash,value,second,filter,reading,gap,legend,name,group,unit,shared,total,hw,fig,core} of charts){
   // A core type this processor does not have gets no chart.
   if(group||core)fig.hidden=!!cores&&!cores[group||core]?.capacity;
-  if(groups[hw].box.hidden||fig.hidden)continue;
+  if(groups[hw].box.hidden||folded.has(hw)||fig.hidden)continue;
   const {ctx,x,w}=surface(canvas,now),rows=points.filter(filter);
   const peak=()=>Math.max(1,...rows.map(p=>Math.max(value(p)||0,second?.(p)||0)));
   // Capacity where it is known, otherwise the peak rounded up.
