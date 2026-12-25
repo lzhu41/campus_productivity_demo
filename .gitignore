@@ -59,3 +59,5 @@
 !/BACKLOG.md
 !/resources.py
 !/test_resources.py
+!/ovms_extra.py
+!/test_ovms_extra.py

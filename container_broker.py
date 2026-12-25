@@ -23,6 +23,7 @@ import threading
 import time
 
 import affinity
+import ovms_extra
 import vllm_pooling
 from deployment_config import validate_settings
 
@@ -55,7 +56,7 @@ class Unit:
     name: str
 
 
-def units(prefix="case1", offset=0, igpu_llm=False):
+def units(prefix="case1", offset=0, igpu_llm=False, weights=None):
     """The deploy.sh layout. A different prefix and port offset isolate test containers."""
     result = {}
     for device, extra in (("CPU", 0), ("UHD770", 100)):
@@ -72,6 +73,12 @@ def units(prefix="case1", offset=0, igpu_llm=False):
         for name, (folder, small, _) in vllm_pooling.MODELS.items():
             result[f"B70/{name}"] = Unit("B70", name, small+offset, folder, folder,
                                          f"{prefix}-{name.replace('_', '-')}-{small+offset}")
+    for name, item in ovms_extra.VARIANTS.items():
+        if weights and not igpu_llm and ovms_extra.present(weights, name):
+            for device in ovms_extra.OFFSET:
+                own = ovms_extra.port(name, device, offset)
+                result[f"{device}/{name}"] = Unit(device, name, own, name, item.model,
+                                                 f"{prefix}-{name.replace('_', '-')}-{own}")
     if igpu_llm:  # A machine without the B70 serves the LLM with OVMS from models/uhd/llm.
         result["UHD770/llm"] = Unit("UHD770", "llm", port, "llm", LLM, f"{prefix}-llm-{port}")
     else:
@@ -164,8 +171,17 @@ def is_pooling(unit):
     return unit.role in vllm_pooling.KINDS
 
 
+def is_classic(unit):
+    """A plain IR model behind the KServe API, not a MediaPipe graph."""
+    if unit.role in ovms_extra.VARIANTS:
+        return not ovms_extra.VARIANTS[unit.role].graph
+    return unit.role in ("det", "rec")
+
+
 def base_dir(root, unit):
     """CPU graphs and the LLM weights sit in the root; GPU graphs of small models in uhd."""
+    if unit.role in ovms_extra.VARIANTS:
+        return ovms_extra.folder(root, unit.role, unit.device)
     if is_pooling(unit):
         return root/"vllm"/unit.folder
     return (root if unit.device == "CPU" or is_vllm(unit) else root/"uhd")/unit.folder
@@ -189,7 +205,7 @@ def model_dir(root, unit):
                 and any(g["weights"]["num_bits"] == 4 and g["weights"]["group_size"] == 32
                         for g in q["config_groups"].values())
                 and any(folder.glob("*.safetensors")), "Unexpected B70 model")
-    elif unit.role in ("det", "rec"):
+    elif is_classic(unit):
         require(all((folder/"1"/f).is_file() for f in ("model.xml", "model.bin")),
                 "Missing OCR IR")
     else:
@@ -230,7 +246,7 @@ def command(unit, settings):
         return args + ["--language-model-only", "--enforce-eager",
                        "--gpu-memory-utilization", str(settings["gpu_memory_utilization"])]
     args = ["--model_path", "/model", "--model_name", unit.model]
-    if unit.role in ("det", "rec"):
+    if is_classic(unit):
         args += ["--target_device", "CPU" if unit.device == "CPU" else "GPU"]
     return args + ["--rest_port", "8000", "--rest_workers", "4"]
 
@@ -262,7 +278,7 @@ def verify(info, cpus):
 
 def ready(unit):
     llm = is_vllm(unit) or is_pooling(unit)
-    ocr = unit.role in ("det", "rec")
+    ocr = is_classic(unit)
     path = "/v2/models/"+unit.model if ocr else ("/v1/models" if llm else "/v3/models")
     try:
         for endpoint in ("/health" if llm else "/v2/health/ready", path):
@@ -308,7 +324,7 @@ class Broker:
     def __init__(self, weights, allow_b70=False, prefix="case1", offset=0):
         self.root = weights.resolve(strict=True)
         self.allow_b70 = allow_b70
-        self.units = units(prefix, offset, (self.root/"uhd"/"llm"/"graph.pbtxt").is_file())
+        self.units = units(prefix, offset, (self.root/"uhd"/"llm"/"graph.pbtxt").is_file(), self.root)
         self.mutation = threading.Lock()
         self.locks = {unit: threading.Lock() for unit in self.units.values()}
         self.start_ms = {}

@@ -357,7 +357,7 @@ function serviceView(){
     pick.dataset.endpoint=s.id;pick.dataset.state=s.state;
     pick.setAttribute('aria-pressed',s.id===endpointId);
     pick.setAttribute('aria-label',`${s.model} ${device} ${serviceStates[s.state]}`);
-    text(pick,`● ${serviceStates[s.state]}${s.busy?' · 占用':''}`);
+    text(pick,`${serviceStates[s.state]}${s.busy?' · 占用':''}`);
     act.dataset.action=actionOf(s);
     act.hidden=!s.managed;
     act.disabled=!!blocked;act.title=blocked;
@@ -371,7 +371,7 @@ function serviceView(){
  for(const child of [...root.children])if(!keep.has(child))child.remove();
  visible.forEach((node,i)=>{if(root.children[i]!==node)root.insertBefore(node,root.children[i]||null)});
  root.scrollTop=scroll;
- endpointView();
+ endpointView();deployedView();
 }
 async function refreshServices(){
  const seq=++revision;
@@ -627,10 +627,49 @@ function machineItems(m){
   ['磁盘可用 / Disk',m.disk_free_gb==null?'':`${size(m.disk_free_gb)} / ${size(m.disk_total_gb)}`],
   ['系统 / OS',[m.os,m.kernel&&`内核 ${m.kernel}`].filter(Boolean).join(' · ')]].filter(([,value])=>value);
 }
+// Which models each piece of hardware is running right now, from the same list as the table.
+let detected={};
+const roleColors={doc:'#38bdf8',query_embedding:'#38bdf8',vllm_embedding:'#38bdf8',vl_embedding:'#38bdf8',rerank:'#a78bfa',
+ vllm_rerank:'#a78bfa',vl_rerank:'#a78bfa',asr:'#fbbf24',whisper:'#fbbf24',det:'#34d399',rec:'#2dd4bf',plan:'#f472b6'};
+function hardwareBlocks(){
+ const gpus=detected.gpus||[],integrated=gpus.find(g=>g.integrated),cards=gpus.filter(g=>!g.integrated);
+ const running=services.filter(s=>s.state!=='stopped');
+ // A machine whose large model runs on the integrated GPU keeps it in the B70 column.
+ const on=(...devices)=>running.filter(s=>devices.includes(s.device));
+ const blocks=[{tag:'CPU',color:'#5eead4',name:detected.cpu||site.cpu_short,models:on('CPU')}];
+ if(integrated||site.llm_local)blocks.push({tag:'iGPU',color:'#fcd34d',name:integrated?.name||site.igpu,
+  models:on('UHD770',...site.llm_local?['B70']:[])});
+ if(detected.npu)blocks.push({tag:'NPU',color:'#c4b5fd',name:detected.npu,models:on('NPU')});
+ // Services are pinned to one card; any further card is shown as idle.
+ let index=0;
+ for(const g of cards)for(let n=0;n<g.count;n++,index++)blocks.push({tag:'dGPU',color:'#f9a8d4',
+  name:cards.length>1||g.count>1?`${g.name} #${index+1}`:g.name,models:index||site.llm_local?[]:on('B70')});
+ if(!cards.length&&!site.llm_local&&on('B70').length)blocks.push({tag:'dGPU',color:'#f9a8d4',name:site.dgpu,models:on('B70')});
+ return blocks;
+}
+function deployedView(){
+ const root=$('#deployed');
+ root.replaceChildren(...hardwareBlocks().map(block=>{
+  const box=el('div','','hw'),head=el('header'),chips=el('div','','chips');box.style.setProperty('--hw',block.color);
+  head.append(el('b',block.tag),el('span',block.name),el('small',`${count(block.models.length)} 个模型`));
+  for(const s of block.models){
+   const chip=el('button','','model');chip.dataset.state=s.state;chip.style.setProperty('--role',roleColors[s.roles[0]]||'#fb923c');
+   chip.setAttribute('aria-pressed',s.id===endpointId);
+   chip.onclick=()=>{endpointId=s.id;serviceView()};
+   chip.append(el('strong',s.model.replace('BAAI/','')),
+    el('small',`${groupName(s).split(' ')[0]} · ${s.precision.replace(' mixed IR','')} · ${s.framework.replace('OpenVINO ','').split(' ')[0]}`
+     +(s.state==='online'?'':` · ${serviceStates[s.state]}`)));
+   chips.append(chip);
+  }
+  box.append(head,block.models.length?chips:el('div','未部署模型 / Idle','idle'));
+  return box;
+ }));
+ root.hidden=!services.length;
+}
 async function machine(){
  const response=await fetch('platform');if(!response.ok)return;
- const root=$('#machine');
- root.replaceChildren(...machineItems(await response.json()).map(([label,value])=>{
+ const root=$('#machine');detected=await response.json();deployedView();
+ root.replaceChildren(...machineItems(detected).map(([label,value])=>{
   const box=el('div');box.append(el('dt',label),el('dd',value));return box;
  }));
  root.hidden=false;

@@ -5,6 +5,7 @@ from filecmp import cmp
 from urllib.parse import urlsplit
 
 import extra_models
+import ovms_extra
 import vllm_pooling
 from ingest import InputError
 from site_info import SITE
@@ -106,6 +107,7 @@ class Catalog:
         self.options = {k: {} for k in self.remote}
         self.native = {}
         self.extra = {}
+        self.ovms = {}  # ident -> (variant, device)
         self.combined = set()
         self.inventory = {}
         self.baseline = {k: v[0] for k, v in self.remote.items()}
@@ -146,6 +148,8 @@ class Catalog:
                 self.extra["B70/vLLM/"+kind.removeprefix("vllm_")] = dict(key=kind, device="B70", profile=[
                     vllm_pooling.MODELS[kind][0], "FP16", "N/A", round(size/1e9, 3), "vLLM XPU 0.35.0",
                     device_label("B70")])
+        if args.weights and args.mode != "demo" and card_present():
+            self.discover_ovms(args.weights.resolve())
         if args.vl_root:
             for role in ("Embedding", "Reranker"):
                 name = f"Qwen3-VL-{role}-2B"
@@ -195,6 +199,27 @@ class Catalog:
                            "OpenVINO Runtime "+runtime, device_label(device)]
                 self.extra[ident] = dict(key=kind, device=device, profile=profile)
             self.inventory[f"{name} · {precision}"] = "可启动 / On demand"
+
+    def discover_ovms(self, weights):
+        """Variants served by their own containers; listed only where prepared."""
+        for name, item in ovms_extra.VARIANTS.items():
+            if not ovms_extra.present(weights, name):
+                continue
+            for device in ovms_extra.OFFSET:
+                ident = f"{name}:{device}"
+                if item.key in extra_models.KINDS:
+                    meta = [item.title, item.precision, "N/A", 0, "", ""]
+                else:
+                    meta = list(self.profile[item.key])
+                    meta[0:2] = [item.title, item.precision]
+                meta[2] = "278,044,931" if name == "ov_rerank_base" else "N/A"
+                meta[3:] = [round(ovms_extra.size(weights, name), 3), "OVMS 2026.5.0", device_label(device)]
+                self.ovms[ident] = (name, device)
+                if item.key in extra_models.KINDS:
+                    self.extra[ident] = dict(key=item.key, device=device, profile=meta)
+                else:
+                    self.add(item.key, ident, device, meta, "start", True)
+            self.inventory[f"{item.title} · {item.precision}"] = "可启动 / On demand"
 
     def discover_ocr(self, root, prefix="ppocrv5", label=None, precision="FP16"):
         try:

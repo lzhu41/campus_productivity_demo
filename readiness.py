@@ -6,6 +6,7 @@ from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 from campus import Trace, stage
+import ovms_extra
 import vllm_pooling
 from catalog import LLM
 from deployment_config import Broker, MTP_REASON, defaults
@@ -84,11 +85,11 @@ class Service:
                 path = u.path.removesuffix("/chat/completions") + "/models"
                 ready = await client.get(base+("/v2/health/ready" if SITE["llm_local"] else "/health"))
             else:
-                path = u.path.removesuffix("/infer") if self.key in ("det", "rec") else "/v3/models"
+                path = u.path.removesuffix("/infer") if u.path.endswith("/infer") else "/v3/models"
                 ready = await client.get(base+"/v2/health/ready")
             ready.raise_for_status()
             response = (await client.get(base+path)).raise_for_status().json()
-            if self.key in ("det", "rec"):
+            if u.path.endswith("/infer"):
                 valid = response["name"] == self.model
             else:
                 valid = any(row["id"] == self.model for row in response["data"])
@@ -137,12 +138,19 @@ class Services:
                 llm = "UHD770/llm" if SITE["llm_local"] else "B70/llm"
                 self.managed[ident] = llm if key == "answer" else f"{device}/{key}"
         for ident, option in catalog.extra.items():
-            if ident in catalog.native:
+            if ident in catalog.native or ident in catalog.ovms:
                 continue
             self.items[ident] = Service(ident, option["key"], option["device"], vllm_pooling.url(option["key"]),
                                         option["profile"][0], tuple(option["profile"]))
             if self.broker:
                 self.managed[ident] = "B70/"+option["key"]
+        for ident, (name, device) in catalog.ovms.items():
+            variant = ovms_extra.VARIANTS[name]
+            option = catalog.extra.get(ident) or catalog.options[variant.key][ident]
+            self.items[ident] = Service(ident, variant.key, device, ovms_extra.url(name, device), variant.model,
+                                        tuple(option["profile"]))
+            if self.broker:
+                self.managed[ident] = f"{device}/{name}"
         for ident, (_, _, kind) in catalog.native.items():
             key = "doc" if kind == "embedding" else kind
             option = catalog.extra.get(ident) or catalog.options[key][ident]
@@ -180,7 +188,7 @@ class Services:
         elif ident in self.managed:
             info = self.broker_state.get(self.managed[ident], {})
             managed = info.get("enabled", False)
-            if ident in self.catalog.extra:
+            if ident in self.catalog.extra or ident in self.catalog.ovms:
                 choice = ident
             reason = info.get("reason") or ("" if info else "代理不可用，无法启停 / Broker unavailable")
             result.update(start_ms=info.get("start_ms"))
@@ -223,11 +231,25 @@ class Services:
         for key, ident in route.items():
             if ident in ids and ident in self.catalog.native:
                 self.pool.bind(api, "query" if key == "query_embedding" else key, ident)
+            elif ident in ids and ident in self.catalog.ovms:
+                self.bind_ovms(api, key, ident)
             elif ident in ids and key in vllm_pooling.KINDS:
                 api.native[key] = vllm_pooling.Client(api.client, key)
 
+    def bind_ovms(self, api, key, ident):
+        name, device = self.catalog.ovms[ident]
+        if key in ("det", "rec"):
+            api.config = dict(api.config, ocr=dict(api.config["ocr"], **{key: self.items[ident].url}))
+            return
+        tokenizer = None
+        if key.startswith("vl_"):
+            from tokenizers import Tokenizer
+            source = ovms_extra.VARIANTS[name].source.partition(":")[2].split("/")[0]
+            tokenizer = Tokenizer.from_file(str(self.catalog.args.extra_root/source/"tokenizer.json"))
+        api.native[key] = ovms_extra.Client(api.client, name, device, tokenizer)
+
     def resolve(self, key, choice):
-        if choice in self.catalog.native:
+        if choice in self.catalog.native or choice in self.catalog.ovms:
             return choice
         if key == "query_embedding" and choice in self.catalog.combined:
             key = "doc"
