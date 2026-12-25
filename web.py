@@ -154,7 +154,8 @@ class Handler(BaseHTTPRequestHandler):
             except (OSError, ValueError, AttributeError):
                 return self.respond(503, error="无法确认可用物理核 / Topology unavailable")
         if self.path == "/platform":
-            return self.respond(200, **resources.detect())
+            host, port = self.server.server_address[:2]
+            return self.respond(200, **resources.detect(), direct=resources.direct(host, port))
         if self.path == "/services":
             srv = self.server
             with srv.health_lock:

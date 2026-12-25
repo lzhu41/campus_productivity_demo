@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 import resources
 
@@ -23,6 +24,11 @@ class ResourceTest(unittest.TestCase):
         self.assertEqual(resources.clean("Intel(R) Graphics (iGPU)"), "Intel Graphics")
         self.assertEqual(resources.field('NAME="x"\nPRETTY_NAME="Ubuntu 24.04"', "PRETTY_NAME", "="),
                          "Ubuntu 24.04")
+
+    def test_direct_address_is_open_only_beyond_loopback(self):
+        with patch.object(resources, "address", return_value="10.0.0.5"):
+            self.assertEqual(resources.direct("0.0.0.0", 48860), dict(ip="10.0.0.5", open=True, port=48860))
+            self.assertFalse(resources.direct("127.0.0.1", 48860)["open"])
 
     def test_identical_cards_are_counted_and_integrated_comes_first(self):
         gpus, npu = resources.accelerators(Core())

@@ -647,6 +647,12 @@ function modelMetrics(role,s){
  return fields;
 }
 // The platform strip shows what was detected on this machine, not the configured labels.
+// The address of this machine's own page, usable without the hub.
+function directText(d){
+ if(!d?.ip)return '';
+ if(!d.open)return `${d.ip} · 未开放局域网，仅本机可打开`;
+ const a=el('a',`http://${d.ip}:${d.port}/`);a.href=a.textContent;return a;
+}
 function machineItems(m){
  const size=v=>v==null?'':`${num(v)} GB`,cores=Object.entries(m.cores||{}).filter(([kind])=>kind!=='?')
   .map(([kind,n])=>`${count(n)} ${kind==='LPE'?'LP-E':kind}`).join(' + ')||
@@ -656,7 +662,7 @@ function machineItems(m){
  return [['CPU',m.cpu],['核心 / 线程',cores&&`${cores} · ${count(m.threads)} 线程`],['内存 / Memory',size(m.memory_gb)],
   ['核显 / iGPU',gpus(true)],['独显 / dGPU',gpus(false)],['NPU',m.npu],
   ['磁盘可用 / Disk',m.disk_free_gb==null?'':`${size(m.disk_free_gb)} / ${size(m.disk_total_gb)}`],
-  ['系统 / OS',[m.os,m.kernel&&`内核 ${m.kernel}`].filter(Boolean).join(' · ')],['版本 / Version',m.version]].filter(([,value])=>value);
+  ['系统 / OS',[m.os,m.kernel&&`内核 ${m.kernel}`].filter(Boolean).join(' · ')],['版本 / Version',m.version],['直接访问 / Direct',directText(m.direct)]].filter(([,value])=>value);
 }
 // Which models each piece of hardware is running right now, from the same list as the table.
 let detected={};
@@ -705,7 +711,7 @@ async function machine(){
  const response=await fetch('platform');if(!response.ok)return;
  const root=$('#machine');detected=await response.json();deployedView();
  root.replaceChildren(...machineItems(detected).map(([label,value])=>{
-  const box=el('div');box.append(el('dt',label),el('dd',value));return box;
+  const box=el('div'),dd=el('dd');box.append(el('dt',label),dd);dd.append(value);return box;
  }));
  root.hidden=false;
 }

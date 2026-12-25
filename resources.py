@@ -2,6 +2,7 @@
 import platform
 import re
 import shutil
+import socket
 from functools import lru_cache
 from pathlib import Path
 
@@ -78,6 +79,22 @@ def hardware():
 def release():
     """Written next to the code when a release is made: "<commit> <date>"."""
     return read(Path(__file__).resolve().parent/"VERSION").split(" ")[0].strip() or "dev"
+
+
+def address():
+    """This machine's IP on the network of its default route; nothing is sent to find it."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.connect(("10.255.255.255", 1))
+            return probe.getsockname()[0]
+    except OSError:
+        return None
+
+
+def direct(host, port):
+    """How another computer reaches this page; `open` is false while it only listens locally."""
+    ip = address()
+    return dict(ip=ip, open=bool(ip) and not host.startswith("127."), port=port)
 
 
 def detect(folder="."):
