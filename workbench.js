@@ -681,11 +681,13 @@ function hardwareBlocks(){
  if(integrated||site.llm_local)blocks.push({tag:'iGPU',name:integrated?.name||site.igpu,
   models:on('UHD770',...site.llm_local?['B70']:[])});
  if(detected.npu)blocks.push({tag:'NPU',name:detected.npu,models:on('NPU')});
- // Services are pinned to one card; any further card is shown as idle.
+ // Services are pinned to one card; any further card is shown as idle. A borrowed
+ // model runs on another machine, so no card of this one may claim it.
  let index=0;
  for(const g of cards)for(let n=0;n<g.count;n++,index++)blocks.push({tag:'dGPU',
-  name:cards.length>1||g.count>1?`${g.name} #${index+1}`:g.name,models:index||site.llm_local?[]:on('B70')});
- if(!cards.length&&!site.llm_local&&on('B70').length)blocks.push({tag:'dGPU',name:site.dgpu,models:on('B70')});
+  name:cards.length>1||g.count>1?`${g.name} #${index+1}`:g.name,models:index||site.llm_local||site.llm_remote?[]:on('B70')});
+ if((site.llm_remote||!cards.length&&!site.llm_local)&&on('B70').length)
+  blocks.push({tag:site.llm_remote?'远程':'dGPU',name:site.dgpu,models:on('B70'),remote:site.llm_remote});
  return blocks;
 }
 function deployedView(){
@@ -702,6 +704,7 @@ function deployedView(){
      +(s.state==='online'?'':` · ${serviceStates[s.state]}`)));
    chips.append(chip);
   }
+  if(block.remote)box.dataset.remote='';
   box.append(head,block.models.length?chips:el('div','未部署模型 / Idle','idle'));
   return box;
  }));
