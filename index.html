@@ -164,11 +164,14 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 #plots figcaption{font-size:13px;flex-wrap:wrap}#plots strong{font-size:16px}
 @media(min-width:981px){main{grid-template-columns:minmax(0,1fr) clamp(420px,31vw,600px)}main>header{grid-row:1}main>#services{grid-column:1;grid-row:2}main>div{grid-column:1;grid-row:3}main>aside{grid-column:2;grid-row:2/span 2}main:has(aside[hidden]){grid-template-columns:minmax(0,1fr)}}
 @media(max-width:1750px){.console{grid-template-columns:minmax(0,1fr)}#endpoint{max-height:none}}
+#platforms{order:-1;flex-basis:100%;display:flex;flex-wrap:wrap;gap:8px;min-height:36px}#platforms[hidden]{display:none}
+#platforms a{display:inline-flex;align-items:center;min-height:36px;padding:0 18px;border:1px solid #c9d8e3;border-radius:18px;background:#fff;color:inherit;text-decoration:none}
+#platforms a[aria-current]{background:#103449;border-color:#103449;color:#fff}#platforms a.add{border-style:dashed;background:none}
 </style>
 <main>
-<header><h1>星舟 · 会议助手　<small>{{label}}</small></h1>
-<label id="platformPick" hidden>平台 / Platform <select id="platform"></select> <a id="platformAdd" href="#">添加 / Add</a></label>
-<nav hidden><a href="/report" target="_blank" rel="noopener">历史实测报告</a>　<a href="/download" download>下载报告 HTML</a></nav></header>
+<header>
+<nav id="platforms" aria-label="平台 / Platform" hidden></nav><h1>星舟 · 会议助手　<small>{{label}}</small></h1>
+<nav id="reportLinks" hidden><a href="/report" target="_blank" rel="noopener">历史实测报告</a>　<a href="/download" download>下载报告 HTML</a></nav></header>
 <section id="services">
 <div class="toolbar"><h2><i>01</i><span data-site="name">P1</span> 模型服务 / Services</h2><span id="serviceCounts" role="status">探测中 / Checking</span><button id="checkServices">刷新 / Check</button></div>
 <div class="console">

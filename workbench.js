@@ -746,18 +746,23 @@ async function start(kind,role,timed=false,probe){
 async function platforms(){
  for(const node of document.querySelectorAll('[data-site]'))node.textContent=site[node.dataset.site];
  if(!site.hub_port)return;
- const hub=`${location.protocol}//${location.hostname}:${site.hub_port}`;
+ const host=`${location.protocol}//${location.hostname}`,hub=`${host}:${site.hub_port}`,bar=$('#platforms');
+ const tag=(name,href,current)=>{
+  const a=el('a',name);a.href=href;
+  if(current)a.setAttribute('aria-current','page');
+  return a;
+ };
+ // Reserve the row at once, so the page does not move when the list arrives.
+ bar.replaceChildren(tag(site.name,'#',true));bar.hidden=false;
  try{
   const list=await (await fetch(hub+'/platforms',{signal:AbortSignal.timeout(5000)})).json();
-  $('#platform').replaceChildren(...list.map(p=>new Option(p.name,p.port,false,p.name===site.name)));
-  $('#platform').onchange=()=>{location.href=`${location.protocol}//${location.hostname}:${$('#platform').value}/`};
-  $('#platformAdd').href=hub+'/';
-  $('#platformPick').hidden=false;
+  const add=tag('＋ 添加 / Add',hub+'/');add.className='add';
+  bar.replaceChildren(...list.map(p=>tag(p.name,`${host}:${p.port}/`,p.name===site.name)),add);
  }catch{}
 }
 async function init(){
  platforms();
- $('nav').hidden=!report;busy(true);info=await post('session');token=sessionStorage.workspace=info.token;
+ $('#reportLinks').hidden=!report;busy(true);info=await post('session');token=sessionStorage.workspace=info.token;
  setupEditor();routes();indexes(info.indexes);
  $('#checkServices').onclick=refreshServices;
  $('#serviceSearch').oninput=$('#serviceFilter').onchange=serviceView;
