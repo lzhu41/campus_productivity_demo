@@ -98,7 +98,7 @@
    if(service.verified&&service.settings){
     const active=service.settings;
     detail=cpu?`生效 · ${active.mode} · 逻辑 CPU ${service.cpus.join(', ')}`:
-     `生效 · 显存 ${active.gpu_memory_utilization} · 上下文 ${active.max_model_len} · 并行序列 ${active.max_num_seqs} · MTP ${active.mtp?'On':'Off'}`;
+     `生效 · 显存 ${active.gpu_memory_utilization} · 上下文 ${active.max_model_len.toLocaleString('en-US')} · 并行序列 ${active.max_num_seqs} · MTP ${active.mtp?'On':'Off'}`;
    }else if(service.state==='stopped')detail='未启动 · 下列配置尚未生效';
    effective.textContent=detail;
    apply.disabled=locked||!service.managed;

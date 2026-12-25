@@ -414,7 +414,7 @@ class Handler(BaseHTTPRequestHandler):
                     services.bind(api, route, (ident,))
                     return await services.warm(api, ident, instance)
                 ms = asyncio.run(office(srv.mode, config, run))
-                message = f"预热完成 / Warmed · {ms} ms"
+                message = f"预热完成 / Warmed · {vram.num(ms)} ms"
             return self.respond(200, message=message)
         finally:
             services.release()

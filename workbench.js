@@ -14,7 +14,14 @@ const site=(()=>{
  const base={name:'P1',cpu:'Intel Core i7-13700',cpu_short:'i7-13700',igpu:'UHD 770',third:'B70',dgpu:'Arc Pro B70',llm_remote:false,llm_local:false,hub_port:null};
  try{return {...base,...JSON.parse($('#site').textContent)}}catch{return base}
 })();
-const val=x=>x??'N/A',error=e=>{
+// Every displayed number: below 1 two decimals, one integer digit one decimal, else none; thousands separated.
+const num=v=>{
+ const a=Math.abs(v),digits=a>0&&a<.995?2:a<9.95?1:0;
+ return v.toLocaleString('en-US',{minimumFractionDigits:digits,maximumFractionDigits:digits});
+};
+// Exact counts stay whole numbers.
+const count=v=>typeof v==='number'?v.toLocaleString('en-US'):v;
+const val=x=>typeof x==='number'?num(x):x??'N/A',error=e=>{
  const target=$('#editor').open?$('#nodeError'):$('#error');
  target.textContent=e.message;target.scrollIntoView({block:'nearest'});
 };
@@ -472,7 +479,7 @@ async function prepare(side,action){
   if(result.problem)throw Error(result.problem);
   const {ms,counts,internal_ms}=result.chain;
   output.textContent='客户端 / 原生内部 · Client / Internal (ms)\n'+Object.entries(ms).map(([k,v])=>
-   `${k==='total'?'总计 / Total':labels[k]||k} · ${val(v)} / ${val(internal_ms?.[k])}${counts?.[k]!=null?' · ×'+counts[k]:''}`).join('\n');
+   `${k==='total'?'总计 / Total':labels[k]||k} · ${val(v)} / ${val(internal_ms?.[k])}${counts?.[k]!=null?' · ×'+count(counts[k]):''}`).join('\n');
   if(warm){step.prepared=result.token;step.until=Date.now()+result.ttl*1000}
   status.textContent=warm?(result.reused?'复用预热 / Reused':'预热完成 / Prepared'):'试跑完成 / Trial complete';
  }catch(e){status.textContent=e.message}
@@ -504,7 +511,7 @@ function stageMeta(k,profile,nodes,reuse,probe){
    part.append(el('br',''),`${precision} · ${runtime} · `,el('b',device));
    if(state){
     part.dataset.state=state;
-    part.append(el('br',''),states[state]+(n?.ms!=null?` · ${+n.ms.toFixed(2)} ms`:''));
+    part.append(el('br',''),states[state]+(n?.ms!=null?` · ${num(n.ms)} ms`:''));
    }
    meta.append(part);
   }else{
@@ -548,7 +555,7 @@ function flow(list,nodes={},reuse=false){
   const single=k==='ocr'&&probe;
   const caption=single?`${probe} 单测 · ${states[state]}`:text?'文本 · Text':`${states[state]} ${state}`;
   node.append(el('strong',cn),el('small',en),stageMeta(k,profile,nodes,reuse,probe),el('em',caption));
-  if(!single&&!reuse&&n?.ms!=null)node.lastChild.append(el('br',''),`${+n.ms.toFixed(2)} ms`);
+  if(!single&&!reuse&&n?.ms!=null)node.lastChild.append(el('br',''),`${num(n.ms)} ms`);
   const editable=k==='ocr'?ocrRoles.some(isModel):isModel(k);
   node.append(el('span',!editable?'ⓘ 说明':current?'查看 / View':'✎ 配置','nodeAction'));
   if(i<steps.length-1){
@@ -574,7 +581,7 @@ function details(list,row){
   const tr=el('tr','',n?.state);
   const rate=n?.rate==null?'N/A':`${n.rate} ${n.unit}/s\n${n.count} / ${n.ms/1000} s`;
   const backend=k==='ocr'?'OpenCV 预处理 · CPU\n推理见检测与识别':`${engine}\n${hw}`;
-  for(const x of [labels[k],`${model} · ${precision}\n${params} · ${size} GB`,backend,val(n?.ms),val(row?.internal_ms?.[k]),
+  for(const x of [labels[k],`${model} · ${precision}\n${params} · ${val(size)} GB`,backend,val(n?.ms),val(row?.internal_ms?.[k]),
    rate+(n?.usage?.prompt_tokens!=null?`\n输入 ${n.usage.prompt_tokens} tokens`:'')])tr.append(el('td',x));
   return tr;
  }));
@@ -595,7 +602,7 @@ function resultCards(root,job,row){
  const config=el('div','','resultConfig'),grid=el('div','','kpis');
  function metric(label,value,alert=false){
   const card=el('div','',alert?'issue':'');
-  card.append(el('small',label),el('strong',value??'—'));grid.append(card);
+  card.append(el('small',label),el('strong',typeof value==='number'?num(value):value??'—'));grid.append(card);
  }
  const fields=[`${states[job.status]} · ${job.phase}`,kind];
  if(probe){
@@ -610,13 +617,13 @@ function resultCards(root,job,row){
  if(build){
   metric('建库 / Total ms',s.total_ms);metric('页面 / pages/s',s.pages_s);metric('分块 / chunks/s',s.chunks_s);
  }else{
-  metric('成功 / Success',s.ok);metric('失败 / Failed',s.failed,s.failed>0);metric('吞吐 / req/s',s.rps);
+  metric('成功 / Success',count(s.ok));metric('失败 / Failed',count(s.failed),s.failed>0);metric('吞吐 / req/s',s.rps);
   metric('延迟 P50 · ms',s.p50);metric('延迟 P95 · ms',s.p95);metric('首字 TTFT · ms',s.ttft??s.ttft_ms);
   if(probe){
    metric('预热 / Warm ms',s.warm_ms);metric('客户端 / Client ms',row?.ms?.[o.role]);
    metric('内部 / Internal ms',row?.internal_ms?.[o.role]);metric(`${s.unit||'单位'}/s`,s.rate);
    if(o.mode){
-    metric('计时 / Elapsed s',s.seconds);metric('在途 / In flight',s.inflight);metric('尾时 / Tail s',s.tail_s);
+    metric('计时 / Elapsed s',s.seconds);metric('在途 / In flight',count(s.inflight));metric('尾时 / Tail s',s.tail_s);
    }
   }
  }
@@ -637,7 +644,7 @@ function render(job){
  resultCards($('#summary'),job,row);
  if(o.mode){
   const duration=o.duration_s??60;
-  $('#minuteStats').textContent=`${labels[o.role]} · ${o.mode} ×${o.parallel} · ${val(s.seconds)} / ${duration} s · 在途 ${val(s.inflight)} · 尾时 ${val(s.tail_s)} s`;
+  $('#minuteStats').textContent=`${labels[o.role]} · ${o.mode} ×${o.parallel} · ${val(s.seconds)} / ${duration} s · 在途 ${count(s.inflight)??'N/A'} · 尾时 ${val(s.tail_s)} s`;
   $('#probeProgress').max=duration;$('#probeProgress').value=Math.min(duration,s.seconds||0);
  }
  $('output').textContent=job.problem||row?.answer||row?.error||'';
@@ -853,7 +860,7 @@ async function init(){
  jobs=info.jobs;
  if(jobs.length)await watch(jobs[0].id);else{historyList();busy(false)}
 }
-const fmt=(n,d=1)=>Number.isFinite(n)?n.toFixed(d):'N/A';
+const fmt=n=>Number.isFinite(n)?num(n):'N/A';
 const clock=t=>new Date(t).toLocaleTimeString('en-GB',{hour12:false});
 let cursor=null,windowData;
 // Bus 00 holds the integrated GPU; any other GPU is a discrete card.
@@ -919,13 +926,13 @@ function plots(){
   // Capacity where it is known, otherwise the peak rounded up.
   const size=unit==='GB'?(shared?ramTotal:rows.map(total).findLast(v=>v)):null;
   const max=group?rows.at(-1)?.[group]?.capacity:unit==='%'?100:size||(unit==='GB'?8:5)*Math.ceil(peak()/(unit==='GB'?8:5));
-  legend.textContent=group?`${name} Σ · ${max?'0–'+max+'%':'N/A'}`:unit==='%'?name+' · 0–100%':
-   `${name} · ${size?'共 '+fmt(size,0)+' GB':unit}`;
+  legend.textContent=group?`${name} Σ · ${max?'0–'+num(max)+'%':'N/A'}`:unit==='%'?name+' · 0–100%':
+   `${name} · ${size?'共 '+fmt(size)+' GB':unit}`;
   if(!max){reading.textContent=rows.length?'N/A':'断流';continue}
   ctx.font='10px system-ui';ctx.fillStyle='#c1d7e9';
   for(const v of [0,max/2,max]){
    const y=49-42*v/max;
-   ctx.fillText(Math.round(v),1,y+3);ctx.fillRect(29,y,w-34,.25);
+   ctx.fillText(num(v),1,y+3);ctx.fillRect(29,y,w-34,.25);
   }
   ctx.fillText('−30s',29,66);ctx.fillText('−15s',x(now-15000)-10,66);ctx.fillText('0s',w-16,66);
   ctx.lineWidth=many&&hw==='dgpu'?1.5:2.3;
@@ -965,7 +972,7 @@ function plots(){
  }
  cardList.replaceChildren(...(many?cards:[]).map((pci,i)=>{
   const p=points.findLast(q=>q.pci===pci&&q.ts<=target+1100);
-  const row=el('div',`卡 ${i} · ${pci.slice(5,7)}　${fmt(p?.percent)}% · ${fmt(p?.gb)} / ${fmt(p?.total_gb,0)} GB · ${fmt(p?.read)} / ${fmt(p?.write)} GB/s`);
+  const row=el('div',`卡 ${i} · ${pci.slice(5,7)}　${fmt(p?.percent)}% · ${fmt(p?.gb)} / ${fmt(p?.total_gb)} GB · ${fmt(p?.read)} / ${fmt(p?.write)} GB/s`);
   row.style.color=cardColors[i%8];return row;
  }));
  const {ctx,x}=surface($('#band'),now),active=[];
@@ -995,11 +1002,11 @@ function resources({now,points}){
  $('#totals').textContent=['P','E','LPE'].filter(k=>!cpu||cpu[k]?.capacity).map(k=>`${k} Σ ${fmt(cpu?.[k].percent)}% / ${val(cpu?.[k].capacity)}%`).join(' · ');
  $('#sampleClock').textContent=cpu?`更新 ${clock(cpu.ts)} · 原始采样 / Live`:'CPU 断流 · No signal';
  $('#freq').textContent=[['P 核',cpu?.P,cpu],['E 核',cpu?.E,cpu],...(cpu?.LPE?.capacity?[['LP-E 核',cpu.LPE,cpu]]:[]),['核显',u,u],['独显',b,b],...(n?[['NPU',n,n]]:[])]
-  .map(([name,d,p])=>`${name}　${fmt(d?.mhz,0)} MHz · ${fmt(p?.interval_ms,0)} ms`).join('\n');
+  .map(([name,d,p])=>`${name}　${fmt(d?.mhz)} MHz · ${fmt(p?.interval_ms)} ms`).join('\n');
  const total=ram?.read!=null&&ram.write!=null?ram.read+ram.write:null;
- $('#numbers').textContent=[`DRAM 总计 ${fmt(total,2)} GB/s`,...[['DRAM',ram],['核显',u],['独显',b]].map(([name,p])=>
-  `${name} 读 / 写　${fmt(p?.read,2)} / ${fmt(p?.write,2)}`+(name==='DRAM'?'':`\nPCIe RX / TX　${fmt(p?.rx,2)} / ${fmt(p?.tx,2)}`))].join('\n');
- $('#cores').replaceChildren(...(cpu?.cores||[]).map(c=>el('div',`${c.kind}[${c.ids}] ${fmt(c.percent)}% · ${fmt(c.mhz,0)}`)));
+ $('#numbers').textContent=[`DRAM 总计 ${fmt(total)} GB/s`,...[['DRAM',ram],['核显',u],['独显',b]].map(([name,p])=>
+  `${name} 读 / 写　${fmt(p?.read)} / ${fmt(p?.write)}`+(name==='DRAM'?'':`\nPCIe RX / TX　${fmt(p?.rx)} / ${fmt(p?.tx)}`))].join('\n');
+ $('#cores').replaceChildren(...(cpu?.cores||[]).map(c=>el('div',`${c.kind}[${c.ids}] ${fmt(c.percent)}% · ${fmt(c.mhz)}`)));
  plots();
 }
 async function refresh(){
