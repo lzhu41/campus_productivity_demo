@@ -215,7 +215,7 @@ PY
 
 def serves_from_card(site):
     """True when the machine's own B70 serves the large model."""
-    return not (site["llm_local"] or site["llm_remote"])
+    return not (site.get("llm_local") or site.get("llm_remote"))  # older files lack keys
 
 
 def units(root, lan=False, card=False):
