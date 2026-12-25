@@ -770,6 +770,8 @@ function deployedView(){
    chip.append(el('strong',s.model.replace('BAAI/','')),
     el('small',`${groupName(s).split(' ')[0]} · ${s.precision.replace(' mixed IR','')} · ${s.framework.replace('OpenVINO ','').split(' ')[0]}`
      +(s.state==='online'?'':` · ${serviceStates[s.state]}`)));
+   const given=allocation(s);
+   if(given)chip.append(el('small',given));
    chips.append(chip);
   }
   if(block.remote)box.dataset.remote='';
