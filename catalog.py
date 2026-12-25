@@ -132,6 +132,9 @@ class Catalog:
         extra = getattr(args, "extra_root", None)
         if extra and args.mode != "demo":
             self.discover_ocr(extra.resolve()/"ppocrv5_server", "ppocrv5-server", "PP-OCRv5 server")
+            for size in ("mobile", "server"):
+                self.discover_ocr(extra.resolve()/f"ppocrv5_{size}_int8", f"ppocrv5-{size}-int8",
+                                  f"PP-OCRv5 {size}", "INT8")
             self.discover_extra(extra.resolve())
         if args.vl_root:
             for role in ("Embedding", "Reranker"):
@@ -183,7 +186,7 @@ class Catalog:
                 self.extra[ident] = dict(key=kind, device=device, profile=profile)
             self.inventory[f"{name} · {precision}"] = "可启动 / On demand"
 
-    def discover_ocr(self, root, prefix="ppocrv5", label=None):
+    def discover_ocr(self, root, prefix="ppocrv5", label=None, precision="FP16"):
         try:
             runtime, targets = version("openvino"), hardware()
         except (ImportError, PackageNotFoundError):
@@ -200,7 +203,7 @@ class Catalog:
                 self.native[ident] = (folder, target, key)
                 meta = list(self.profile[key])
                 if label:
-                    meta[:4] = [f"{label} {key}", "FP16", "N/A", round((folder/"model.bin").stat().st_size/1e9, 3)]
+                    meta[:4] = [f"{label} {key}", precision, "N/A", round((folder/"model.bin").stat().st_size/1e9, 3)]
                 meta[4:] = ["OpenVINO Runtime "+runtime, device_label(device)]
                 self.add(key, ident, device, meta, "start", True)
 

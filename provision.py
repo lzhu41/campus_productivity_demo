@@ -117,7 +117,8 @@ def copy_models(host, root):
             step("复制模型 "+name)
             stream([*SSH, SOURCE, f"tar -C {SOURCE_ROOT}/models -cf - {name}"],
                    [*SSH, host, f"tar -C {base} -xf -"])
-    for name in ("ppocrv5_server", "siglip2", "qwen3vl_embedding", "qwen3vl_reranker"):
+    for name in ("ppocrv5_server", "siglip2", "qwen3vl_embedding", "qwen3vl_reranker",
+                 "ppocrv5_mobile_int8", "ppocrv5_server_int8", "siglip2_int8", "whisper_int8"):
         if name not in have:
             step("复制模型 "+name)
             stream([*SSH, SOURCE, f"tar -C {SOURCE_ROOT}/models_extra -cf - {name}"],

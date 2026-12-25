@@ -2,21 +2,28 @@
 but are not stages of the meeting chain. Served by ir_worker.py as resident IR processes.
 """
 import base64
+import io
+import wave
 from pathlib import Path
 
 from ingest import InputError
 
 
-# kind: (catalog folder, model name, precision, IR files relative to the folder)
+# kind: (catalog folder, model name, precision, IR graphs relative to the folder)
 MODELS = {
     "siglip": ("siglip2", "SigLIP2-base-patch16-224", "FP16", ("vision", "text")),
+    "siglip_int8": ("siglip2_int8", "SigLIP2-base-patch16-224", "INT8", ("vision", "text")),
+    "whisper": ("whisper_int8", "whisper-large-v3-turbo", "INT8", ()),  # OpenVINO GenAI layout
     "vl_embedding": ("qwen3vl_embedding", "Qwen3-VL-Embedding-2B", "INT8", ("text",)),
     "vl_rerank": ("qwen3vl_reranker", "Qwen3-VL-Reranker-2B", "INT8", ("text",)),
 }
 KINDS = tuple(MODELS)
-UNITS = dict(siglip="pairs", vl_embedding="queries", vl_rerank="pairs")
-SPECS = dict(siglip="1 image 224×224 + 1 text", vl_embedding="1 text · 256 tokens",
+UNITS = dict(siglip="pairs", siglip_int8="pairs", whisper="clips", vl_embedding="queries", vl_rerank="pairs")
+SPECS = dict(siglip="1 image 224×224 + 1 text", siglip_int8="1 image 224×224 + 1 text",
+             whisper="2 s synthetic audio", vl_embedding="1 text · 256 tokens",
              vl_rerank="4 pairs · 256 tokens")
+WHISPER_FILES = tuple(f"openvino_{part}.{suffix}" for part in ("encoder_model", "decoder_model", "tokenizer",
+                                                                "detokenizer") for suffix in ("xml", "bin"))
 
 LENGTH, END = 256, 151643
 SYSTEM = ("Judge whether the Document meets the requirements based on the Query and the Instruct "
@@ -47,11 +54,15 @@ def discover(root):
         folder = root / name
         files = [folder/"tokenizer.json"]
         files += [folder/graph/"1"/f for graph in graphs for f in ("model.xml", "model.bin")]
+        if kind == "whisper":
+            files += [folder/f for f in (*WHISPER_FILES, "config.json", "generation_config.json")]
         if folder.resolve() == folder and all(p.is_file() and not p.is_symlink() for p in files):
             yield kind, folder
 
 
 def size(folder, kind):
+    if kind == "whisper":
+        return sum((folder/f"openvino_{part}_model.bin").stat().st_size for part in ("encoder", "decoder")) / 1e9
     return sum((folder/graph/"1"/"model.bin").stat().st_size for graph in MODELS[kind][3]) / 1e9
 
 
@@ -61,6 +72,17 @@ def load(folder, target, kind):
     from tokenizers import Tokenizer
 
     folder, core = Path(folder), ov.Core()
+    if kind == "whisper":
+        import openvino_genai as genai
+        pipeline = genai.WhisperPipeline(str(folder), target)
+
+        def transcribe(data):
+            with wave.open(io.BytesIO(base64.b64decode(data))) as clip:
+                if (clip.getframerate(), clip.getnchannels(), clip.getsampwidth()) != (16000, 1, 2):
+                    raise ValueError("Expected 16 kHz mono PCM16")
+                audio = np.frombuffer(clip.readframes(clip.getnframes()), np.int16) / 32768
+            return str(pipeline.generate(audio.astype("float32").tolist(), max_new_tokens=64))
+        return transcribe
     models = {g: core.compile_model(str(folder/g/"1"/"model.xml"), target) for g in MODELS[kind][3]}
     tokenizer = Tokenizer.from_file(str(folder/"tokenizer.json"))
 
@@ -117,6 +139,8 @@ def valid(kind, args):
 
     if not isinstance(args, list):
         return False
+    if kind == "whisper":
+        return len(args) == 1 and isinstance(args[0], str)
     if kind == "vl_embedding":
         return len(args) == 1 and texts(args[0], 32)
     if kind == "vl_rerank":
@@ -135,8 +159,20 @@ def picture():
     return base64.b64encode(cv2.imencode(".png", image)[1].tobytes()).decode()
 
 
+def tone():
+    """Two seconds of a synthetic tone as a base64 WAV."""
+    import numpy as np
+    wav = io.BytesIO()
+    with wave.open(wav, "wb") as clip:
+        clip.setparams((1, 2, 16000, 0, "NONE", "NONE"))
+        clip.writeframes((3000*np.sin(np.arange(32000)*2*np.pi*440/16000)).astype(np.int16).tobytes())
+    return base64.b64encode(wav.getvalue()).decode()
+
+
 def sample(kind):
     """Arguments and a check of the reply for one synthetic request."""
+    if kind == "whisper":
+        return (tone(),), lambda r: isinstance(r, str)
     if kind == "vl_embedding":
         return ([QUERY],), lambda r: len(r) == 1 and len(r[0]) == 2048
     if kind == "vl_rerank":
