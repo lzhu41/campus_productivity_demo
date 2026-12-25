@@ -213,7 +213,12 @@ PY
 """
 
 
-def units(root, lan=False):
+def serves_from_card(site):
+    """True when the machine's own B70 serves the large model."""
+    return not (site["llm_local"] or site["llm_remote"])
+
+
+def units(root, lan=False, card=False):
     """`lan` lets other machines on the network open the page; it is off unless asked for."""
     python = root+"/.venv/bin/python"
     web = (f"{python} web.py --mode external --config {root}/app/p1.local.toml --site {root}/private/site.json "
@@ -221,7 +226,7 @@ def units(root, lan=False):
            f"--workspaces {root}/private/workspaces --samples {root}/private/host.jsonl "
            f"--extra-root {root}/models_extra --operator-socket {root}/private/operator.sock "
            f"--broker-socket {root}/private/broker.sock")
-    broker = f"{python} container_broker.py --socket {root}/private/broker.sock --weights {root}/models"
+    broker = f"{python} container_broker.py --socket {root}/private/broker.sock --weights {root}/models"+(" --allow-b70" if card else "")
     monitor = (f"/bin/sh -c 'exec {python} monitor.py --interval 200 --output {root}/private/host.jsonl "
                "--perf $(ls /usr/lib/linux-tools/$(uname -r)/perf /usr/bin/perf 2>/dev/null | head -1)'")
     return {"campus-unified-broker": broker, "campus-unified-monitor": monitor, "campus-unified": web}
@@ -299,7 +304,7 @@ set -a; . /etc/environment; set +a
     step("识别硬件")
     print(run(host, site_script(root, name, hub_port, local_model, own_card)).strip(), flush=True)
     step("启动工作台服务")
-    run(host, f"loginctl enable-linger\nln -sfn {folder} {root}/running\n" + install(units(root), root+"/running"))
+    run(host, f"loginctl enable-linger\nln -sfn {folder} {root}/running\n" + install(units(root, card=own_card), root+"/running"))
     step("建立访问隧道")
     local = {
         "campus-hub-llm": tunnel(f"-L 127.0.0.1:{LLM_PORT}:127.0.0.1:{LLM_PORT}", SOURCE),

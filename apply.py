@@ -83,7 +83,8 @@ def switch(root, folder, write_units, page):
     point(root, folder)
     if write_units:
         lan = (root/"private"/"lan").exists()
-        for name, command in provision.units(str(root), lan).items():
+        card = provision.serves_from_card(json.loads((root/"private"/"site.json").read_text("utf-8")))
+        for name, command in provision.units(str(root), lan, card).items():
             (home/f"{name}.service").write_text(provision.unit_file(command, str(root/"running")))
     systemctl("daemon-reload")
     systemctl("restart", *UNITS)
