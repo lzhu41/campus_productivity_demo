@@ -8,7 +8,7 @@ from catalog import Catalog
 from ir_worker import rank_pairs
 from probe import drive
 from web import live_point
-from monitor import average, busy_percent, shared_gb
+from monitor import average, busy_percent, npu_devices, npu_values, shared_gb
 from ingest import InputError, decode_files
 from routing import freeze
 from services import Demo, record_usage
@@ -42,6 +42,19 @@ class DeskTests(unittest.IsolatedAsyncioTestCase):
                                 "drm-resident-system0:\t0\ndrm-total-cycles-ccs:\t5000\n")
             self.assertEqual(shared_gb("0000:00:02.0", Path(tmp)), 2.048)
             self.assertIsNone(shared_gb("0000:00:09.0", Path(tmp)))
+
+    def test_npu_busy_share_is_the_counter_over_elapsed_time(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            device = Path(tmp)/"accel0/device"
+            device.mkdir(parents=True)
+            (device/"npu_busy_time_us").write_text("1000000\n")
+            (device/"npu_memory_utilization").write_text("68000000\n")
+            self.assertEqual(npu_devices(Path(tmp)), [device])
+            first, before = npu_values(device, None, 10.0)
+            self.assertEqual(first, dict(percent=None, mhz=None, mb=68.0))
+            (device/"npu_busy_time_us").write_text("1500000\n")
+            self.assertEqual(npu_values(device, before, 12.0)[0]["percent"], 25.0)
+            self.assertEqual(npu_devices(Path(tmp)/"absent"), [])
 
     def test_xe_busy_share_uses_the_busiest_engine(self):
         before = {("1", "ccs"): (0, 1000), ("2", "ccs"): (0, 1000), ("1", "bcs"): (0, 1000)}

@@ -831,9 +831,9 @@ const clock=t=>new Date(t).toLocaleTimeString('en-GB',{hour12:false});
 let cursor=null,windowData;
 // Bus 00 holds the integrated GPU; any other GPU is a discrete card.
 const integrated=p=>!!p.pci&&p.pci.startsWith('0000:00:'),discrete=p=>!!p.pci&&!integrated(p);
-const host=p=>p.source==='cpu';
+const host=p=>p.source==='cpu',npu=p=>p.source==='npu';
 // One block per piece of hardware, each headed by the device it measures.
-const groups=Object.fromEntries([['cpu','CPU',site.cpu_short],['mem','系统内存',''],['igpu','核显',site.igpu],['dgpu','独显',site.dgpu]].map(([key,title,device])=>{
+const groups=Object.fromEntries([['cpu','CPU',site.cpu_short],['mem','系统内存',''],['igpu','核显',site.igpu],['npu','NPU',''],['dgpu','独显',site.dgpu]].map(([key,title,device])=>{
  const box=el('div','','hardware'),head=el('h3',title),body=el('div','','charts');
  box.dataset.hw=key;if(device&&device!==title)head.append(el('small',device));box.append(head,body);$('#plots').append(box);
  return [key,{title,box,body}];
@@ -842,6 +842,8 @@ const charts=[
  {hw:'cpu',name:'P 核',color:'#58f4c1',filter:host,value:p=>p.P.percent,group:'P',gap:500},
  {hw:'cpu',name:'E 核',color:'#83baff',dash:[6,3],filter:host,value:p=>p.E.percent,group:'E',gap:500},
  {hw:'igpu',name:'利用率',color:'#ffd060',filter:integrated,value:p=>p.percent},
+ {hw:'npu',name:'利用率',color:'#8ee6ff',filter:npu,value:p=>p.percent},
+ {hw:'npu',name:'占用内存',color:'#ffc2d8',filter:npu,value:p=>p.mb,unit:'MB'},
  {hw:'dgpu',name:'利用率',color:'#ff96d2',dash:[10,3],filter:discrete,value:p=>p.percent},
  {hw:'mem',name:'占用',color:'#c9f27a',filter:host,value:p=>p.ram_gb,unit:'GB',total:p=>p.ram_total_gb,gap:500},
  {hw:'mem',name:'带宽 读/写',color:'#7ad7ff',filter:p=>p.source==='dram',value:p=>p.read,second:p=>p.write,unit:'GB/s',gap:500},
@@ -870,8 +872,10 @@ function plots(){
  // Hide the card charts on a platform whose samples only name an integrated GPU.
  const cardless=points.some(p=>p.pci)&&!points.some(discrete);
  groups.dgpu.box.hidden=cardless;
+ // Only machines with an NPU send its samples.
+ groups.npu.box.hidden=!points.some(npu);
  for(const {canvas,color,dash,value,second,filter,reading,gap,legend,name,group,unit,shared,total,hw} of charts){
-  if(hw==='dgpu'&&cardless)continue;
+  if(groups[hw].box.hidden)continue;
   const {ctx,x,w}=surface(canvas,now),rows=points.filter(filter);
   const peak=()=>Math.max(1,...rows.map(p=>Math.max(value(p)||0,second?.(p)||0)));
   // Capacity where it is known, otherwise the peak rounded up.
@@ -931,10 +935,10 @@ for(const canvas of [...charts.map(c=>c.canvas),$('#band')]){
 function resources({now,points}){
  windowData={now,points};if(cursor<now-30000)cursor=null;
  const last=filter=>points.findLast(p=>filter(p)&&now-p.ts<3500);
- const cpu=last(host),u=last(integrated),b=last(discrete),ram=last(p=>p.source==='dram');
+ const cpu=last(host),u=last(integrated),b=last(discrete),n=last(npu),ram=last(p=>p.source==='dram');
  $('#totals').textContent=['P','E'].map(k=>`${k} Σ ${fmt(cpu?.[k].percent)}% / ${val(cpu?.[k].capacity)}%`).join(' · ');
  $('#sampleClock').textContent=cpu?`更新 ${clock(cpu.ts)} · 原始采样 / Live`:'CPU 断流 · No signal';
- $('#freq').textContent=[['P 核',cpu?.P,cpu],['E 核',cpu?.E,cpu],['核显',u,u],['独显',b,b]]
+ $('#freq').textContent=[['P 核',cpu?.P,cpu],['E 核',cpu?.E,cpu],['核显',u,u],['独显',b,b],...(n?[['NPU',n,n]]:[])]
   .map(([name,d,p])=>`${name}　${fmt(d?.mhz,0)} MHz · ${fmt(p?.interval_ms,0)} ms`).join('\n');
  const total=ram?.read!=null&&ram.write!=null?ram.read+ram.write:null;
  $('#numbers').textContent=[`DRAM 总计 ${fmt(total,2)} GB/s`,...[['DRAM',ram],['核显',u],['独显',b]].map(([name,p])=>

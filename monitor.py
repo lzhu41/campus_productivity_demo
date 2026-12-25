@@ -218,6 +218,38 @@ def gpu(out, device, stop):
         stop.wait(max(0, 1-(now-begin)))
 
 
+def npu_devices(root=Path("/sys/class/accel")):
+    """NPUs whose driver (intel_vpu) exposes a busy-time counter."""
+    return sorted(path.parent for path in root.glob("accel*/device/npu_busy_time_us"))
+
+
+def npu_values(device, before, now):
+    """One NPU sample and the (time, busy microseconds) pair the next one subtracts from."""
+    def read(name):
+        try:
+            return int((device/name).read_text())
+        except (OSError, ValueError):
+            return None
+    busy, mhz, used = (read(name) for name in
+                       ("npu_busy_time_us", "npu_current_frequency_mhz", "npu_memory_utilization"))
+    percent = None
+    if before and busy is not None and before[1] is not None and now > before[0]:
+        percent = round(min(100, max(0, busy-before[1])/(now-before[0])/1e4), 2)
+    values = dict(percent=percent, mhz=mhz, mb=None if used is None else round(used/1e6, 1))
+    return values, (now, busy)
+
+
+def npu(out, device, stop):
+    before = None
+    while not stop.is_set():
+        begin = time.monotonic()
+        previous = before
+        values, before = npu_values(device, previous, begin)
+        out.put(dict(source="npu", ts=time.time_ns()//1000000,
+                     interval_ms=round((begin-previous[0])*1000, 3) if previous else None, **values))
+        stop.wait(max(0, 1-(time.monotonic()-begin)))
+
+
 def rotate(log, path, limit):
     """Long-running samplers must not fill the disk: keep the current and one older file."""
     if log.tell() <= limit:
@@ -244,6 +276,7 @@ def main():
     rows = queue.SimpleQueue()
     jobs = [threading.Thread(target=dram, args=(rows, args.perf, args.interval, stop))]
     jobs.extend(threading.Thread(target=gpu, args=(rows, n, stop)) for n in (args.gpu or [0]))
+    jobs.extend(threading.Thread(target=npu, args=(rows, device, stop)) for device in npu_devices()[:1])
     groups = topology()
     before = counters()
     prev = time.monotonic()
