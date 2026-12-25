@@ -158,6 +158,8 @@ cpu = clean(core.get_property("CPU", "FULL_DEVICE_NAME"))
 igpu = next(clean(core.get_property(d, "FULL_DEVICE_NAME")) for d in core.available_devices
             if d.startswith("GPU") and "INTEGRATED" in str(core.get_property(d, "DEVICE_TYPE")).upper())
 igpu = igpu.replace("Intel ", "")
+if igpu == "Intel":  # the driver reports no model name
+    igpu = "核显"
 json.dump(dict(name={name!r}, cpu=cpu, cpu_short=cpu.replace("Intel Core ", ""), igpu=igpu, third={third!r},
                dgpu={dgpu!r} or igpu, llm_remote={not local}, llm_local={local}, hub_port={hub_port}),
           open("site.json", "w"), ensure_ascii=False)
