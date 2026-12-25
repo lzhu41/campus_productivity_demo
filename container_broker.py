@@ -138,6 +138,18 @@ def inspect(name):
     return info
 
 
+def inspect_all(names):
+    """{name: info} of those that exist, with two docker processes however many names there are."""
+    present = set((docker("ps", "-a", "--format", "{{.Names}}") or "").split())
+    wanted = [name for name in names if name in present]
+    if not wanted:
+        return {}
+    infos = json.loads(docker("container", "inspect", *wanted))
+    found = {info["Name"].removeprefix("/"): info for info in infos}
+    require(set(found) == set(wanted), "Container name mismatch")
+    return found
+
+
 def vacant(port):
     with socket.socket() as sock:
         try:
@@ -357,6 +369,7 @@ class Broker:
         self.mutation = threading.Lock()
         self.locks = {unit: threading.Lock() for unit in self.units.values()}
         self.start_ms = {}
+        self.changed = {}  # when the broker last started or stopped each unit
 
     def folder(self, unit):
         return base_dir(self.root, unit)
@@ -470,14 +483,17 @@ class Broker:
                 raise Refused("Apply and rollback failed; operator check required") from None
             raise Refused("Apply failed; previous settings restored") from None
 
-    def status(self, unit):
+    def status(self, unit, snapshot=None):
+        """`snapshot` is (time taken, {name: info}) shared by a listing; see list_units."""
         item = dict(state="loading", enabled=False, foreign=False, reason="", settings=None, cpus=[],
                     verified=False, instance=None, start_ms=None)
         lock = self.locks[unit]
         if not lock.acquire(False):
             return item
         try:
-            info = inspect(unit.name)
+            if snapshot and self.changed.get(unit, -1) >= snapshot[0]:
+                snapshot = None  # it was started or stopped after the listing looked
+            info = snapshot[1].get(unit.name) if snapshot else inspect(unit.name)
             if info is None:
                 item["state"] = "stopped"
                 try:
@@ -501,7 +517,8 @@ class Broker:
             item["cpus"] = cpus
             if ready(unit):
                 cid = info["Id"]
-                require(inspect(unit.name)["Id"] == cid, "Container replaced")
+                if not snapshot:  # a listing checks all of them together afterwards
+                    require(inspect(unit.name)["Id"] == cid, "Container replaced")
                 if age(info) < LOAD_LIMIT[unit.device]:
                     self.start_ms.setdefault(unit, (cid, round(age(info)*1000)))
                 seen = self.start_ms.get(unit)
@@ -517,12 +534,31 @@ class Broker:
             lock.release()
         return item
 
+    def list_units(self):
+        """Status of every unit. One docker process per unit made a CPU spike on every refresh."""
+        taken = time.monotonic()
+        try:
+            snapshot = taken, inspect_all([u.name for u in self.units.values()])
+        except OPERATION_ERRORS:  # e.g. a container vanished in between: ask one by one
+            snapshot = None
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            items = dict(zip(self.units, pool.map(lambda u: self.status(u, snapshot), self.units.values())))
+        online = [key for key, item in items.items() if item["state"] == "online"]
+        if snapshot and online:  # none may have been replaced while its model was being asked
+            try:
+                again = inspect_all([self.units[key].name for key in online])
+            except OPERATION_ERRORS:
+                again = {}
+            for key in online:
+                if again.get(self.units[key].name, {}).get("Id") != items[key]["instance"]:
+                    items[key].update(state="fault", verified=False, instance=None,
+                                      reason="Container replaced")
+        return items
+
     def request(self, data):
         try:
             if data == {"action": "list"}:
-                with ThreadPoolExecutor(max_workers=6) as pool:
-                    return dict(ok=True, items=dict(zip(self.units,
-                                                       pool.map(self.status, self.units.values()))))
+                return dict(ok=True, items=self.list_units())
             require(isinstance(data, dict) and data.keys() == {"action", "id", "confirm", "settings"}
                     and data["action"] in ("start", "stop", "apply") and data["confirm"] is True
                     and isinstance(data["id"], str) and data["id"] in self.units, "Invalid request")
@@ -531,7 +567,10 @@ class Broker:
             require(self.mutation.acquire(False), "Broker busy")
             try:
                 with self.locks[unit]:
-                    self.change(unit, data["action"], settings)
+                    try:
+                        self.change(unit, data["action"], settings)
+                    finally:
+                        self.changed[unit] = time.monotonic()
             finally:
                 self.mutation.release()
             return dict(ok=True, message="已停止 / Stopped" if data["action"] == "stop"

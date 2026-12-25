@@ -55,10 +55,14 @@ class BrokerTests(unittest.TestCase):
         self.calls.append(args)
         if args[:2] == ("container", "inspect"):
             name = args[-1]
+            if "--format" not in args and len(args) > 3:
+                return json.dumps([self.containers[n] for n in args[2:]])
             if "--format" in args:
                 info = next(c for c in self.containers.values() if c["Id"] == name)
                 return info["Name"]+" "+json.dumps(info["HostConfig"]["Devices"])
             return json.dumps([self.containers[name]]) if name in self.containers else None
+        if args[0] == "ps" and "-a" in args:
+            return "\n".join(self.containers)
         if args[0] == "ps":
             return "\n".join(c["Id"] for c in self.containers.values())
         if args[0] == "create":
@@ -148,6 +152,14 @@ class BrokerTests(unittest.TestCase):
             self.assertIn("--cap-add=SYS_PTRACE", args)
             self.assertFalse(self.call("apply", "B70/llm",
                                        settings=dict(settings, data_parallel_size=2))["ok"])
+
+    def test_listing_asks_docker_a_fixed_number_of_times(self):
+        for unit in self.broker.units.values():
+            self.add(unit)
+        self.calls.clear()
+        items = self.broker.request({"action": "list"})["items"]
+        self.assertEqual({v["state"] for v in items.values()}, {"online"})
+        self.assertLessEqual(len([c for c in self.calls if c[0] == "ps" or "--format" not in c]), 4)
 
     def test_foreign_container_is_never_touched(self):
         unit = self.broker.units["CPU/doc"]
