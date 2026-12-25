@@ -34,7 +34,7 @@ button{grid-column:2}pre{background:#0f2940;color:#dce8f2;padding:10px;max-heigh
 <label>IP</label><input name="host" required placeholder="10.x.x.x"><label>用户名</label><input name="user" required value="intel">
 <label>密码</label><input name="password" type="password" autocomplete="off" placeholder="已装过密钥可留空重新部署">
 <button>一键部署 / Deploy</button></form><p id="msg" role="status"></p>
-<p><small>密码只用一次来安装本机的 SSH 密钥，不保存。目标机器需要：Intel 核显、docker 权限、python3-venv、约 9 GB 磁盘。回答模型使用 P1 的 B70。</small></p>
+<p><small>密码只用一次来安装本机的 SSH 密钥，不保存。目标机器需要：Intel 核显、docker 权限、python3-venv、约 9 GB 磁盘。回答模型使用 Core 13700+1xB70 的 B70。</small></p>
 <pre id="log" hidden></pre>
 <script>
 const $=s=>document.querySelector(s);let picked=null;
@@ -97,7 +97,7 @@ class Hub:
         except ValueError:
             raise ValueError("请填写 IPv4 地址") from None
         if address == SOURCE_IP or name == "P1":
-            raise ValueError("P1 是模型来源，不能重复部署")
+            raise ValueError("Core 13700+1xB70 是模型来源，不能重复部署")
         with self.lock:
             if any(p["state"] == "部署中" for p in self.items):
                 raise ValueError("另一个平台正在部署")

@@ -172,7 +172,7 @@ class Services:
             if result["state"] == "fault" and info.get("reason"):
                 result["error"] = info["reason"]
         else:
-            reason = ("由 P1 提供 / Served by P1" if ident == "B70/vLLM" and SITE["llm_remote"]
+            reason = ("由 Core 13700+1xB70 提供 / Served by Core 13700+1xB70" if ident == "B70/vLLM" and SITE["llm_remote"]
                       else "非本工作台管理的服务 / Not managed here")
         if not native and item.key == "doc" and item.device in self.catalog.combined:
             result["roles"] = ["doc", "query_embedding"]

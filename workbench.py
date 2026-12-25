@@ -51,7 +51,7 @@ def profile(mode, config, weights=None):
                 "Qwen3.6-35B-A3B-AWQ/*.safetensors", "vLLM XPU 0.35.0", "Intel Arc Pro B70")
     if SITE["llm_remote"]:
         llm = [config.get("llm", {}).get("model", "N/A"), "AWQ INT4 g32", "35B · A3B (nominal)", "—",
-               "vLLM XPU (P1)", "P1 · Intel Arc Pro B70"]
+               "vLLM XPU (远程)", "Core 13700+1xB70 · Intel Arc Pro B70"]
     if SITE["llm_local"]:
         files = list(weights.glob("uhd/llm/*.bin")) if weights else []
         llm = [config.get("llm", {}).get("model", "N/A"), "AWQ INT4", "35B · A3B (nominal)",

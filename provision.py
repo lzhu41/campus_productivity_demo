@@ -146,7 +146,7 @@ gid=$(stat -c %g /dev/dri/renderD128)
 
 
 def site_script(root, name, hub_port, local=False):
-    third, dgpu = ("LLM", "") if local else ("P1 B70", "P1 · Arc Pro B70")
+    third, dgpu = ("LLM", "") if local else ("远程 B70", "Core 13700+1xB70 · Arc Pro B70")
     return f"""
 cd {root}/private
 {root}/.venv/bin/python - <<'PY'
