@@ -3,6 +3,7 @@ import json
 import os
 import re
 import time
+from contextlib import nullcontext
 from contextvars import ContextVar
 from datetime import date
 
@@ -63,6 +64,10 @@ class External:
         if self.model != config["query"]["model"]:
             raise ValueError("文档与查询模型必须一致")
 
+    def turn(self, role):
+        """One call at a time for an in-process worker; a server takes calls side by side."""
+        return nullcontext() if getattr(self.native[role], "concurrent", False) else self.native_lock
+
     async def post(self, role, **payload):
         import httpx
         service = self.config[role]
@@ -96,7 +101,7 @@ class External:
                     text = text[len(prefix):]
             inputs.append(prefix + text)
         if role in self.native:
-            async with self.native_lock:
+            async with self.turn(role):
                 return await self.native[role].infer(inputs)
         data = await self.post(role, input=inputs)
         rows = sorted(data["data"], key=lambda row: row["index"])
@@ -158,7 +163,7 @@ class External:
     async def rank(self, query, docs):
         count = min(3, len(docs))
         if "rerank" in self.native:
-            async with self.native_lock:
+            async with self.turn("rerank"):
                 rows = await self.native["rerank"].infer(query, docs)
             ids = [i for i, _ in rows[:count]]
         else:

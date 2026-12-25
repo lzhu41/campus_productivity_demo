@@ -1,9 +1,12 @@
+import asyncio
 import tempfile
 import unittest
 from pathlib import Path
 
 import container_broker as broker
 import ovms_extra
+import vllm_pooling
+from services import External
 
 
 class OvmsVariantTest(unittest.TestCase):
@@ -39,6 +42,35 @@ class OvmsVariantTest(unittest.TestCase):
         self.assertNotIn("--target_device", broker.command(units["B70/ov_whisper"], {}))
         self.assertIn("GPU", broker.command(units["B70/ov_det_mobile"], {}))
         self.assertEqual(ovms_extra.url("ov_det_mobile", "CPU").rsplit("/", 2)[-2], "ppocrv5_mobile_det_int8")
+
+
+class RerankTurnTest(unittest.TestCase):
+    """Server-backed rerankers take calls side by side; an in-process worker takes turns."""
+
+    def peak(self, concurrent):
+        running, peak = 0, 0
+
+        class Model:
+            async def infer(self, query, docs):
+                nonlocal running, peak
+                running += 1
+                peak = max(peak, running)
+                await asyncio.sleep(.01)
+                running -= 1
+                return [(i, 1.0) for i in range(len(docs))]
+
+        async def main():
+            api = External(dict(doc=dict(model="m"), query=dict(model="m")), None)
+            api.native["rerank"] = Model()
+            api.native["rerank"].concurrent = concurrent
+            await asyncio.gather(*(api.rank("q", ["a", "b", "c"]) for _ in range(4)))
+        asyncio.run(main())
+        return peak
+
+    def test_only_in_process_models_take_turns(self):
+        self.assertEqual(self.peak(False), 1)
+        self.assertEqual(self.peak(True), 4)
+        self.assertTrue(ovms_extra.Client.concurrent and vllm_pooling.Client.concurrent)
 
 
 if __name__ == "__main__":

@@ -73,6 +73,8 @@ def url(name, device, offset=0):
 
 class Client:
     """The same call shape as a native worker, over the OVMS HTTP API."""
+    concurrent = True  # the server schedules parallel requests itself
+
     def __init__(self, client, name, device, tokenizer=None):
         self.client, self.name, self.url, self.tokenizer = client, name, url(name, device), tokenizer
 

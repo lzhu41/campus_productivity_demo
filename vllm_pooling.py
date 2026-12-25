@@ -21,6 +21,8 @@ def url(kind, offset=0):
 
 class Client:
     """The same call shape as a native worker, over the vLLM HTTP API."""
+    concurrent = True
+
     def __init__(self, client, kind):
         self.client, self.kind = client, kind
 

@@ -359,7 +359,7 @@ function testDocView(role){
   ...testSpecs[role]?spec(testSpecs[role]):[],
   el('h4','读数时注意'),list([
    '进程内模型（SigLIP2、Qwen3-VL、INT8 Whisper 等非 OVMS、非 vLLM 的版本）单线程逐个处理：并发 N 只是排队，耗时随 N 变长，吞吐基本不变。',
-   'OVMS 版 bge-reranker-base 的请求在页面端逐个发送，并发 N 同样不提高吞吐。',
+   'OVMS 和 vLLM 服务的请求按并发 N 同时发出；吞吐是否随之上升，取决于服务端的处理方式和设备是否已经跑满。',
    '这是固定短输入的功能短测，不评精度，不能当作正式基准。']),
   all);
 }
