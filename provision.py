@@ -20,7 +20,7 @@ OVMS = "openvino/model_server:2026.5.0-gpu"
 OVMS_ID = "sha256:9b750a5cc0cf23190830bdfb6b5ad07997b6cb69a42bf8d2e774cbaaa1d1588f"
 LLM_PORT = 39127
 PACKAGES = ("openvino==2026.5.1 openvino-genai==2026.5.1.0 openvino-tokenizers==2026.5.1.0 "
-            "numpy faiss-cpu httpx opencv-python-headless pyyaml tokenizers")
+            "numpy faiss-cpu httpx opencv-python-headless pyyaml tokenizers==0.23.3")
 NEEDED_GB = 9
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=15"]
 CONFIG = """# 由 provision.py 生成。回答模型由 P1 提供，经 hub 主机的 SSH 隧道访问。
