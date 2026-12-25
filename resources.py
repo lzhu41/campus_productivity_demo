@@ -12,7 +12,8 @@ def clean(name):
     for noise in ("(R)", "(TM)", "(r)", "(tm)"):
         name = name.replace(noise, "")
     name = re.sub(r"^\d+\w\w Gen ", "", " ".join(name.split())).removeprefix("Intel ").removesuffix(" CPU")
-    return name.split(" @ ")[0].removesuffix(" (dGPU)").removesuffix(" (iGPU)").removesuffix(" Graphics")
+    name = name.split(" @ ")[0].removesuffix(" (dGPU)").removesuffix(" (iGPU)").removesuffix(" Graphics")
+    return "Intel Graphics" if name == "Graphics" else name
 
 
 def field(text, key, separator=":"):

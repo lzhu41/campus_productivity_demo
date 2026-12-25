@@ -20,6 +20,7 @@ class ResourceTest(unittest.TestCase):
     def test_names_and_fields(self):
         self.assertEqual(resources.clean("13th Gen Intel(R) Core(TM) i7-13700"), "Core i7-13700")
         self.assertEqual(resources.clean("Intel(R) Core(TM) Ultra X7 358H"), "Core Ultra X7 358H")
+        self.assertEqual(resources.clean("Intel(R) Graphics (iGPU)"), "Intel Graphics")
         self.assertEqual(resources.field('NAME="x"\nPRETTY_NAME="Ubuntu 24.04"', "PRETTY_NAME", "="),
                          "Ubuntu 24.04")
 
