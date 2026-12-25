@@ -128,8 +128,9 @@ main>header,#services{grid-column:1/-1;margin:0}
 #deployed .model{display:block;text-align:left;padding:5px 9px;min-width:0;min-height:0}
 #deployed .model[aria-pressed=true]{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
 #deployed .model strong,#deployed .model small{display:block;overflow-wrap:anywhere}#deployed .model strong{font-size:12px;font-weight:600}#deployed .model small{font-size:11px}
-#deployed .model strong::before{content:"";display:inline-block;width:7px;height:7px;margin-right:5px;border-radius:50%;background:#22c55e;box-shadow:0 0 6px 2px rgba(34,197,94,.75);vertical-align:1px}
-#deployed .model[data-state=loading] strong::before{background:#d97706;box-shadow:none}#deployed .model[data-state=fault] strong::before{background:var(--alert);box-shadow:none}
+/* A square marks which model; round dots are for the running state. */
+#deployed .model strong::before,.svcModel span::before{content:"";display:inline-block;width:9px;height:9px;margin-right:6px;border-radius:2px;background:var(--model)}
+#deployed .model[data-state=loading]{border-style:dashed}#deployed .model[data-state=fault]{border-color:var(--alert)}
 .hw .idle{display:block;padding:8px 9px;font-size:12px;color:var(--muted)}
 /* The state dot; only a running service's dot lights up, like an indicator lamp. */
 #services .svcCell .svcPick::before{content:"";display:inline-block;width:7px;height:7px;margin-right:5px;border-radius:50%;background:currentColor;vertical-align:1px}

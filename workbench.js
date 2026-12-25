@@ -340,6 +340,7 @@ function serviceView(){
     row.firstChild.append(el('span',''),el('small',''));
    }
    text(row.firstChild.firstChild,first.model.replace('BAAI/',''));
+   row.firstChild.style.setProperty('--model',modelColor(first.model));
    text(row.firstChild.lastChild,`${first.precision.replace(' mixed IR','')} · ${first.framework.replace('OpenVINO ','').replace(/\.0$/,'')}`);
    deviceColumns.forEach((device,i)=>{
     const cell=row.children[i+1],s=cells[device];
@@ -629,6 +630,12 @@ function machineItems(m){
 }
 // Which models each piece of hardware is running right now, from the same list as the table.
 let detected={};
+// One fixed colour per model, shown in the service table and on the hardware panel.
+const modelColors={'bge-large-zh-v1.5':'#2563eb','bge-reranker-large':'#7c3aed','bge-reranker-base':'#c084fc',
+ 'whisper-large-v3-turbo':'#f59e0b','PP-OCRv5 mobile det':'#059669','PP-OCRv5 server det':'#84cc16',
+ 'PP-OCRv5 mobile rec':'#0891b2','PP-OCRv5 server rec':'#67e8f9','SigLIP2-base-patch16-224':'#ea580c',
+ 'Qwen3-VL-Embedding-2B':'#db2777','Qwen3-VL-Reranker-2B':'#f9a8d4','Qwen3.6-35B-A3B-AWQ':'#dc2626'};
+const modelColor=model=>modelColors[model.replace('BAAI/','')]||'#94a3b8';
 function hardwareBlocks(){
  const gpus=detected.gpus||[],integrated=gpus.find(g=>g.integrated),cards=gpus.filter(g=>!g.integrated);
  const running=services.filter(s=>s.state!=='stopped');
@@ -651,7 +658,7 @@ function deployedView(){
   const box=el('div','','hw'),head=el('header'),chips=el('div','','chips');
   head.append(el('b',block.tag),el('span',block.name),el('small',`${count(block.models.length)} 个模型`));
   for(const s of block.models){
-   const chip=el('button','','model');chip.dataset.state=s.state;
+   const chip=el('button','','model');chip.dataset.state=s.state;chip.style.setProperty('--model',modelColor(s.model));
    chip.setAttribute('aria-pressed',s.id===endpointId);
    chip.onclick=()=>{endpointId=s.id;serviceView()};
    chip.append(el('strong',s.model.replace('BAAI/','')),
