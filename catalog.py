@@ -186,7 +186,7 @@ class Catalog:
     def discover_extra(self, root):
         try:
             version("tokenizers")
-            runtime, targets = version("openvino"), hardware()
+            runtime, genai, targets = version("openvino"), version("openvino-genai"), hardware()
         except (ImportError, PackageNotFoundError):
             self.inventory["Extra models"] = "不可用 / Missing runtime"
             return
@@ -196,7 +196,8 @@ class Catalog:
                 ident = f"{kind}:{device}"
                 self.native[ident] = (folder, target, kind)
                 profile = [name, precision, "N/A", round(extra_models.size(folder, kind), 3),
-                           "OpenVINO Runtime "+runtime, device_label(device)]
+                           "OpenVINO GenAI "+genai if kind in extra_models.GENAI else "OpenVINO Runtime "+runtime,
+                           device_label(device)]
                 self.extra[ident] = dict(key=kind, device=device, profile=profile)
             self.inventory[f"{name} · {precision}"] = "可启动 / On demand"
 

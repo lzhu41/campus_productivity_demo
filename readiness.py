@@ -6,6 +6,7 @@ from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 from campus import Trace, stage
+import extra_models
 import ovms_extra
 import vllm_pooling
 from catalog import LLM
@@ -182,7 +183,7 @@ class Services:
             if info["state"] != "online" or (state != "fault" and instance != info["instance"]):
                 result["state"] = info["state"] if info["state"] != "online" else "loading"
             result["name"] = ("Runtime" if item.key in ("det", "rec") or ident in self.catalog.extra
-                              else "GenAI")+" · "+ident
+                              and ident.split(":")[0] not in extra_models.GENAI else "GenAI")+" · "+ident
             if item.key == "doc":
                 result["roles"] = ["doc", "query_embedding"]
         elif ident in self.managed:

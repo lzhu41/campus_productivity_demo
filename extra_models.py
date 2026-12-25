@@ -18,6 +18,7 @@ MODELS = {
     "vl_rerank": ("qwen3vl_reranker", "Qwen3-VL-Reranker-2B", "INT8", ("text",)),
 }
 KINDS = tuple(MODELS)+("vllm_embedding", "vllm_rerank")
+GENAI = ("whisper",)  # run through a GenAI pipeline; the others call the Runtime directly
 UNITS = dict(vllm_embedding="queries", vllm_rerank="pairs", siglip="pairs", siglip_int8="pairs", whisper="clips", vl_embedding="queries", vl_rerank="pairs")
 SPECS = dict(vllm_embedding="1 text", vllm_rerank="4 pairs", siglip="1 image 224×224 + 1 text", siglip_int8="1 image 224×224 + 1 text",
              whisper="2 s synthetic audio", vl_embedding="1 text · 256 tokens",
