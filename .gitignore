@@ -47,3 +47,9 @@
 !/samples/docs/course/
 !/samples/docs/course/2030-04-08-lab.md
 !/samples/docs/course/2030-04-07-notes.txt
+!/extra_models.py
+!/test_extra_models.py
+!/site_info.py
+!/provision.py
+!/hub.py
+!/test_hub.py

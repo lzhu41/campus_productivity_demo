@@ -1,0 +1,258 @@
+"""Deploy the workbench to another Intel machine. Runs on the hub host (cifa).
+
+The hub reaches both the model source (P1) and the target with its own SSH key.
+Models are streamed through the hub; the answer step uses P1's LLM over a tunnel.
+Safe to run again: code is replaced, models already present are kept.
+"""
+import argparse
+import json
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+SOURCE = "intel@10.239.89.51"
+SOURCE_ROOT = "/home/intel/lingyun/e2e_demo_for_solution/campus_productivity"
+BIND = "10.112.106.87"  # where the hub host publishes platform pages
+DEST = "campus_demo"    # under the target user's home
+OVMS = "openvino/model_server:2026.5.0-gpu"
+OVMS_ID = "sha256:9b750a5cc0cf23190830bdfb6b5ad07997b6cb69a42bf8d2e774cbaaa1d1588f"
+LLM_PORT = 39127
+PACKAGES = ("openvino==2026.5.1 openvino-genai==2026.5.1.0 openvino-tokenizers==2026.5.1.0 "
+            "numpy faiss-cpu httpx opencv-python-headless pyyaml tokenizers")
+NEEDED_GB = 9
+SSH = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=15"]
+CONFIG = """# 由 provision.py 生成。回答模型由 P1 提供，经 hub 主机的 SSH 隧道访问。
+[doc]
+device = "CPU"
+model = "bge-large-zh-v1.5"
+url = "http://127.0.0.1:39121/v3/embeddings"
+
+[query]
+device = "CPU"
+model = "bge-large-zh-v1.5"
+url = "http://127.0.0.1:39122/v3/embeddings"
+prefix = "为这个句子生成表示以用于检索相关文章："
+
+[rerank]
+device = "CPU"
+model = "bge-reranker-large"
+url = "http://127.0.0.1:39123/v3/rerank"
+
+[asr]
+device = "CPU"
+model = "whisper-large-v3-turbo"
+url = "http://127.0.0.1:39124/v3/audio/transcriptions"
+
+[llm]
+device = "B70"
+model = "Qwen3.6-35B-A3B-AWQ"
+stream = true
+url = "http://127.0.0.1:39127/v1/chat/completions"
+
+[ocr]
+model = "PP-OCRv5"
+det = "http://127.0.0.1:39125/v2/models/ppocrv5_det/infer"
+rec = "http://127.0.0.1:39126/v2/models/ppocrv5_rec/infer"
+charset = "../models/inference.yml"
+"""
+
+
+class Failed(Exception):
+    pass
+
+
+def step(text):
+    print("== "+text, flush=True)
+
+
+def run(host, script, timeout=900):
+    """Run a bash script on a machine; returns stdout."""
+    result = subprocess.run([*SSH, host, "bash -s"], input="set -euo pipefail\n"+script,
+                            capture_output=True, text=True, timeout=timeout)
+    if result.returncode:
+        raise Failed((result.stderr or result.stdout).strip()[-600:])
+    return result.stdout
+
+
+def stream(source, sink, timeout=3600):
+    """Pipe one command into another; each is an argv list."""
+    first = subprocess.Popen(source, stdout=subprocess.PIPE)
+    second = subprocess.run(sink, stdin=first.stdout, capture_output=True, timeout=timeout)
+    first.stdout.close()
+    if first.wait(timeout=60) or second.returncode:
+        raise Failed("Transfer failed: "+second.stderr.decode(errors="replace")[-600:])
+
+
+def check(host):
+    out = run(host, f"""
+echo HOME=$HOME
+python3 -c 'import venv, ensurepip' && echo VENV=1
+docker ps >/dev/null && echo DOCKER=1
+for d in /sys/class/drm/renderD*/device; do
+  [[ $(cat $d/vendor) == 0x8086 && $(basename $(readlink -f $d)) == 0000:00:* ]] && echo IGPU=1 && break
+done
+echo FREE=$(df -BG --output=avail $HOME | tail -1 | tr -dc 0-9)
+test -d $HOME/{DEST}/models_extra/qwen3vl_reranker && echo HAVE=1
+echo IMAGE=$(docker image inspect --format '{{{{.Id}}}}' {OVMS} 2>/dev/null || true)
+""")
+    facts = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+    for key, problem in (("VENV", "缺少 python3-venv"), ("DOCKER", "用户不能使用 docker"),
+                         ("IGPU", "没有找到 Intel 核显")):
+        if key not in facts:
+            raise Failed(problem)
+    if "HAVE" not in facts and int(facts.get("FREE") or 0) < NEEDED_GB:
+        raise Failed(f"磁盘剩余 {facts.get('FREE')} GB，至少需要 {NEEDED_GB} GB")
+    return facts
+
+
+def copy_models(host, root):
+    base = f"{root}/models"
+    have = run(host, f"mkdir -p {root}/app {root}/private {base}/uhd {root}/models_extra; chmod 700 {root}/private\n"
+                     f"ls {base}; ls {root}/models_extra").split()
+    for name in ("embedding", "query", "rerank", "whisper", "det", "rec", "inference.yml",
+                 "synthetic.wav", "synthetic.png"):
+        if name not in have:
+            step("复制模型 "+name)
+            stream([*SSH, SOURCE, f"tar -C {SOURCE_ROOT}/models -cf - {name}"],
+                   [*SSH, host, f"tar -C {base} -xf -"])
+    for name in ("ppocrv5_server", "siglip2", "qwen3vl_embedding", "qwen3vl_reranker"):
+        if name not in have:
+            step("复制模型 "+name)
+            stream([*SSH, SOURCE, f"tar -C {SOURCE_ROOT}/models_extra -cf - {name}"],
+                   [*SSH, host, f"tar -C {root}/models_extra -xf -"])
+    step("生成核显模型目录")
+    # Weights are hard links; the few GPU graph files are unlinked and replaced by P1's.
+    run(host, f"cd {base}; for n in embedding query rerank whisper det rec; do [[ -e uhd/$n ]] || cp -al $n uhd/$n; done")
+    stream([*SSH, SOURCE, f"cd {SOURCE_ROOT}/models && find uhd -name graph.pbtxt -o -name '*.json' | tar -cf - -T -"],
+           [*SSH, host, f"tar -C {base} --unlink-first -xf -"])
+
+
+def site_script(root, name, hub_port):
+    return f"""
+cd {root}/private
+{root}/.venv/bin/python - <<'PY'
+import json, re, openvino as ov
+core = ov.Core()
+def clean(text):
+    return " ".join(re.sub(r"\\((R|TM|iGPU|dGPU)\\)|GPU|Graphics|CPU", " ", text).split())
+cpu = clean(core.get_property("CPU", "FULL_DEVICE_NAME"))
+igpu = next(clean(core.get_property(d, "FULL_DEVICE_NAME")) for d in core.available_devices
+            if d.startswith("GPU") and "INTEGRATED" in str(core.get_property(d, "DEVICE_TYPE")).upper())
+igpu = igpu.replace("Intel ", "")
+json.dump(dict(name={name!r}, cpu=cpu, cpu_short=cpu.replace("Intel Core ", ""), igpu=igpu, third="P1 B70",
+               dgpu="P1 · Arc Pro B70", llm_remote=True, hub_port={hub_port}), open("site.json", "w"), ensure_ascii=False)
+print(cpu, "/", igpu)
+PY
+"""
+
+
+def units(root):
+    python = root+"/.venv/bin/python"
+    web = (f"{python} web.py --mode external --config {root}/app/p1.local.toml --site {root}/private/site.json "
+           f"--host 127.0.0.1 --port 48860 --weights {root}/models --uhd-port-offset 100 --max-concurrency 4 "
+           f"--workspaces {root}/private/workspaces --samples {root}/private/host.jsonl "
+           f"--extra-root {root}/models_extra --operator-socket {root}/private/operator.sock "
+           f"--broker-socket {root}/private/broker.sock")
+    broker = f"{python} container_broker.py --socket {root}/private/broker.sock --weights {root}/models"
+    monitor = (f"/bin/sh -c 'exec {python} monitor.py --interval 200 --gpu 0 --output {root}/private/host.jsonl "
+               "--perf $(ls /usr/lib/linux-tools/$(uname -r)/perf /usr/bin/perf 2>/dev/null | head -1)'")
+    return {"campus-unified-broker": broker, "campus-unified-monitor": monitor, "campus-unified": web}
+
+
+def unit_file(command, workdir=None):
+    return ("[Unit]\nAfter=network-online.target\n\n[Service]\n"
+            + (f"WorkingDirectory={workdir}\n" if workdir else "")
+            + f"ExecStart={command}\nRestart=always\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n")
+
+
+def install(units_by_name, workdir=None):
+    """Script that writes, enables and (re)starts user units."""
+    script = "mkdir -p $HOME/.config/systemd/user\n"
+    for name, command in units_by_name.items():
+        script += (f"cat > $HOME/.config/systemd/user/{name}.service <<'UNIT'\n"
+                   f"{unit_file(command, workdir)}UNIT\n")
+    names = " ".join(units_by_name)
+    return script + (f"export XDG_RUNTIME_DIR=/run/user/$(id -u)\nsystemctl --user daemon-reload\n"
+                     f"systemctl --user enable -q {names}\nsystemctl --user restart {names}\n")
+
+
+def tunnel(forward, host):
+    return (f"/usr/bin/ssh -N -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 "
+            f"{forward} {shlex.quote(host)}")
+
+
+START = """
+python3 - <<'PY'
+import json, time, urllib.request
+base = "http://127.0.0.1:48860/"
+op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+token = json.loads(op.open(urllib.request.Request(base+"session", b"{}", {"Content-Type": "application/json"}), timeout=60).read())["token"]
+def rows():
+    return json.loads(op.open(base+"services", timeout=60).read())["services"]
+for row in [r for r in rows() if "/OVMS/" in r["id"] and r["managed"] and r["state"] == "stopped"]:
+    body = json.dumps(dict(id=row["id"], action="start", confirm=True)).encode()
+    headers = {"Content-Type": "application/json", "X-Workspace": token, "X-Campus-UI": "1"}
+    try:
+        op.open(urllib.request.Request(base+"service", body, headers), timeout=400).read()
+        print("started", row["id"], flush=True)
+    except OSError as exc:
+        print("not started", row["id"], getattr(exc, "read", lambda: b"")().decode()[:200], flush=True)
+time.sleep(60)
+final = rows()
+print("online", sum(r["state"] == "online" for r in final), "of", len(final))
+for r in final:
+    if r["state"] in ("fault", "loading"):
+        print(r["id"], r["state"], r.get("error") or r.get("reason") or "")
+PY
+"""
+
+
+def provision(host, ident, name, port, hub_port):
+    step("检查目标机器")
+    facts = check(host)
+    root = f"{facts['HOME']}/{DEST}"
+    if facts.get("IMAGE") != OVMS_ID:
+        step("从 P1 复制 OVMS 镜像")
+        stream([*SSH, SOURCE, f"docker save {OVMS}"], [*SSH, host, "docker load"])
+    copy_models(host, root)
+    step("复制代码")
+    stream(["tar", "-C", str(HERE), "--exclude=__pycache__", "--exclude=p1.local.toml", "--exclude=hub_data",
+            "-cf", "-", "."], [*SSH, host, f"tar -C {root}/app -xf -"])
+    run(host, f"cat > {root}/app/p1.local.toml <<'TOML'\n{CONFIG}TOML\n")
+    step("安装 Python 依赖")
+    run(host, f"""
+set -a; . /etc/environment; set +a
+[[ -x {root}/.venv/bin/python ]] || python3 -m venv {root}/.venv
+{root}/.venv/bin/pip install -q --no-cache-dir --timeout 90 {PACKAGES}
+""", timeout=1800)
+    step("识别硬件")
+    print(run(host, site_script(root, name, hub_port)).strip(), flush=True)
+    step("启动工作台服务")
+    run(host, "loginctl enable-linger\n" + install(units(root), root+"/app"))
+    step("建立访问隧道")
+    local = {
+        "campus-hub-llm": tunnel(f"-L 127.0.0.1:{LLM_PORT}:127.0.0.1:{LLM_PORT}", SOURCE),
+        f"campus-{ident}-llm": tunnel(f"-R 127.0.0.1:{LLM_PORT}:127.0.0.1:{LLM_PORT}", host),
+        f"campus-{ident}-web": tunnel(f"-L {BIND}:{port}:127.0.0.1:48860", host),
+    }
+    subprocess.run(["bash", "-c", "set -e\n"+install(local)], check=True, capture_output=True, timeout=60)
+    step("启动模型容器")
+    print(run(host, "sleep 5\n"+START, timeout=1800).strip(), flush=True)
+    step(f"完成: http://cifa.sh.intel.com:{port}/")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--host", required=True, help="user@ip with the hub's SSH key installed")
+    parser.add_argument("--id", required=True)
+    parser.add_argument("--name", required=True)
+    parser.add_argument("--port", required=True, type=int)
+    parser.add_argument("--hub-port", type=int, default=8850)
+    args = parser.parse_args()
+    try:
+        provision(args.host, args.id, args.name, args.port, args.hub_port)
+    except (Failed, subprocess.SubprocessError, OSError) as exc:
+        print("失败: "+str(exc), flush=True)
+        sys.exit(1)

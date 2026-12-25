@@ -1,0 +1,231 @@
+"""Platform list and one-click deployment. Runs on the hub host (cifa).
+
+The page has no login: anyone who can open it can add a platform, but only one whose
+SSH password they know. The password is used once to install the hub's SSH key and is
+never written to disk or logs.
+"""
+import argparse
+import ipaddress
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+from collections import deque
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+FIRST_PORT = 8847
+SOURCE_IP = "10.239.89.51"
+USER = re.compile(r"[a-z_][a-z0-9_-]{0,31}")
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,23}")
+
+PAGE = """<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>平台 / Platforms</title>
+<style>body{font:15px/1.6 system-ui,sans-serif;max-width:760px;margin:30px auto;padding:0 16px;color:#162f45}
+table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:6px 8px;border-bottom:1px solid #dde7ee}
+form{display:grid;grid-template-columns:9em 1fr;gap:8px;max-width:460px}input,button{font:inherit;padding:6px}
+button{grid-column:2}pre{background:#0f2940;color:#dce8f2;padding:10px;max-height:320px;overflow:auto;white-space:pre-wrap}</style>
+<h1>平台 / Platforms</h1><table><thead><tr><th>名称<th>地址<th>状态<th></tr></thead><tbody id="rows"></tbody></table>
+<h2>添加平台 / Add</h2>
+<form id="add"><label>名称</label><input name="name" required maxlength="24" placeholder="358H">
+<label>IP</label><input name="host" required placeholder="10.x.x.x"><label>用户名</label><input name="user" required value="intel">
+<label>密码</label><input name="password" type="password" autocomplete="off" placeholder="已装过密钥可留空重新部署">
+<button>一键部署 / Deploy</button></form><p id="msg" role="status"></p>
+<p><small>密码只用一次来安装本机的 SSH 密钥，不保存。目标机器需要：Intel 核显、docker 权限、python3-venv、约 9 GB 磁盘。回答模型使用 P1 的 B70。</small></p>
+<pre id="log" hidden></pre>
+<script>
+const $=s=>document.querySelector(s);let picked=null;
+function cell(text){const td=document.createElement('td');td.textContent=text;return td}
+async function load(){
+ const list=await (await fetch('/status',{cache:'no-store'})).json();
+ $('#rows').replaceChildren(...list.map(p=>{
+  const tr=document.createElement('tr'),link=document.createElement('td'),log=document.createElement('td');
+  tr.append(cell(p.name),cell(p.host),cell(p.state));
+  if(p.state==='就绪'){const a=document.createElement('a');a.href=`${location.protocol}//${location.hostname}:${p.port}/`;a.textContent='打开';link.append(a)}
+  if(p.log.length){const b=document.createElement('button');b.textContent='日志';b.onclick=()=>{picked=p.name;load()};log.append(b)}
+  tr.append(link,log);return tr;
+ }));
+ const p=list.find(p=>p.name===picked);$('#log').hidden=!p;if(p)$('#log').textContent=p.log.join('\\n');
+}
+$('#add').onsubmit=async e=>{
+ e.preventDefault();const data=Object.fromEntries(new FormData(e.target));
+ $('#msg').textContent='提交中…';
+ const r=await fetch('/add',{method:'POST',headers:{'Content-Type':'application/json','X-Campus-UI':'1'},body:JSON.stringify(data)});
+ const body=await r.json();$('#msg').textContent=r.ok?'已开始部署，下面是进度':body.error;
+ if(r.ok){picked=data.name;e.target.password.value=''}load();
+};
+load();setInterval(load,4000);
+</script></html>"""
+
+
+class Hub:
+    def __init__(self, data):
+        self.path = data/"platforms.json"
+        data.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.lock = threading.Lock()
+        self.logs = {}
+        try:
+            self.items = json.loads(self.path.read_text("utf-8"))
+        except FileNotFoundError:
+            self.items = []
+        for item in self.items:
+            if item["state"] == "部署中":
+                item["state"] = "中断，请重新部署"
+
+    def save(self):
+        temporary = self.path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(self.items, ensure_ascii=False, indent=1), "utf-8")
+        temporary.replace(self.path)
+
+    def platforms(self):
+        with self.lock:
+            return [dict(name=p["name"], port=p["port"]) for p in self.items if p["state"] == "就绪"]
+
+    def status(self):
+        with self.lock:
+            return [dict(p, log=list(self.logs.get(p["name"], ()))) for p in self.items]
+
+    def reserve(self, name, host, user):
+        """Validate and record a deployment; returns the entry to deploy."""
+        if not NAME.fullmatch(name) or not USER.fullmatch(user):
+            raise ValueError("名称或用户名格式不对")
+        try:
+            address = str(ipaddress.IPv4Address(host))
+        except ValueError:
+            raise ValueError("请填写 IPv4 地址") from None
+        if address == SOURCE_IP or name == "P1":
+            raise ValueError("P1 是模型来源，不能重复部署")
+        with self.lock:
+            if any(p["state"] == "部署中" for p in self.items):
+                raise ValueError("另一个平台正在部署")
+            same = next((p for p in self.items if p["host"] == address), None)
+            if any(p["name"] == name and p is not same for p in self.items):
+                raise ValueError("名称已被使用")
+            if same:
+                if same["name"] != name or same["user"] != user:
+                    raise ValueError("这台机器已添加为 "+same["name"])
+                entry = same
+            else:
+                used = {p["port"] for p in self.items}
+                port = next(n for n in range(FIRST_PORT, FIRST_PORT+40) if n not in used and n != 8850)
+                entry = dict(id="p"+address.replace(".", "-"), name=name, host=address, user=user,
+                             port=port, state="")
+                self.items.append(entry)
+            entry["state"] = "部署中"
+            self.save()
+        return entry
+
+    def finish(self, entry, state):
+        with self.lock:
+            entry["state"] = state
+            self.save()
+
+
+def authorize(target, password):
+    """Prove the password works, then install the hub's public key with it."""
+    env = dict(os.environ, SSHPASS=password)
+    only_password = ["-o", "PubkeyAuthentication=no", "-o", "PreferredAuthentications=password",
+                     "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=15",
+                     "-o", "NumberOfPasswordPrompts=1"]
+    for command in (["ssh", *only_password, target, "true"], ["ssh-copy-id", *only_password[4:], target]):
+        if subprocess.run(["sshpass", "-e", *command], env=env, capture_output=True, timeout=60).returncode:
+            raise ValueError("用户名或密码不对，或机器连不上")
+
+
+def key_works(target):
+    return not subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", target, "true"],
+                              capture_output=True, timeout=60).returncode
+
+
+def deploy(hub, entry, hub_port):
+    log = hub.logs[entry["name"]] = deque(maxlen=200)
+    state = "失败"
+    try:
+        process = subprocess.Popen(
+            [sys.executable, "-u", str(HERE/"provision.py"), "--host", f"{entry['user']}@{entry['host']}",
+             "--id", entry["id"], "--name", entry["name"], "--port", str(entry["port"]),
+             "--hub-port", str(hub_port)],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        for line in process.stdout:
+            log.append(line.rstrip())
+        if process.wait() == 0:
+            state = "就绪"
+    finally:
+        hub.finish(entry, state)
+
+
+class Handler(BaseHTTPRequestHandler):
+    timeout = 90
+
+    def log_message(self, *args):
+        pass
+
+    def send(self, status, data, mime="application/json", cors=False):
+        self.send_response(status)
+        self.send_header("Content-Type", mime+"; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Frame-Options", "DENY")
+        if cors:
+            self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def reply(self, status, value, cors=False):
+        self.send(status, json.dumps(value, ensure_ascii=False).encode(), cors=cors)
+
+    def do_GET(self):
+        if self.path == "/":
+            return self.send(200, PAGE.encode(), "text/html")
+        if self.path == "/platforms":
+            return self.reply(200, self.server.hub.platforms(), cors=True)
+        if self.path == "/status":
+            return self.reply(200, self.server.hub.status())
+        self.reply(404, dict(error="Not found"))
+
+    def do_POST(self):
+        # The custom header cannot be sent cross-site without a preflight, which is never granted.
+        if self.path != "/add" or self.headers.get("X-Campus-UI") != "1":
+            return self.reply(403, dict(error="Forbidden"))
+        hub, entry = self.server.hub, None
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+            if not 0 < size <= 2048:
+                raise ValueError("请求过大")
+            data = json.loads(self.rfile.read(size))
+            if not isinstance(data, dict) or not all(isinstance(data.get(k), str)
+                                                     for k in ("name", "host", "user", "password")):
+                raise ValueError("字段不完整")
+            name, host, user, password = (data[k] for k in ("name", "host", "user", "password"))
+            known = any(p["host"] == host and p["user"] == user for p in hub.status())
+            entry = hub.reserve(name.strip(), host.strip(), user.strip())
+            target = f"{entry['user']}@{entry['host']}"
+            if password:
+                authorize(target, password)
+            elif not (known and key_works(target)):
+                # A new platform always needs its password, even if some key already works.
+                raise ValueError("请填写密码")
+        except (ValueError, subprocess.SubprocessError, OSError) as exc:
+            if entry:
+                hub.finish(entry, "失败")
+                with hub.lock:
+                    if entry["name"] not in hub.logs:
+                        hub.items.remove(entry)
+                        hub.save()
+            return self.reply(400, dict(error=str(exc)))
+        threading.Thread(target=deploy, args=(hub, entry, self.server.server_port), daemon=True).start()
+        self.reply(202, dict(ok=True))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8850)
+    parser.add_argument("--data", type=Path, required=True)
+    args = parser.parse_args()
+    with ThreadingHTTPServer((args.host, args.port), Handler) as server:
+        server.hub = Hub(args.data)
+        server.serve_forever()
