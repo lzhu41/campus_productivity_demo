@@ -130,6 +130,8 @@ main>header,#services{grid-column:1/-1;margin:0}
 #deployed .model{display:block;text-align:left;padding:5px 9px;min-width:0;min-height:0}
 #deployed .model[aria-pressed=true]{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
 #deployed .model strong,#deployed .model small{display:block;overflow-wrap:anywhere}#deployed .model strong{font-size:12px;font-weight:600}#deployed .model small{font-size:11px}
+#testDoc{margin:6px 0;font-size:12px}#testDoc h4{margin:8px 0 2px;font-size:12px}#testDoc dl{display:grid;grid-template-columns:max-content 1fr;gap:2px 8px;margin:0}
+#testDoc dt{color:var(--muted)}#testDoc dd{margin:0;overflow-wrap:anywhere}#testDoc ul{margin:2px 0;padding-left:16px}
 #filters{display:flex;flex-wrap:wrap;gap:4px 16px;margin:6px 0 8px}
 #filters>div{display:flex;flex-wrap:wrap;align-items:center;gap:4px}#filters small{margin-right:2px}
 #filters button{font-size:12px;padding:2px 9px;min-height:26px}
@@ -217,6 +219,7 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <label>时长 / s <input type="number" id="serviceDuration" required min="1" max="300" step="1" value="60"></label></div>
 <div class="toolbar"><button id="serviceQuick">快测 / Quick</button><button id="serviceLatency">延迟 / Latency ×1</button><button id="serviceThroughput">吞吐 / Throughput ×N</button></div>
 <small id="serviceHint"></small>
+<details id="testDoc"><summary>测试说明 / How the tests work</summary><div id="testDocBody"></div></details>
 <small>合成输入 / Synthetic · 单服务预热不替代链路预热</small>
 <div id="deployment"></div>
 <div id="serviceMessage" role="status"></div>
