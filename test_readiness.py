@@ -15,6 +15,7 @@ from operator_access import local_request
 from readiness import Service, Services
 from monitor import container_memory, process_memory
 from web import Handler, same_instances
+from workbench import Job, load_results, results_csv
 from workbench import Workbench, profile
 
 try:
@@ -76,6 +77,28 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual(process_memory([9], root=Path(root)), dict(host_gb=None, vram_gb=None, swap_gb=None))
 
 
+class ResultTests(unittest.TestCase):
+    def test_finished_probe_is_kept_and_read_back_newest_first(self):
+        with tempfile.TemporaryDirectory() as root:
+            desk = Workbench(Path(root)/"workspaces", 2)
+            desk.results = Path(root)/"probe-results.jsonl"
+            for n in (1, 4):
+                job = Job(dict(kind="probe", role="rerank", mode="throughput", parallel=n, duration_s=5))
+                job.profile = dict(rerank=["BAAI/bge-reranker-base", "INT8", "1", .28, "OVMS", "CPU"])
+                job.route = dict(rerank="CPU")
+                job.deployment = {"x": dict(settings=dict(mode="auto"), cpus=[])}
+                desk.keep(job, "done")
+            desk.results.write_text(desk.results.read_text("utf-8")+"{cut short", "utf-8")
+            rows = load_results(desk.results)
+            self.assertEqual([r["parallel"] for r in rows], [4, 1])
+            self.assertEqual((rows[0]["model"], rows[0]["test"], rows[0]["status"]),
+                             ("BAAI/bge-reranker-base", "throughput", "done"))
+            text = results_csv(rows).decode("utf-8-sig").splitlines()
+            self.assertEqual(len(text), 3)
+            self.assertIn("bge-reranker-base", text[1])
+            self.assertEqual(load_results(Path(root)/"absent"), [])
+
+
 class HttpWorkflowTests(unittest.TestCase):
     def test_operator_origin(self):
         headers = Message()
@@ -125,6 +148,10 @@ class HttpWorkflowTests(unittest.TestCase):
                 self.fail("job timed out")
 
             try:
+                with opener.open(f"http://127.0.0.1:{srv.server_port}/results", timeout=4) as response:
+                    self.assertEqual(json.loads(response.read())["rows"], [])
+                with opener.open(f"http://127.0.0.1:{srv.server_port}/results.csv", timeout=4) as response:
+                    self.assertIn("campus-results-", response.headers["Content-Disposition"])
                 token = call("session")["token"]
                 srv.samples = Path(root)/"host.jsonl"
                 self.assertTrue(call("sampling", {"paused": True}, token)["paused"])

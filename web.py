@@ -27,7 +27,7 @@ from deployment_config import defaults, plan, validate_settings
 from monitor import card_memory, pause_flag
 from operator_access import allowed, local_request, operator_socket
 from readiness import ROUTE_KEYS, TTL, Services, modality
-from workbench import Workbench, profile, validate
+from workbench import Workbench, profile, validate, load_results, results_csv
 
 
 def live_point(point):
@@ -123,7 +123,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.send_header("Content-Security-Policy", "frame-ancestors 'none'; base-uri 'none'; object-src 'none'")
         if download:
-            self.send_header("Content-Disposition", 'attachment; filename="case1-report.html"')
+            name = download if isinstance(download, str) else "case1-report.html"
+            self.send_header("Content-Disposition", f'attachment; filename="{name}"')
         self.end_headers()
         self.wfile.write(data)
 
@@ -158,6 +159,11 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/platform":
             host, port = self.server.server_address[:2]
             return self.respond(200, **resources.detect(), direct=resources.direct(host, port))
+        if self.path == "/results":
+            return self.respond(200, now=int(time.time()*1000), rows=load_results(self.server.desk.results, 200))
+        if self.path == "/results.csv":
+            name = time.strftime(f"campus-results-%Y%m%d-%H%M%S.csv")
+            return self.send(200, results_csv(load_results(self.server.desk.results)), "text/csv", name)
         if self.path == "/services":
             srv = self.server
             with srv.health_lock:
@@ -604,6 +610,7 @@ if __name__ == "__main__":
     with ThreadingHTTPServer((args.host, args.port), Handler) as server:
         server.mode = args.mode
         server.desk = Workbench(args.workspaces, args.max_concurrency)
+        server.desk.results = args.workspaces.parent/"probe-results.jsonl"
         server.report, server.samples = args.report, args.samples
         server.export_lock = threading.Lock()
         server.config = {} if args.mode == "demo" else tomllib.loads(args.config.read_text("utf-8-sig"))

@@ -1,7 +1,9 @@
 """Bounded P1 web jobs. Only server-created workspace/index IDs reach disk."""
 import asyncio
 import base64
+import csv
 import io
+import json
 import math
 import secrets
 import shutil
@@ -51,6 +53,62 @@ def typed_metrics(key, measured, counts):
             result["rtf"] = (round(result["mean_ms"]/1000/AUDIO_S[key], 4)
                              if result["mean_ms"] is not None else None)
     return result
+
+
+# One line per finished single-model test; the columns of the CSV, in order.
+RESULT_FIELDS = ("time", "status", "test", "model", "precision", "engine", "device", "choice", "settings",
+                 "parallel", "duration_s", "ok", "failed", "p50_ms", "p95_ms", "rps", "rate", "rate_unit",
+                 "ttft_ms", "tpot_ms", "rtf", "warm_ms", "mean_ms", "items", "role", "id", "problem")
+
+
+def result_record(job, status):
+    """What a probe job measured and on what, taken while its frozen profile is still at hand."""
+    view = job.view(export=True)
+    summary, options = view["summary"], job.options
+    role = options["role"]
+    meta = list(job.profile.get(role, []))+["N/A"]*6
+    # the service the test went to: the only one a probe leases
+    service = next(iter(job.deployment.values()), {})
+    settings = dict(service.get("settings") or {})
+    if service.get("cpus"):
+        settings["cpus"] = len(service["cpus"])
+    record = {k: summary.get(k) for k in ("ok", "failed", "rps", "rate", "tpot_ms", "rtf", "warm_ms",
+                                          "mean_ms", "items")}
+    record.update(time=int(time.time()*1000), id=job.id, status=status, role=role,
+                  test=options.get("mode", "quick"), parallel=options.get("parallel", 1),
+                  duration_s=options.get("duration_s"), p50_ms=summary.get("p50"), p95_ms=summary.get("p95"),
+                  ttft_ms=summary.get("ttft"), rate_unit=summary.get("unit"), model=meta[0], precision=meta[1],
+                  engine=meta[4], device=meta[5], choice=job.route.get(role), settings=settings,
+                  problem=job.problem or next((r.get("error") for r in job.rows if r.get("error")), None))
+    return record
+
+
+def load_results(path, limit=None):
+    """Newest first. A line cut short by a crash is skipped, not fatal."""
+    rows = []
+    try:
+        lines = path.read_text("utf-8").splitlines() if path else []
+    except FileNotFoundError:
+        lines = []
+    for line in reversed(lines):
+        try:
+            rows.append(json.loads(line))
+        except ValueError:
+            continue
+        if limit and len(rows) >= limit:
+            break
+    return rows
+
+
+def results_csv(rows):
+    out = io.StringIO()
+    writer = csv.DictWriter(out, RESULT_FIELDS, extrasaction="ignore")
+    writer.writeheader()
+    for row in rows:
+        row = dict(row, time=time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(row.get("time", 0)/1000)),
+                   settings=json.dumps(row.get("settings") or {}, ensure_ascii=False))
+        writer.writerow(row)
+    return out.getvalue().encode("utf-8-sig")  # the mark lets Excel read the Chinese text
 
 
 def history_group(kind):
@@ -336,11 +394,20 @@ class Workbench:
     def __init__(self, root, limit):
         self.root = root
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.results = None  # file that keeps test results across restarts; set by the server
         self.limit = limit
         self.sessions = {}
         self.lock = threading.RLock()
         self.slot = threading.Lock()
         self.warm_times = deque()
+
+    def keep(self, job, status):
+        try:
+            line = json.dumps(result_record(job, status), ensure_ascii=False)
+            with self.lock, self.results.open("a", encoding="utf-8") as f:
+                f.write(line+"\n")
+        except (OSError, TypeError, ValueError, KeyError, IndexError) as exc:
+            print("test result not saved:", type(exc).__name__, exc, flush=True)
 
     def session(self, token, create=False):
         with self.lock:
@@ -415,7 +482,10 @@ class Workbench:
             for row in job.rows:
                 if not row["finished"]:
                     row.update(finished=True, error=job.problem or "Interrupted")
-            job.status = "stopped" if job.cancel.is_set() else status
+            final = "stopped" if job.cancel.is_set() else status
+            if job.kind == "probe" and self.results:
+                self.keep(job, final)  # before the status, so a page that sees it done finds the line
+            job.status = final
             if job.kind == "build" and job.created and job.status != "done":
                 session.indexes.pop(job.created, None)
                 session.index_specs.pop(job.created, None)

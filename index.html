@@ -194,6 +194,10 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 #platforms{order:-1;flex-basis:100%;display:flex;flex-wrap:wrap;gap:8px;min-height:36px}#platforms[hidden]{display:none}
 #platforms a{display:inline-flex;align-items:center;min-height:36px;padding:0 18px;border:1px solid var(--line);border-radius:18px;background:var(--card);color:inherit;text-decoration:none}
 #platforms a[aria-current]{background:#103449;border-color:#103449;color:#fff}#platforms a.add{border-style:dashed;background:none}#platforms a[draggable=true]{cursor:grab}
+/* The results table keeps its own columns at every width and scrolls sideways; the stage table's rules are not for it. */
+#results table{display:table;min-width:900px}#results thead{display:table-header-group}#results tbody{display:table-row-group}#results tr{display:table-row}
+#results th,#results td{display:table-cell;text-align:left;font-weight:400;border-bottom:1px solid var(--line);overflow-wrap:normal;vertical-align:top}#results th{font-weight:600;white-space:nowrap}
+#results td:before,#results td:after{content:none}
 </style>
 <main>
 <header>
@@ -279,6 +283,10 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <div id="rows"></div><h2>请求耗时 / Stage details</h2>
 <small>实测数量 ÷ 阶段秒数；输出 token 取自服务。↳ 子指标已包含在上级。— 不适用，N/A 未提供。GB = 10⁹ 字节。</small>
 <div class="scroll"><table><thead><tr><th>阶段 / Stage</th><th>模型或算法 · 精度<br>参数量 · 权重 GB</th><th>引擎 / Device</th><th>客户端 / Client ms</th><th>原生内部 / Internal ms</th><th>吞吐 / Rate</th></tr></thead><tbody></tbody></table></div></section>
+<section id="results" style="grid-column:1/-1"><h2>测试汇总 / Results</h2>
+<div class="toolbar"><label>模型 <select id="resultModel"><option value="">全部 / All</option></select></label> <button id="resultReload" type="button">刷新 / Reload</button> <a href="/results.csv" download>下载 CSV</a> <small id="resultNote"></small></div>
+<small>单模型快测、延迟、吞吐的结果保存在本平台，重启和换浏览器后仍在；所有访问者共用。页面显示最近 200 条，CSV 含全部。</small>
+<div class="scroll"><table><thead><tr><th>时间</th><th>模型 · 精度</th><th>引擎 · 设备</th><th>配置</th><th>测试</th><th>成功 / 失败</th><th>P50 ms</th><th>P95 ms</th><th>QPS</th><th>业务吞吐</th><th>其他指标</th></tr></thead><tbody id="resultRows"></tbody></table></div></section>
 </div>
 <aside hidden><h2>实时负载 / <span data-site="name">P1</span> · 30 s</h2><small id="sampleClock">等待采样 / Waiting</small>
 <form id="metricsExport" action="/metrics.zip" method="get">下载指标 最近 <input type="number" name="minutes" min="1" max="120" step="1" value="5" required aria-label="分钟数 / Minutes"> 分钟 <button type="submit">下载 / Download</button></form>

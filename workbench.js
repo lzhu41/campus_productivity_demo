@@ -907,6 +907,7 @@ async function watch(id,source,newRun=false){
   indexes(info.indexes,built?id:null);
   $('#historyKind').value=['ask','bench'].includes(data.job.kind)?'online':data.job.kind;
   historyList(id);
+  if(data.job.kind==='probe')loadResults();
   if(newRun&&data.job.status==='done'&&data.job.kind!=='probe'){
    retained=data.job;current=null;
    topology(null);flow(offline);flow(online);
@@ -916,6 +917,48 @@ async function watch(id,source,newRun=false){
    steps[data.job.kind==='build'?'offline':'online'].prepared=null;
   }
  }catch(e){if(source)messages.set(source.id,e.message);error(e)}finally{busy(false);refreshServices()}
+}
+// Finished single-model tests, kept by the platform for every viewer.
+let results=[],resultSkew=0;
+const testNames={quick:'快测',latency:'延迟',throughput:'吞吐'};
+function settingText(c){
+ if(!c)return '';
+ const parts=[];
+ if(c.cpus)parts.push(`${count(c.cpus)} 线程绑定`);else if(c.mode==='auto')parts.push('CPU 不限核');
+ if(c.gpu_memory_utilization!=null)parts.push(`GPU_mem_util ${num(c.gpu_memory_utilization*100)}%`);
+ if(c.tensor_parallel_size!=null)parts.push(`TP${c.tensor_parallel_size}/DP${c.data_parallel_size??1}`);
+ return parts.join(' · ');
+}
+async function loadResults(){
+ try{
+  const r=await fetch('/results',{cache:'no-store',signal:AbortSignal.timeout(9000)});if(!r.ok)throw Error();
+  const data=await r.json();results=data.rows;resultSkew=Date.now()-data.now;
+  $('#resultNote').textContent='';
+ }catch{$('#resultNote').textContent='读取失败 / Unavailable';return}
+ const select=$('#resultModel'),chosen=select.value,models=[...new Set(results.map(r=>r.model))].sort();
+ select.replaceChildren(new Option('全部 / All',''),...models.map(m=>new Option(m,m)));
+ select.value=models.includes(chosen)?chosen:'';
+ resultTable();
+}
+function resultTable(){
+ const model=$('#resultModel').value,shown=results.filter(r=>!model||r.model===model);
+ const value=v=>v==null?'—':num(v);
+ $('#resultRows').replaceChildren(...shown.map(r=>{
+  const row=el('tr'),extra=[];
+  if(r.ttft_ms!=null)extra.push(`TTFT ${num(r.ttft_ms)} ms`);
+  if(r.tpot_ms!=null)extra.push(`TPOT ${num(r.tpot_ms)} ms`);
+  if(r.rtf!=null)extra.push(`RTF ${num(r.rtf)}`);
+  if(r.status!=='done')extra.push(`${states[r.status]||r.status}${r.problem?' · '+r.problem:''}`);
+  for(const cell of [new Date(r.time+resultSkew).toLocaleString('zh-CN',{hour12:false}),
+   `${r.model.replace('BAAI/','')} · ${r.precision.replace(' mixed IR','')}`,`${r.engine} · ${r.device}`,
+   settingText(r.settings)||'—',
+   `${testNames[r.test]||r.test} ×${r.parallel}${r.duration_s?` · ${r.duration_s} s`:''}`,
+   `${count(r.ok)} / ${count(r.failed)}`,value(r.p50_ms),value(r.p95_ms),value(r.rps),
+   r.rate==null?'—':`${num(r.rate)} ${r.rate_unit}/s`,extra.join(' · ')||'—'])row.append(el('td',cell));
+  if(r.failed>0||r.status!=='done')row.className='issue';
+  return row;
+ }));
+ if(!shown.length){const row=el('tr'),cell=el('td','暂无记录 / No results yet');cell.colSpan=11;row.append(cell);$('#resultRows').append(row)}
 }
 function historyList(id){
  const history=$('#history'),kind=$('#historyKind').value;
@@ -1081,6 +1124,7 @@ async function init(){
   const single=$('#metric').value==='latency';
   $('#workers').disabled=single;$('#workers').value=single?1:Math.min(2,info.limit);
  };
+ $('#resultModel').onchange=resultTable;$('#resultReload').onclick=loadResults;loadResults();
  $('#historyKind').onchange=()=>{const items=historyList();if(items.length)watch(items[0].id);else describe()};
  $('#history').onchange=e=>{if(e.target.value)watch(e.target.value);else describe()};
  $('#stop').onclick=()=>{if(current)post('stop',{id:current.id}).catch(error)};
