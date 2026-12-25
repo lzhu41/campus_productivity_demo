@@ -38,7 +38,8 @@ class DeskTests(unittest.IsolatedAsyncioTestCase):
                 path = Path(tmp)/name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(f"pos:\t0\ndrm-pdev:\t{pdev}\ndrm-client-id:\t{client}\n"
-                                "drm-resident-system0:\t1000000 KiB\n")
+                                "drm-total-system0:\t1000000 KiB\n"
+                                "drm-resident-system0:\t0\ndrm-total-cycles-ccs:\t5000\n")
             self.assertEqual(shared_gb("0000:00:02.0", Path(tmp)), 2.048)
             self.assertIsNone(shared_gb("0000:00:09.0", Path(tmp)))
 

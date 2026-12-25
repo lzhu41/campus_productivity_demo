@@ -832,21 +832,27 @@ let cursor=null,windowData;
 // Bus 00 holds the integrated GPU; any other GPU is a discrete card.
 const integrated=p=>!!p.pci&&p.pci.startsWith('0000:00:'),discrete=p=>!!p.pci&&!integrated(p);
 const host=p=>p.source==='cpu';
+// One block per piece of hardware, each headed by the device it measures.
+const groups=Object.fromEntries([['cpu','CPU',site.cpu_short],['mem','系统内存',''],['igpu','核显',site.igpu],['dgpu','独显',site.dgpu]].map(([key,title,device])=>{
+ const box=el('div','','hardware'),head=el('h3',title),body=el('div','','charts');
+ box.dataset.hw=key;if(device&&device!==title)head.append(el('small',device));box.append(head,body);$('#plots').append(box);
+ return [key,{title,box,body}];
+}));
 const charts=[
- {name:'CPU · P',color:'#58f4c1',filter:host,value:p=>p.P.percent,group:'P',gap:500},
- {name:'CPU · E',color:'#83baff',dash:[6,3],filter:host,value:p=>p.E.percent,group:'E',gap:500},
- {name:'核显 iGPU',color:'#ffd060',filter:integrated,value:p=>p.percent},
- {name:'独显 dGPU',color:'#ff96d2',dash:[10,3],filter:discrete,value:p=>p.percent,card:true},
- {name:'内存 RAM',color:'#c9f27a',filter:host,value:p=>p.ram_gb,unit:'GB',total:p=>p.ram_total_gb,gap:500},
- {name:'内存带宽 读/写',color:'#7ad7ff',filter:p=>p.source==='dram',value:p=>p.read,second:p=>p.write,unit:'GB/s',gap:500},
- {name:'核显内存',color:'#ffb27a',filter:integrated,value:p=>p.gb,unit:'GB',shared:true},
- {name:'独显显存',color:'#d3a6ff',filter:discrete,value:p=>p.gb,unit:'GB',total:p=>p.total_gb,card:true},
- {name:'独显显存带宽 读/写',color:'#ff9d9d',filter:discrete,value:p=>p.read,second:p=>p.write,unit:'GB/s',card:true}
+ {hw:'cpu',name:'P 核',color:'#58f4c1',filter:host,value:p=>p.P.percent,group:'P',gap:500},
+ {hw:'cpu',name:'E 核',color:'#83baff',dash:[6,3],filter:host,value:p=>p.E.percent,group:'E',gap:500},
+ {hw:'igpu',name:'利用率',color:'#ffd060',filter:integrated,value:p=>p.percent},
+ {hw:'dgpu',name:'利用率',color:'#ff96d2',dash:[10,3],filter:discrete,value:p=>p.percent},
+ {hw:'mem',name:'占用',color:'#c9f27a',filter:host,value:p=>p.ram_gb,unit:'GB',total:p=>p.ram_total_gb,gap:500},
+ {hw:'mem',name:'带宽 读/写',color:'#7ad7ff',filter:p=>p.source==='dram',value:p=>p.read,second:p=>p.write,unit:'GB/s',gap:500},
+ {hw:'igpu',name:'已分配内存',color:'#ffb27a',filter:integrated,value:p=>p.gb,unit:'GB',shared:true},
+ {hw:'dgpu',name:'显存',color:'#d3a6ff',filter:discrete,value:p=>p.gb,unit:'GB',total:p=>p.total_gb},
+ {hw:'dgpu',name:'显存带宽 读/写',color:'#ff9d9d',filter:discrete,value:p=>p.read,second:p=>p.write,unit:'GB/s'}
 ].map(chart=>{
  const fig=el('figure',''),caption=el('figcaption',''),legend=el('span',chart.name),reading=el('strong',''),canvas=el('canvas','');
  caption.append(legend);
- reading.style.color=chart.color;caption.append(reading);fig.append(caption,canvas);$('#plots').append(fig);
- canvas.ariaLabel=chart.name;
+ reading.style.color=chart.color;caption.append(reading);fig.append(caption,canvas);groups[chart.hw].body.append(fig);
+ canvas.ariaLabel=`${groups[chart.hw].title} ${chart.name}`;
  return {dash:[],unit:'%',gap:2200,...chart,fig,canvas,reading,legend};
 });
 function surface(canvas,now){
@@ -863,9 +869,9 @@ function plots(){
  const ramTotal=points.findLast(p=>p.ram_total_gb)?.ram_total_gb;
  // Hide the card charts on a platform whose samples only name an integrated GPU.
  const cardless=points.some(p=>p.pci)&&!points.some(discrete);
- for(const {canvas,color,dash,value,second,filter,reading,gap,legend,name,group,unit,shared,total,fig,card} of charts){
-  fig.hidden=!!card&&cardless;
-  if(fig.hidden)continue;
+ groups.dgpu.box.hidden=cardless;
+ for(const {canvas,color,dash,value,second,filter,reading,gap,legend,name,group,unit,shared,total,hw} of charts){
+  if(hw==='dgpu'&&cardless)continue;
   const {ctx,x,w}=surface(canvas,now),rows=points.filter(filter);
   const peak=()=>Math.max(1,...rows.map(p=>Math.max(value(p)||0,second?.(p)||0)));
   // Capacity where it is known, otherwise the peak rounded up.

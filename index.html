@@ -65,7 +65,7 @@ aside summary{color:#e6f2ff}aside h2{margin:0}#plots figure{margin:6px 0}#plots 
 #plots strong{font-size:19px}#plots canvas{height:68px;display:block;background:transparent;cursor:crosshair}
 #cursor{display:block;min-height:24px;font-size:12px;color:#fff}#band{display:block;height:21px;background:transparent}
 @media(max-width:1200px){.chain{grid-template-columns:repeat(4,minmax(0,1fr))}.chain article:nth-child(4) svg{transform:rotate(90deg);left:calc(50% - 10px);top:calc(100% + 4px)}.chain article:nth-child(n+5){grid-row:2;grid-column:var(--reverse)}.chain article:nth-child(n+5) svg{transform:rotate(180deg);left:-20px}.task{grid-template-columns:1fr 1fr}.task .actions{grid-area:1/2;justify-self:end}}
-@media(max-width:980px){aside{position:relative;max-height:none;top:auto}main{display:flex;flex-direction:column}main>div{display:contents}header{order:-4}#overview{order:-3}aside{order:-2;width:100%}#flows{order:-1}#plots{display:grid;grid-template-columns:1fr 1fr;gap:8px}#plots figure{min-width:0}}
+@media(max-width:980px){aside{position:relative;max-height:none;top:auto}main{display:flex;flex-direction:column}main>div{display:contents}header{order:-4}#overview{order:-3}aside{order:-2;width:100%}#flows{order:-1}#plots .charts{gap:8px}}
 @media(max-width:600px){#plots figcaption,#plots strong{font-size:13px}.chain{grid-template-columns:1fr;gap:16px}.chain article:nth-child(n){grid-row:auto;grid-column:auto;display:grid;grid-template-columns:1fr 1fr 1.1fr;align-items:center;min-height:45px;padding:5px}.chain article:nth-child(n) svg{transform:rotate(90deg);left:calc(50% - 10px);top:calc(100% + 3px)}.chain em{margin:0}#memory strong{font-size:14px}#flows h2{flex-wrap:wrap}}
 .chain article{justify-content:flex-start;overflow-wrap:anywhere}
 .stageMeta{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:12px;margin:7px 0;padding:7px 0;border-block:1px solid var(--line);width:100%;text-wrap:balance}
@@ -160,7 +160,7 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 .prepare-actions{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
 .prepare-actions button{min-height:44px}
 .prepare-results{margin:6px 0;padding-inline-start:20px;overflow-wrap:anywhere}
-#plots{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:2px 12px}#plots figure{min-width:0;margin:4px 0}
+#plots .hardware{margin:8px 0;padding:6px 8px 2px;border:1px solid #ffffff26;border-radius:8px}#plots h3{margin:0;font-size:14px;color:#e6f2ff;display:flex;flex-wrap:wrap;gap:8px;align-items:baseline}#plots h3 small{font-size:12px;font-weight:400;color:#9fc0d8}#plots .charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:2px 12px}#plots figure{min-width:0;margin:4px 0}
 #plots figcaption{font-size:13px;flex-wrap:wrap}#plots strong{font-size:16px}
 @media(min-width:981px){main{grid-template-columns:minmax(0,1fr) clamp(420px,31vw,600px)}main>header{grid-row:1}main>#services{grid-column:1;grid-row:2}main>div{grid-column:1;grid-row:3}main>aside{grid-column:2;grid-row:2/span 2}main:has(aside[hidden]){grid-template-columns:minmax(0,1fr)}}
 @media(max-width:1750px){.console{grid-template-columns:minmax(0,1fr)}#endpoint{max-height:none}}

@@ -141,16 +141,17 @@ def drm_clients(pci, root=Path("/proc")):
 
 
 def shared_gb(pci, root=Path("/proc")):
-    """System memory held by one integrated GPU (i915: system, xe: gtt).
+    """System memory allocated to one integrated GPU (i915: system, xe: gtt).
 
-    xpu-smi reports a host-wide figure for i915 and none for xe.
+    xpu-smi reports a host-wide figure for i915 and none for xe. The allocated
+    total is used: i915 reports zero resident pages for an idle, loaded model.
     """
     unit = dict(KiB=1024, MiB=1048576, GiB=1073741824)
     clients = drm_clients(pci, root)
     total = 0
     for rows in clients.values():
         for key, value in rows.items():
-            if key.startswith(("drm-resident-system", "drm-resident-gtt", "drm-resident-stolen")):
+            if key.startswith(("drm-total-system", "drm-total-gtt", "drm-total-stolen")):
                 number, *suffix = value.split()
                 total += int(number)*unit.get(suffix[0] if suffix else "", 1)
     return round(total/1e9, 4) if clients else None
