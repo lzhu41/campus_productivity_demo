@@ -124,12 +124,9 @@ def gpu_values(data):
                 tx=value("pcie", "tx_kbps", 1e-6), window_s=data.get("timestamps", {}).get("elapsed_seconds"))
 
 
-def shared_gb(pci, root=Path("/proc")):
-    """System memory held by one integrated GPU, from the driver's per-client counters.
-
-    xpu-smi reports a host-wide figure for i915. Only readable processes are counted.
-    """
-    clients, unit = {}, dict(KiB=1024, MiB=1048576, GiB=1073741824)
+def drm_clients(pci, root=Path("/proc")):
+    """The driver's counters of every readable process using one GPU, once per client."""
+    clients = {}
     for path in root.glob("[0-9]*/fdinfo/*"):
         try:
             text = path.read_text()
@@ -138,15 +135,49 @@ def shared_gb(pci, root=Path("/proc")):
         if "drm-pdev" not in text:
             continue
         rows = dict(line.split(":", 1) for line in text.splitlines() if line.startswith("drm-"))
-        if rows.get("drm-pdev", "").strip() != pci:
-            continue
-        total = 0
+        if rows.get("drm-pdev", "").strip() == pci:
+            clients[rows.get("drm-client-id", str(path)).strip()] = rows
+    return clients
+
+
+def shared_gb(pci, root=Path("/proc")):
+    """System memory held by one integrated GPU (i915: system, xe: gtt).
+
+    xpu-smi reports a host-wide figure for i915 and none for xe.
+    """
+    unit = dict(KiB=1024, MiB=1048576, GiB=1073741824)
+    clients = drm_clients(pci, root)
+    total = 0
+    for rows in clients.values():
         for key, value in rows.items():
-            if key.startswith("drm-resident-system"):
+            if key.startswith(("drm-resident-system", "drm-resident-gtt", "drm-resident-stolen")):
                 number, *suffix = value.split()
                 total += int(number)*unit.get(suffix[0] if suffix else "", 1)
-        clients[rows.get("drm-client-id", str(path)).strip()] = total
-    return round(sum(clients.values())/1e9, 4) if clients else None
+    return round(total/1e9, 4) if clients else None
+
+
+def engine_cycles(pci, root=Path("/proc")):
+    """xe busy and elapsed cycles by (client, engine); other drivers give an empty result."""
+    result = {}
+    for client, rows in drm_clients(pci, root).items():
+        for key, value in rows.items():
+            if key.startswith("drm-cycles-"):
+                engine = key.removeprefix("drm-cycles-")
+                total = rows.get("drm-total-cycles-"+engine)
+                if total:
+                    result[client, engine] = int(value.split()[0]), int(total.split()[0])
+    return result
+
+
+def busy_percent(before, after):
+    """The busiest engine's share of the interval, summed over clients."""
+    busy, span = {}, {}
+    for key, (cycles, total) in after.items():
+        if key in before and total > before[key][1]:
+            engine = key[1]
+            busy[engine] = busy.get(engine, 0) + max(0, cycles-before[key][0])
+            span[engine] = max(span.get(engine, 0), total-before[key][1])
+    return round(min(100, max(100*busy[e]/span[e] for e in busy)), 2) if busy else None
 
 
 def vram_total_gb(device):
@@ -161,6 +192,7 @@ def vram_total_gb(device):
 
 def gpu(out, device, stop):
     last = None
+    cycles = {}
     total = vram_total_gb(device)
     while not stop.is_set():
         begin = time.monotonic()
@@ -171,6 +203,9 @@ def gpu(out, device, stop):
             # Bus 00 holds the integrated GPU, which shares system memory.
             if str(values.get("pci")).startswith("0000:00:"):
                 values.update(gb=shared_gb(values["pci"]), total_gb=None)
+                if values.get("percent") is None:  # xe iGPU: xpu-smi has no utilization
+                    previous, cycles = cycles, engine_cycles(values["pci"])
+                    values["percent"] = busy_percent(previous, cycles) if cycles else None
             else:
                 values["total_gb"] = total
         except (OSError, subprocess.SubprocessError, ValueError):

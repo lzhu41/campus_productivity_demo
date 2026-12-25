@@ -8,7 +8,7 @@ from catalog import Catalog
 from ir_worker import rank_pairs
 from probe import drive
 from web import live_point
-from monitor import average, shared_gb
+from monitor import average, busy_percent, shared_gb
 from ingest import InputError, decode_files
 from routing import freeze
 from services import Demo, record_usage
@@ -41,6 +41,12 @@ class DeskTests(unittest.IsolatedAsyncioTestCase):
                                 "drm-resident-system0:\t1000000 KiB\n")
             self.assertEqual(shared_gb("0000:00:02.0", Path(tmp)), 2.048)
             self.assertIsNone(shared_gb("0000:00:09.0", Path(tmp)))
+
+    def test_xe_busy_share_uses_the_busiest_engine(self):
+        before = {("1", "ccs"): (0, 1000), ("2", "ccs"): (0, 1000), ("1", "bcs"): (0, 1000)}
+        after = {("1", "ccs"): (300, 2000), ("2", "ccs"): (200, 2000), ("1", "bcs"): (100, 2000)}
+        self.assertEqual(busy_percent(before, after), 50)
+        self.assertIsNone(busy_percent({}, after))
 
     async def test_deadline_and_drain(self):
         job = Job(dict(kind="probe", role="doc", mode="latency", parallel=1))
