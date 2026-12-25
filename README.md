@@ -188,3 +188,11 @@ Linux `/proc/stat` 差分计算逻辑线程占用，SMT 兄弟平均为物理核
 ## 独立模型服务
 
 `web.py --extra-root DIR` 在服务表中增加 PP-OCRv5 server（可用于 OCR 链路）以及只做启停和测速的 SigLIP2、Qwen3-VL-Embedding-2B、Qwen3-VL-Reranker-2B（目前仅文本，256 token）。目录结构：`ppocrv5_server/{det,rec}/1`、`siglip2/{vision,text}/1`、`qwen3vl_embedding/text/1`、`qwen3vl_reranker/text/1`，后三者还需各自的 `tokenizer.json`。
+
+## 多平台与一键部署
+
+- `hub.py` 在 cifa 上运行（用户单元 `campus-hub`，端口 8850）：平台清单、添加平台、一键部署。清单在 `private/hub/platforms.json`。
+- `provision.py` 在目标机器的 `~/campus_demo` 下部署代码、模型（经 cifa 从 P1 复制）、虚拟环境和三个用户单元，并在 cifa 上建立 `campus-<id>-web` / `-llm` 隧道。可重复执行。
+- 目标机器需要：Intel 核显、docker 权限、python3-venv、约 9 GB 磁盘。部署会执行 `loginctl enable-linger`。
+- P1 以外的平台没有独显，回答步骤通过隧道调用 P1 的 B70（`site.json` 中 `llm_remote`）。
+- 页面没有登录验证。新平台必须给出正确的 SSH 密码，密码不落盘。
