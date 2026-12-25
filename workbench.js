@@ -8,6 +8,8 @@ const states={waiting:'等待',running:'运行',done:'完成',skipped:'跳过',f
 const keys=Object.keys(labels),online=keys.slice(0,9),offline=keys.slice(9);
 const ocrRoles=['det','rec'],offlineSteps=offline.filter(k=>!ocrRoles.includes(k));
 const stageKey=k=>ocrRoles.includes(k)?'ocr':k;
+// Stand-alone services: added after the stage lists so they never appear in the flow.
+Object.assign(labels,{siglip:'图文编码 SigLIP',vl_embedding:'多模态向量 VL-Embedding',vl_rerank:'多模态重排 VL-Reranker'});
 const val=x=>x??'N/A',error=e=>{
  const target=$('#editor').open?$('#nodeError'):$('#error');
  target.textContent=e.message;target.scrollIntoView({block:'nearest'});

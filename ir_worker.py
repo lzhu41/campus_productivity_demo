@@ -12,6 +12,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from queue import Full, Queue
 
+import extra_models
+
 
 def rank_pairs(rerank, query, texts):
     # This tokenizer IR cannot safely combine multi-document batches.
@@ -20,6 +22,8 @@ def rank_pairs(rerank, query, texts):
 
 
 def load(folder, target, kind):
+    if kind in extra_models.KINDS:
+        return extra_models.load(folder, target, kind)
     if kind in ("det", "rec"):
         import openvino as ov
         model = ov.Core().compile_model(str(Path(folder) / "model.xml"), target)
@@ -31,6 +35,11 @@ def load(folder, target, kind):
 
 
 def arguments(kind, body, headers):
+    if kind in extra_models.KINDS:
+        args = json.loads(body)
+        if not extra_models.valid(kind, args):
+            raise ValueError
+        return args
     if kind in ("embedding", "rerank"):
         args = json.loads(body)
         if (not isinstance(args, list) or len(args) != (2 if kind == "rerank" else 1)
@@ -54,7 +63,7 @@ def arguments(kind, body, headers):
 
 
 def encode(kind, result):
-    if kind in ("embedding", "rerank"):
+    if kind not in ("det", "rec"):
         return json.dumps(result, allow_nan=False).encode(), {}
     import numpy as np
     out = np.ascontiguousarray(result, dtype="<f4")

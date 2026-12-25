@@ -12,6 +12,7 @@ from http.client import HTTPConnection, HTTPException
 from pathlib import Path
 
 import affinity
+from extra_models import KINDS
 from ingest import InputError
 
 
@@ -69,7 +70,7 @@ class Child:
                 [sys.executable, "-B", str(Path(__file__).with_name("ir_worker.py")), str(peer.fileno())],
                 pass_fds=(peer.fileno(),), stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        self.control.settimeout(120)
+        self.control.settimeout(300)
         self.control.sendall(json.dumps([str(folder), target, kind, self.auth, self.instance,
                                          self.settings]).encode())
         self.port, path, self.load_ms = json.loads(self.control.recv(4096))
@@ -161,7 +162,7 @@ class Pool:
         with self._lifecycle:
             if self._closed or sys.platform != "linux":
                 raise RuntimeError("Native pool unavailable")
-            if spec[2] not in ("embedding", "rerank", "det", "rec"):
+            if spec[2] not in ("embedding", "rerank", "det", "rec", *KINDS):
                 raise ValueError("Unsupported native model")
             candidate = Child(spec, settings)
             if self.check(id):
@@ -173,7 +174,7 @@ class Pool:
                 raise RuntimeError("Existing native instance unhealthy; stop explicitly before starting")
             with self._lock:
                 if sum(c.proc is not None and c.proc.poll() is None
-                       for c in self._children.values()) >= 4:
+                       for c in self._children.values()) >= 16:
                     raise RuntimeError("Native process limit reached")
                 child = self._children[id] = candidate
             try:

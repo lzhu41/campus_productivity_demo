@@ -15,6 +15,7 @@ from pathlib import Path
 
 from campus import Trace, ask, load, stage
 from ingest import InputError, decode_files, ingest
+import extra_models
 from probe import SPECS, measure
 
 
@@ -23,7 +24,7 @@ OFFLINE = ("parse", "ocr", "det", "rec", "chunk", "doc", "index", "save")
 UNITS = dict(plan="output tokens", calendar="queries", terms="output tokens",
              query_embedding="queries", recall="queries", rerank="pairs", answer="output tokens",
              parse="pages", ocr="pages", det="pages", rec="regions", asr="clips",
-             chunk="chunks", doc="chunks", index="vectors", save="chunks")
+             chunk="chunks", doc="chunks", index="vectors", save="chunks", **extra_models.UNITS)
 
 
 def history_group(kind):

@@ -4,6 +4,7 @@ from copy import deepcopy
 from filecmp import cmp
 from urllib.parse import urlsplit
 
+import extra_models
 from ingest import InputError
 from routing import devices, endpoint, freeze
 
@@ -82,6 +83,7 @@ class Catalog:
         self.remote = devices(args.mode, config, args.weights, args.uhd_port_offset)
         self.options = {k: {} for k in self.remote}
         self.native = {}
+        self.extra = {}
         self.combined = set()
         self.inventory = {}
         self.baseline = {k: v[0] for k, v in self.remote.items()}
@@ -106,6 +108,10 @@ class Catalog:
             self.discover(args.ir_root.resolve())
         if args.weights and args.mode != "demo":
             self.discover_ocr(args.weights.resolve())
+        extra = getattr(args, "extra_root", None)
+        if extra and args.mode != "demo":
+            self.discover_ocr(extra.resolve()/"ppocrv5_server", "ppocrv5-server", "PP-OCRv5 server")
+            self.discover_extra(extra.resolve())
         if args.vl_root:
             for role in ("Embedding", "Reranker"):
                 name = f"Qwen3-VL-{role}-2B"
@@ -139,22 +145,42 @@ class Catalog:
             if title not in self.inventory or state == "ready" or self.inventory[title].startswith("未部署"):
                 self.inventory[title] = label
 
-    def discover_ocr(self, root):
+    def discover_extra(self, root):
+        try:
+            version("tokenizers")
+            runtime, targets = version("openvino"), hardware()
+        except (ImportError, PackageNotFoundError):
+            self.inventory["Extra models"] = "不可用 / Missing runtime"
+            return
+        for kind, folder in extra_models.discover(root):
+            _, name, precision, _ = extra_models.MODELS[kind]
+            for device, target in targets.items():
+                ident = f"{kind}:{device}"
+                self.native[ident] = (folder, target, kind)
+                profile = [name, precision, "N/A", round(extra_models.size(folder, kind), 3),
+                           "OpenVINO Runtime "+runtime,
+                           "Intel UHD 770" if device == "UHD770" else "Intel Core i7-13700 CPU"]
+                self.extra[ident] = dict(key=kind, device=device, profile=profile)
+            self.inventory[f"{name} · {precision}"] = "可启动 / On demand"
+
+    def discover_ocr(self, root, prefix="ppocrv5", label=None):
         try:
             runtime, targets = version("openvino"), hardware()
         except (ImportError, PackageNotFoundError):
-            self.inventory["PP-OCRv5 Runtime"] = "不可用 / Missing runtime"
+            self.inventory[(label or "PP-OCRv5")+" Runtime"] = "不可用 / Missing runtime"
             return
         for key in ("det", "rec"):
             folder = root / key / "1"
             if (folder.resolve() != folder or not all((folder / f).is_file() and not (folder / f).is_symlink()
                                                       for f in ("model.xml", "model.bin"))):
-                self.inventory["PP-OCRv5 Runtime "+key] = "不可用 / Missing IR"
+                self.inventory[(label or "PP-OCRv5")+" Runtime "+key] = "不可用 / Missing IR"
                 continue
             for device, target in targets.items():
-                ident = f"ppocrv5:{key}:{device}"
+                ident = f"{prefix}:{key}:{device}"
                 self.native[ident] = (folder, target, key)
                 meta = list(self.profile[key])
+                if label:
+                    meta[:4] = [f"{label} {key}", "FP16", "N/A", round((folder/"model.bin").stat().st_size/1e9, 3)]
                 meta[4:] = ["OpenVINO Runtime "+runtime,
                             "Intel UHD 770" if device == "UHD770" else "Intel Core i7-13700 CPU"]
                 self.add(key, ident, device, meta, "start", True)

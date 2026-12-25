@@ -132,7 +132,7 @@ class Services:
                 self.managed[ident] = "B70/llm" if key == "answer" else f"{device}/{key}"
         for ident, (_, _, kind) in catalog.native.items():
             key = "doc" if kind == "embedding" else kind
-            option = catalog.options[key][ident]
+            option = catalog.extra.get(ident) or catalog.options[key][ident]
             self.items[ident] = Service(ident, key, option["device"], "", option["profile"][0],
                                         tuple(option["profile"]))
 
@@ -152,7 +152,8 @@ class Services:
                 result[key] = info.get(key)
             if info["state"] != "online" or (state != "fault" and instance != info["instance"]):
                 result["state"] = info["state"] if info["state"] != "online" else "loading"
-            result["name"] = ("Runtime" if item.key in ("det", "rec") else "GenAI")+" · "+ident
+            result["name"] = ("Runtime" if item.key in ("det", "rec") or ident in self.catalog.extra
+                              else "GenAI")+" · "+ident
             if item.key == "doc":
                 result["roles"] = ["doc", "query_embedding"]
         elif ident in self.managed:

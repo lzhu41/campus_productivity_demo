@@ -184,3 +184,7 @@ python web.py --mode external --port 8837 --report ../reports/report.html --samp
 `/report` 在线查看，`/download` 下载同一文件。`/samples` 只返回最近 30 秒的主机指标；请只指定本项目采集器生成的专用文件。原始点在磁盘追加保存，长期运行请监控空间并定期归档。页面每秒刷新，将最近一次请求与同机时间戳对齐。不跨机器比较绝对时钟。
 
 Linux `/proc/stat` 差分计算逻辑线程占用，SMT 兄弟平均为物理核百分比，再按物理核计算 P/E 组均值。频率为 `scaling_cur_freq` 读数，不是标称频率。已用内存按 `MemTotal - MemAvailable`，IMC 由 perf 实际间隔换算，单位为十进制 GB、GB/s。重复 `--gpu` 可指定多个 XPU ID；每个设备通过 `xpu-smi stats -j` 约每秒独立采一次，保留工具观测窗口与采集间隔。未提供的计数器为 N/A，不用理论带宽替换。
+
+## 独立模型服务
+
+`web.py --extra-root DIR` 在服务表中增加 PP-OCRv5 server（可用于 OCR 链路）以及只做启停和测速的 SigLIP2、Qwen3-VL-Embedding-2B、Qwen3-VL-Reranker-2B（目前仅文本，256 token）。目录结构：`ppocrv5_server/{det,rec}/1`、`siglip2/{vision,text}/1`、`qwen3vl_embedding/text/1`、`qwen3vl_reranker/text/1`，后三者还需各自的 `tokenizer.json`。

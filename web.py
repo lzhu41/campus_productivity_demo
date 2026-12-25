@@ -16,6 +16,7 @@ from pathlib import Path
 from services import Demo, External, Extractive
 from ingest import InputError
 from catalog import Catalog
+from extra_models import KINDS
 from chain import exercise
 from deployment_config import defaults, plan, validate_settings
 from operator_access import local_request, operator_socket
@@ -217,12 +218,24 @@ class Handler(BaseHTTPRequestHandler):
                 catalog = srv.catalog
                 services = srv.services
                 kind = data.get("kind")
+                alone = {}
                 if kind == "probe":
                     validate(data, session.indexes, desk.limit)
-                    config, metadata = catalog.select(route, data)
                     key = data["role"]
-                    ident = services.resolve(key, route[key])
-                    if ident not in services.items or not catalog.options[key][route[key]]["model"]:
+                    if key in KINDS:
+                        # A stand-alone model is not part of the chain route.
+                        ident = route.pop(key, None) if isinstance(route, dict) else None
+                        extra = catalog.extra.get(ident) if isinstance(ident, str) else None
+                        if not extra or extra["key"] != key:
+                            raise InputError("非模型服务 / Not a model endpoint")
+                        config, metadata = catalog.select(route, data)
+                        metadata[key], valid = extra["profile"], True
+                        alone = {key: ident}
+                    else:
+                        config, metadata = catalog.select(route, data)
+                        ident = services.resolve(key, route[key])
+                        valid = catalog.options[key][route[key]]["model"]
+                    if ident not in services.items or not valid:
                         raise InputError("非模型服务 / Not a model endpoint")
                     instances = self.instances(services, (ident,))
                 else:
@@ -251,7 +264,7 @@ class Handler(BaseHTTPRequestHandler):
 
                 async def operation(fn):
                     async def bound(api):
-                        services.bind(api, route, instances)
+                        services.bind(api, dict(route, **alone), instances)
                         return await fn(api)
                     return await office(srv.mode, config, bound)
 
@@ -366,10 +379,13 @@ class Handler(BaseHTTPRequestHandler):
                 instance = self.instances(services, (ident,))[ident]
                 self.quota(session)
                 choice = services.public(ident, ("online", instance))["choice"]
-                route = dict(srv.catalog.baseline, **{item.key: choice})
-                if item.key == "answer":
-                    route.update(plan=choice, terms=choice)
-                config, _ = srv.catalog.select(route, {})
+                if item.key in KINDS:
+                    route, config = {item.key: choice}, srv.catalog.config
+                else:
+                    route = dict(srv.catalog.baseline, **{item.key: choice})
+                    if item.key == "answer":
+                        route.update(plan=choice, terms=choice)
+                    config, _ = srv.catalog.select(route, {})
 
                 async def run(api):
                     services.bind(api, route, (ident,))
@@ -486,6 +502,7 @@ if __name__ == "__main__":
     parser.add_argument("--ir-root", type=Path)
     parser.add_argument("--hf-root", type=Path)
     parser.add_argument("--vl-root", type=Path)
+    parser.add_argument("--extra-root", type=Path, help="Stand-alone models and the PP-OCRv5 server IR")
     parser.add_argument("--max-concurrency", type=int, choices=(1, 2, 4), default=4)
     parser.add_argument("--workspaces", type=Path, default=Path(".local/workspaces"))
     parser.add_argument("--operator-socket", type=Path, help="Private Unix socket for SSH operators")

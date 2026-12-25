@@ -2,6 +2,7 @@
 import asyncio
 import time
 
+import extra_models
 from campus import Trace, stage
 from ingest import InputError
 
@@ -9,11 +10,13 @@ QUESTION = "2030-04-08 项目评审会需要准备什么？"
 DOCS = ["评审会需要进度表和风险清单。"] + [f"办公用品登记单 {i}" for i in range(9)]
 SPECS = dict(doc="8 chunks", query_embedding="1 query", rerank="10 pairs",
              asr="PCM16 · 16 kHz · 2.70 s", det="736×960 · 1 page", rec="320×48 · 1 region",
-             plan="1 date prompt", terms="1 search prompt", answer="1 answer prompt")
+             plan="1 date prompt", terms="1 search prompt", answer="1 answer prompt", **extra_models.SPECS)
 
 
 async def warm_model(api, key, assets, trace):
-    if key in ("doc", "query_embedding"):
+    if key in extra_models.KINDS:
+        await extra_models.invoke(api, key)
+    elif key in ("doc", "query_embedding"):
         vectors = await api.embed("doc" if key == "doc" else "query", [DOCS[0]])
         if len(vectors) != 1 or len(vectors[0]) != 1024:
             raise InputError("Invalid embedding")
@@ -88,7 +91,9 @@ async def measure(job, api):
     with httpx.Client(timeout=60, trust_env=False) as client:
         async def invoke(trace):
             with stage(trace, "total"), stage(trace, key):
-                if key in ("doc", "query_embedding"):
+                if key in extra_models.KINDS:
+                    trace.counts[key] = await extra_models.invoke(api, key)
+                elif key in ("doc", "query_embedding"):
                     texts = DOCS[:8] if key == "doc" else [QUESTION]
                     vectors = await api.embed("doc" if key == "doc" else "query", texts)
                     if len(vectors) != len(texts) or not all(len(v) == 1024 for v in vectors):
