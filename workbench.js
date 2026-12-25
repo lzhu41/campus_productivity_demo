@@ -395,7 +395,7 @@ function filterView(){
 function serviceView(){
  filterView();
  const n=k=>services.filter(s=>s.state===k).length;
- $('#serviceCounts').textContent=fresh?`${n('online')}/${services.length} 在线 · ${n('loading')} 加载中 · ${n('fault')} 故障 · ${clock(serviceTime)}`:'状态不可用 / Stale';
+ $('#serviceCounts').textContent=fresh?`${n('online')}/${services.length} 在线 · ${n('loading')} 加载中 · ${n('fault')} 故障 · ${clock(serviceTime)}`+($('#autoRefresh').checked?'':' · 自动刷新已关'):'状态不可用 / Stale';
  const root=$('#serviceList'),scroll=root.scrollTop;
  const query=$('#serviceSearch').value.trim().toLowerCase(),filter=$('#serviceFilter').value;
  if(endpointId==null)endpointId=services[0]?.id;
@@ -1018,7 +1018,11 @@ async function init(){
  };
  for(const id of ['index','files','wav','auth'])$('#'+id).onchange=syncSteps;
  $('#q').oninput=syncSteps;
- refreshServices();setInterval(refreshServices,10000);setInterval(syncSteps,1000);
+ // Every status query costs the machine some CPU, so a measurement can switch the polling off.
+ const auto=$('#autoRefresh');
+ auto.checked=localStorage.getItem('autoRefresh')!=='off';
+ auto.onchange=()=>{localStorage.setItem('autoRefresh',auto.checked?'on':'off');if(auto.checked)refreshServices();else serviceView()};
+ refreshServices();setInterval(()=>{if(auto.checked)refreshServices()},10000);setInterval(syncSteps,1000);
  $('#refresh').onclick=async()=>{
   busy(true);$('#stop').disabled=true;$('#live').textContent='刷新 / Discovering';
   try{
@@ -1080,7 +1084,13 @@ const charts=[
  {hw:'mem',name:'带宽 读/写',color:'#7ad7ff',filter:p=>p.source==='dram',value:p=>p.read,second:p=>p.write,unit:'GB/s',gap:500},
  {hw:'igpu',name:'已分配内存',color:'#ffb27a',filter:integrated,value:p=>p.gb,unit:'GB',shared:true},
  {hw:'dgpu',name:'显存',color:'#d3a6ff',filter:discrete,value:p=>p.gb,unit:'GB',total:p=>p.total_gb},
- {hw:'dgpu',name:'显存带宽 读/写',color:'#ff9d9d',filter:discrete,value:p=>p.read,second:p=>p.write,unit:'GB/s'}
+ {hw:'dgpu',name:'显存带宽 读/写',color:'#ff9d9d',filter:discrete,value:p=>p.read,second:p=>p.write,unit:'GB/s'},
+ {hw:'cpu',name:'P 核频率',color:'#58f4c1',filter:host,value:p=>p.P?.mhz,core:'P',unit:'MHz',gap:500},
+ {hw:'cpu',name:'E 核频率',color:'#83baff',dash:[6,3],filter:host,value:p=>p.E?.mhz,core:'E',unit:'MHz',gap:500},
+ {hw:'cpu',name:'LP-E 核频率',color:'#c7b8ff',dash:[2,3],filter:host,value:p=>p.LPE?.mhz,core:'LPE',unit:'MHz',gap:500},
+ {hw:'igpu',name:'频率',color:'#ffd060',filter:integrated,value:p=>p.mhz,unit:'MHz'},
+ {hw:'npu',name:'频率',color:'#8ee6ff',filter:npu,value:p=>p.mhz,unit:'MHz'},
+ {hw:'dgpu',name:'频率',color:'#ff96d2',filter:discrete,value:p=>p.mhz,unit:'MHz'}
 ].map(chart=>{
  const fig=el('figure',''),caption=el('figcaption',''),legend=el('span',chart.name),reading=el('strong',''),canvas=el('canvas','');
  caption.append(legend);
@@ -1113,15 +1123,15 @@ function plots(){
  const cores=points.findLast(host);
  // Only machines with an NPU send its samples.
  groups.npu.box.hidden=!points.some(npu);
- for(const {canvas,color,dash,value,second,filter,reading,gap,legend,name,group,unit,shared,total,hw,fig} of charts){
+ for(const {canvas,color,dash,value,second,filter,reading,gap,legend,name,group,unit,shared,total,hw,fig,core} of charts){
   // A core type this processor does not have gets no chart.
-  if(group)fig.hidden=!!cores&&!cores[group]?.capacity;
+  if(group||core)fig.hidden=!!cores&&!cores[group||core]?.capacity;
   if(groups[hw].box.hidden||fig.hidden)continue;
   const {ctx,x,w}=surface(canvas,now),rows=points.filter(filter);
   const peak=()=>Math.max(1,...rows.map(p=>Math.max(value(p)||0,second?.(p)||0)));
   // Capacity where it is known, otherwise the peak rounded up.
   const size=unit==='GB'?(shared?ramTotal:rows.map(total).findLast(v=>v)):null;
-  const max=group?rows.at(-1)?.[group]?.capacity:unit==='%'?100:size||(unit==='GB'?8:5)*Math.ceil(peak()/(unit==='GB'?8:5));
+  const max=group?rows.at(-1)?.[group]?.capacity:unit==='%'?100:size||(unit==='GB'?8:unit==='MHz'?1000:5)*Math.ceil(peak()/(unit==='GB'?8:unit==='MHz'?1000:5));
   legend.textContent=group?`${name} Σ · ${max?'0–'+num(max)+'%':'N/A'}`:unit==='%'?name+' · 0–100%':
    `${name} · ${size?'共 '+fmt(size)+' GB':unit}`;
   if(!max){reading.textContent=rows.length?'N/A':'断流';continue}
@@ -1152,15 +1162,16 @@ function plots(){
   });
   ctx.globalAlpha=1;
   const silent=nearest.every(p=>!p);
-  // Over several cards: mean utilization, summed memory and bandwidth.
+  // Over several cards: mean utilization and clock, summed memory and bandwidth.
+  const mean=unit==='%'||unit==='MHz';
   const combine=read=>{
    const values=nearest.map(p=>p&&read(p));
    if(values.some(v=>v==null))return null;
    const sum=values.reduce((a,b)=>a+b,0);
-   return unit==='%'?sum/values.length:sum;
+   return mean?sum/values.length:sum;
   };
   const show=read=>combine(read)==null?'N/A':fmt(combine(read));
-  const prefix=lines.length>1?(unit==='%'?'均 ':'合计 '):'';
+  const prefix=lines.length>1?(mean?'均 ':'合计 '):'';
   // Bandwidth counters that the host does not expose are unavailable, not zero.
   reading.textContent=silent?(second?'N/A':'断流'):second?`${prefix}${show(value)} / ${show(second)}`:
    combine(value)==null?'N/A':prefix+show(value)+(unit==='%'?'%':' '+unit);
@@ -1168,7 +1179,7 @@ function plots(){
  }
  cardList.replaceChildren(...(many?cards:[]).map((pci,i)=>{
   const p=points.findLast(q=>q.pci===pci&&q.ts<=target+1100);
-  const row=el('div',`卡 ${i} · ${pci.slice(5,7)}　${fmt(p?.percent)}% · ${fmt(p?.gb)} / ${fmt(p?.total_gb)} GB · ${fmt(p?.read)} / ${fmt(p?.write)} GB/s`);
+  const row=el('div',`卡 ${i} · ${pci.slice(5,7)}　${fmt(p?.percent)}% · ${fmt(p?.gb)} / ${fmt(p?.total_gb)} GB · ${fmt(p?.read)} / ${fmt(p?.write)} GB/s · ${fmt(p?.mhz)} MHz`);
   row.style.color=cardColors[i%8];return row;
  }));
  const {ctx,x}=surface($('#band'),now),active=[];

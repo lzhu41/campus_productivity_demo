@@ -99,7 +99,7 @@ button,select,input:not([type=checkbox]){min-height:44px}
 button:disabled{cursor:not-allowed}
 :focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 h2 i{display:inline-block;font:600 13px/28px system-ui;text-align:center;background:var(--tint);color:var(--accent);width:28px;border-radius:8px;margin-right:9px}
-#serviceCounts{margin-left:auto;color:var(--muted)}
+#serviceCounts{margin-left:auto;color:var(--muted)}#autoRefreshLabel{display:flex;align-items:center;gap:4px;font-size:13px}
 .console,.tasks{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;margin-top:12px}
 main>header,#services{grid-column:1/-1;margin:0}
 .console{grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:18px;align-items:start}
@@ -201,7 +201,7 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <nav id="reportLinks" hidden><a href="/report" target="_blank" rel="noopener">历史实测报告</a>　<a href="/download" download>下载报告 HTML</a></nav>
 <dl id="machine" aria-label="平台资源 / Platform resources" hidden></dl></header>
 <section id="services">
-<div class="toolbar"><h2><i>01</i><span data-site="name">P1</span> 模型服务 / Services</h2><span id="serviceCounts" role="status">探测中 / Checking</span><button id="checkServices">刷新 / Check</button></div>
+<div class="toolbar"><h2><i>01</i><span data-site="name">P1</span> 模型服务 / Services</h2><span id="serviceCounts" role="status">探测中 / Checking</span><label id="autoRefreshLabel" title="关闭后不再每 10 秒查询服务状态（只影响这个浏览器）"><input type="checkbox" id="autoRefresh" checked> 自动刷新 / Auto</label><button id="checkServices">刷新 / Check</button></div>
 <div id="deployed" aria-label="硬件上的模型 / Models per device" hidden></div>
 <div class="console">
 <div>
