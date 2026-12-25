@@ -691,21 +691,22 @@ function busy(active){
  if(info){presetStatus(current?.route||draftRoute);if(panelKey)panel()}
  syncSteps();endpointView();
 }
-// Probe cards follow what is usually reported for each kind of model: [label, value].
+// Probe cards follow what is usually reported for each kind of model: [label, value, headline].
+// The headline ones are what that kind of model is judged by, and are highlighted.
 const metricKinds={llm:['plan','terms','answer'],asr:['asr','whisper'],
  embedding:['query_embedding','vl_embedding','vllm_embedding','doc'],rerank:['rerank','vl_rerank','vllm_rerank'],
  det:['det'],rec:['rec'],match:['siglip','siglip_int8']};
 function modelMetrics(role,s){
  const kind=Object.keys(metricKinds).find(k=>metricKinds[k].includes(role)),batch=s.items>1;
  const qps=['请求吞吐 / QPS',s.rps];
- if(kind==='llm')return [['首字 TTFT · ms',s.ttft],['每 token TPOT · ms',s.tpot_ms],['输出 / tokens/s',s.rate],
+ if(kind==='llm')return [['首字 TTFT · ms',s.ttft,true],['每 token TPOT · ms',s.tpot_ms,true],['输出 / tokens/s',s.rate,true],
   ['输入长度 / tokens',s.input_tokens],['输出长度 / tokens',s.output_tokens],qps];
- if(kind==='asr')return [['实时率 RTF',s.rtf],['实时倍数 / × real-time',s.rate==null||!s.audio_s?null:s.rate*s.audio_s],
+ if(kind==='asr')return [['实时率 RTF',s.rtf,true],['实时倍数 / × real-time',s.rate==null||!s.audio_s?null:s.rate*s.audio_s,true],
   ['音频时长 / Audio s',s.audio_s],qps];
  const unit={embedding:role==='doc'?'分块吞吐 / chunks/s':'文本吞吐 / texts/s',rerank:'打分吞吐 / pairs/s',
   det:'页面吞吐 / pages/s',rec:'识别吞吐 / lines/s',match:'图文匹配 / pairs/s'}[kind]||`吞吐 / ${s.unit||'单位'}/s`;
- const fields=[[unit,s.rate]];
- if(batch)fields.push(qps,[kind==='rerank'?'单对耗时 · ms':'单条耗时 · ms',s.mean_ms==null?null:s.mean_ms/s.items],
+ const fields=[[unit,s.rate,true]];
+ if(batch)fields.push(qps,[kind==='rerank'?'单对耗时 · ms':'单条耗时 · ms',s.mean_ms==null?null:s.mean_ms/s.items,true],
   [kind==='rerank'?'每请求对数 / Pairs':'批大小 / Batch',count(s.items)]);
  return fields;
 }
@@ -826,8 +827,8 @@ async function machine(){
 function resultCards(root,job,row){
  const {summary:s,options:o,kind}=job,probe=kind==='probe',build=kind==='build';
  const config=el('div','','resultConfig'),grid=el('div','','kpis');
- function metric(label,value,alert=false){
-  const card=el('div','',alert?'issue':'');
+ function metric(label,value,alert=false,key=false){
+  const card=el('div','',alert?'issue':key?'keyMetric':'');
   card.append(el('small',label),el('strong',typeof value==='number'?num(value):value??'—'));grid.append(card);
  }
  const fields=[`${states[job.status]} · ${job.phase}`,kind];
@@ -844,7 +845,7 @@ function resultCards(root,job,row){
   metric('建库 / Total ms',s.total_ms);metric('页面 / pages/s',s.pages_s);metric('分块 / chunks/s',s.chunks_s);
  }else{
   metric('成功 / Success',count(s.ok));metric('失败 / Failed',count(s.failed),s.failed>0);
-  if(probe)for(const [label,value] of modelMetrics(o.role,s))metric(label,value);
+  if(probe)for(const [label,value,key] of modelMetrics(o.role,s))metric(label,value,false,key);
   else metric('吞吐 / req/s',s.rps);
   metric('延迟 P50 · ms',s.p50);metric('延迟 P95 · ms',s.p95);
   if(!probe)metric('首字 TTFT · ms',s.ttft??s.ttft_ms);
@@ -944,11 +945,15 @@ async function loadResults(){
 // Everything kept about one test. Records written before a field existed show a dash.
 function resultDetail(r){
  const grid=el('div','','kpis');
- const item=(label,value,unit='')=>{
-  const card=el('div','');
+ const item=(label,value,unit='',cls='')=>{
+  const card=el('div','',cls);
   card.append(el('small',label),el('strong',value==null||value===''?'—':(typeof value==='number'?num(value):value)+unit));
   grid.append(card);
  };
+ // The headline figures of this kind of model come first. The clip length follows from RTF.
+ for(const [label,value,key] of modelMetrics(r.role,{rps:r.rps,rate:r.rate,ttft:r.ttft_ms,tpot_ms:r.tpot_ms,rtf:r.rtf,
+  audio_s:r.rtf&&r.mean_ms?r.mean_ms/1000/r.rtf:null,items:r.items,mean_ms:r.mean_ms,unit:r.rate_unit}))
+  if(key)item(label,value,'','keyMetric');
  item('输入 / 每请求',r.spec);
  item('参数量',paramText(r).replace('参数 ',''));
  item('权重',typeof r.weight_gb==='number'?weightText({size_gb:r.weight_gb}).replace('权重 ',''):null);
@@ -959,7 +964,6 @@ function resultDetail(r){
  item('P95',r.p95_ms,' ms');item('P99',r.p99_ms,' ms');item('最长',r.max_ms,' ms');
  item('引擎内部平均',r.internal_ms,' ms');
  item('每请求数量',r.items==null?null:count(r.items));
- item('单条耗时',r.items>1&&r.mean_ms!=null?r.mean_ms/r.items:null,' ms');
  item('配置',settingText(r.settings));
  // what the summary text above does not already cover, under its launch-option name
  const covered=['mode','cpus','p','e','total','gpu_memory_utilization','tensor_parallel_size','data_parallel_size'];
