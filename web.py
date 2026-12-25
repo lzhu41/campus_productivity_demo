@@ -15,6 +15,7 @@ from pathlib import Path
 
 from services import Demo, External, Extractive
 from ingest import InputError
+import site_info
 from catalog import Catalog
 from extra_models import KINDS
 from chain import exercise
@@ -54,7 +55,9 @@ def page_bytes(server):
     label = labels.get(server.mode)
     if label is None:
         label = "真实推理 · " + server.config["llm"]["model"]
-    return page.replace("{{label}}", escape(label)).replace("{{mode}}", server.mode).encode()
+    site = json.dumps(site_info.SITE).replace("<", "\\u003c")
+    return (page.replace("{{label}}", escape(label)).replace("{{mode}}", server.mode)
+            .replace("{{site}}", site).encode())
 
 
 def check_index(session, kind, index, metadata):
@@ -507,7 +510,10 @@ if __name__ == "__main__":
     parser.add_argument("--workspaces", type=Path, default=Path(".local/workspaces"))
     parser.add_argument("--operator-socket", type=Path, help="Private Unix socket for SSH operators")
     parser.add_argument("--broker-socket", type=Path, help="Optional private fixed-project container broker")
+    parser.add_argument("--site", type=Path, help="JSON describing this machine; defaults to P1")
     args = parser.parse_args()
+    if args.site:
+        site_info.load(args.site)
     # A service stop must still unlink the operator socket and stop native models.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     with ThreadingHTTPServer((args.host, args.port), Handler) as server:

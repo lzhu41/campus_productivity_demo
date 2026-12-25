@@ -17,6 +17,7 @@ from campus import Trace, ask, load, stage
 from ingest import InputError, decode_files, ingest
 import extra_models
 from probe import SPECS, measure
+from site_info import SITE
 
 
 ONLINE = ("asr", "plan", "calendar", "terms", "query_embedding", "recall", "rerank", "answer", "ttft")
@@ -32,7 +33,7 @@ def history_group(kind):
 
 
 def profile(mode, config, weights=None):
-    cpu = "Intel Core i7-13700 CPU" if weights else "CPU"
+    cpu = SITE["cpu"]+" CPU" if weights else "CPU"
 
     def model(role, expected, precision, params, pattern, engine, device):
         actual = config.get(role, {}).get("model", "N/A")
@@ -48,6 +49,9 @@ def profile(mode, config, weights=None):
     demo = mode == "demo"
     llm = model("llm", "Qwen3.6-35B-A3B-AWQ", "AWQ INT4 g32", "35B · A3B (nominal)",
                 "Qwen3.6-35B-A3B-AWQ/*.safetensors", "vLLM XPU 0.35.0", "Intel Arc Pro B70")
+    if SITE["llm_remote"]:
+        llm = [config.get("llm", {}).get("model", "N/A"), "AWQ INT4 g32", "35B · A3B (nominal)", "—",
+               "vLLM XPU (P1)", "P1 · Intel Arc Pro B70"]
     ov = "OVMS 2026.5.0"
     result = dict(plan=llm if mode == "external" else rule, calendar=algorithm("JSON 日期过滤 / Date filter"),
                   recall=algorithm("二元组余弦 / Bigram cosine") if demo else algorithm("IndexFlatIP · FP32", "FAISS CPU"),

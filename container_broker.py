@@ -119,12 +119,14 @@ def vacant(port):
 
 
 def render(device):
-    ids = {"UHD770": {"0xa780", "0x4680"}, "B70": {"0xe223"}}[device]
+    # "UHD770" is the service key of the integrated GPU, which always sits on PCI bus 00.
     matches = []
     for drm in Path("/sys/class/drm").glob("renderD[0-9]*"):
         pci = (drm/"device").resolve(strict=True)
-        if ((pci/"vendor").read_text().strip() != "0x8086"
-                or (pci/"device").read_text().strip() not in ids):
+        if (pci/"vendor").read_text().strip() != "0x8086":
+            continue
+        if (not pci.name.startswith("0000:00:") if device == "UHD770"
+                else (pci/"device").read_text().strip() != "0xe223"):
             continue
         node = Path("/dev/dri")/drm.name
         st = node.lstat()

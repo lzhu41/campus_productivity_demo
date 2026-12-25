@@ -11,6 +11,7 @@ from deployment_config import Broker, MTP_REASON, defaults
 from ingest import InputError
 from probe import warm_model
 from routing import ROLES, endpoint, freeze
+from site_info import SITE
 
 
 TTL = 900
@@ -65,7 +66,7 @@ class Service:
         if host and ":" in host:
             host = f"[{host}]"
         clean = urlunsplit((u.scheme, f"{host}:{u.port}", u.path, "", "")) if host else ""
-        return dict(id=self.id, name=self.id, node="P1", device=self.device, url=clean,
+        return dict(id=self.id, name=self.id, node=SITE["name"], device=self.device, url=clean,
                     model=self.profile[0], precision=self.profile[1], framework=self.profile[4],
                     roles=list(LLM if self.key == "answer" else (self.key,)), state=state)
 
@@ -128,7 +129,7 @@ class Services:
             ident = "B70/vLLM" if key == "answer" else f"{device}/OVMS/{ROLES[key]}"
             self.items[ident] = Service(ident, key, device, url.geturl(), model,
                                         tuple(catalog.options[key][device]["profile"]))
-            if self.broker and key != "query_embedding":
+            if self.broker and key != "query_embedding" and not (key == "answer" and SITE["llm_remote"]):
                 self.managed[ident] = "B70/llm" if key == "answer" else f"{device}/{key}"
         for ident, (_, _, kind) in catalog.native.items():
             key = "doc" if kind == "embedding" else kind
@@ -164,7 +165,8 @@ class Services:
             if result["state"] == "fault" and info.get("reason"):
                 result["error"] = info["reason"]
         else:
-            reason = "非本工作台管理的服务 / Not managed here"
+            reason = ("由 P1 提供 / Served by P1" if ident == "B70/vLLM" and SITE["llm_remote"]
+                      else "非本工作台管理的服务 / Not managed here")
         if not native and item.key == "doc" and item.device in self.catalog.combined:
             result["roles"] = ["doc", "query_embedding"]
         if item.device in ("CPU", "B70"):

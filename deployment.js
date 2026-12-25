@@ -43,7 +43,7 @@
    };
    mode.onchange=show;show();
    if(!topology)topology=fetch('/topology',{cache:'no-store'}).then(async r=>{
-    if(!r.ok)throw Error('无法读取 P1 核心拓扑 / Unavailable');
+    if(!r.ok)throw Error('无法读取核心拓扑 / Unavailable');
     return r.json();
    });
    topology.then(t=>{

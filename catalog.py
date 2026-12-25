@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 
 import extra_models
 from ingest import InputError
+from site_info import SITE
 from routing import devices, endpoint, freeze
 
 
@@ -71,8 +72,8 @@ def hardware():
     core = ov.Core()
     targets = {"CPU": "CPU"}
     for device in core.available_devices:
-        if (device.startswith("GPU") and "UHD Graphics 770" in core.get_property(device, "FULL_DEVICE_NAME")
-                and core.get_property(device, "GPU_DEVICE_ID") == "0xa780"):
+        # "UHD770" is the service key of the integrated GPU, whatever its model.
+        if device.startswith("GPU") and "INTEGRATED" in str(core.get_property(device, "DEVICE_TYPE")).upper():
             targets["UHD770"] = device
     return targets
 
@@ -98,7 +99,7 @@ class Catalog:
             for k in keys:
                 meta = list(profile[k])
                 if route[k] == "UHD770":
-                    meta[-1] = "Intel UHD 770"
+                    meta[-1] = "Intel "+SITE["igpu"]
                 down = "start" if getattr(args, "broker_socket", None) else "missing"
                 state = "ready" if health.get(k, True) else down
                 self.add(k, route[k], route[k], meta, state, k in models)
@@ -159,7 +160,7 @@ class Catalog:
                 self.native[ident] = (folder, target, kind)
                 profile = [name, precision, "N/A", round(extra_models.size(folder, kind), 3),
                            "OpenVINO Runtime "+runtime,
-                           "Intel UHD 770" if device == "UHD770" else "Intel Core i7-13700 CPU"]
+                           "Intel "+SITE["igpu"] if device == "UHD770" else SITE["cpu"]+" CPU"]
                 self.extra[ident] = dict(key=kind, device=device, profile=profile)
             self.inventory[f"{name} · {precision}"] = "可启动 / On demand"
 
@@ -182,7 +183,7 @@ class Catalog:
                 if label:
                     meta[:4] = [f"{label} {key}", "FP16", "N/A", round((folder/"model.bin").stat().st_size/1e9, 3)]
                 meta[4:] = ["OpenVINO Runtime "+runtime,
-                            "Intel UHD 770" if device == "UHD770" else "Intel Core i7-13700 CPU"]
+                            "Intel "+SITE["igpu"] if device == "UHD770" else SITE["cpu"]+" CPU"]
                 self.add(key, ident, device, meta, "start", True)
 
     def discover(self, root):
@@ -215,7 +216,7 @@ class Catalog:
                             meta[2] = "278,044,931"
                         meta[3:] = [(folder/"openvino_model.bin").stat().st_size/1e9,
                                     "OpenVINO GenAI "+runtime,
-                                    "Intel UHD 770" if device == "UHD770" else "Intel Core i7-13700 CPU"]
+                                    "Intel "+SITE["igpu"] if device == "UHD770" else SITE["cpu"]+" CPU"]
                         self.add(key, ident, device, meta, "start", True)
 
     def select(self, route, data):

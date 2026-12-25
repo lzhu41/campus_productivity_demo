@@ -182,12 +182,22 @@ def gpu(out, device, stop):
         stop.wait(max(0, 1-(now-begin)))
 
 
+def rotate(log, path, limit):
+    """Long-running samplers must not fill the disk: keep the current and one older file."""
+    if log.tell() <= limit:
+        return log
+    log.close()
+    path.replace(path.with_name(path.name+".1"))
+    return path.open("a", encoding="utf-8")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--interval", type=int, default=200)
     parser.add_argument("--perf", default="perf")
     parser.add_argument("--gpu", type=int, action="append")
     parser.add_argument("--output", type=Path, default=Path(".local/host.jsonl"))
+    parser.add_argument("--max-mb", type=int, default=256, help="keep one older file beyond this size")
     args = parser.parse_args()
     if args.interval < 100:
         parser.error("interval must be at least 100 ms")
@@ -202,7 +212,8 @@ def main():
     before = counters()
     prev = time.monotonic()
     target = prev
-    with args.output.open("a", encoding="utf-8") as log:
+    log = args.output.open("a", encoding="utf-8")
+    try:
         for job in jobs:
             job.start()
         try:
@@ -220,10 +231,13 @@ def main():
                 while not rows.empty():
                     print(json.dumps(rows.get(), separators=(",", ":")), file=log)
                 log.flush()
+                log = rotate(log, args.output, args.max_mb * 1024**2)
         finally:
             stop.set()
             for job in jobs:
                 job.join(timeout=6)
+    finally:
+        log.close()
 
 
 if __name__ == "__main__":

@@ -10,6 +10,10 @@ const ocrRoles=['det','rec'],offlineSteps=offline.filter(k=>!ocrRoles.includes(k
 const stageKey=k=>ocrRoles.includes(k)?'ocr':k;
 // Stand-alone services: added after the stage lists so they never appear in the flow.
 Object.assign(labels,{siglip:'图文编码 SigLIP',vl_embedding:'多模态向量 VL-Embedding',vl_rerank:'多模态重排 VL-Reranker'});
+const site=(()=>{
+ const base={name:'P1',cpu:'Intel Core i7-13700',cpu_short:'i7-13700',igpu:'UHD 770',third:'B70',dgpu:'Arc Pro B70',llm_remote:false,hub_port:null};
+ try{return {...base,...JSON.parse($('#site').textContent)}}catch{return base}
+})();
 const val=x=>x??'N/A',error=e=>{
  const target=$('#editor').open?$('#nodeError'):$('#error');
  target.textContent=e.message;target.scrollIntoView({block:'nearest'});
@@ -89,7 +93,7 @@ function topology(job){
  $('#resumeDraft').hidden=$('#draft').hidden;
  $('#copy').hidden=$('#draft').hidden;
  $('#live').textContent=job?`${states[job.status]} / ${job.status} · ${job.phase} ${dirty?'· 新配置待应用 / Pending':''}`:'待应用 / Pending';
- $('#topology').replaceChildren(...Object.entries({CPU:'CPU · i7-13700',UHD770:'iGPU · UHD 770',B70:'dGPU · Arc Pro B70'}).map(([device,name])=>{
+ $('#topology').replaceChildren(...Object.entries({CPU:'CPU · '+site.cpu_short,UHD770:'iGPU · '+site.igpu,B70:'dGPU · '+site.dgpu}).map(([device,name])=>{
   const box=el('div','','chip'),groups=new Map();box.append(el('h3',name));
   for(const [k,id] of Object.entries(frozen)){
    const choice=info.options[k][id],p=job?job.profile[k]:choice?.profile;
@@ -201,7 +205,7 @@ function openNode(k){
   const fill=()=>{
    s.replaceChildren();
    for(const {id,option:v} of entries.filter(e=>modelName(e.option.profile)===m.value))
-    s.add(new Option(`${v.profile[4]} · ${v.device==='UHD770'?'iGPU UHD 770':v.device}`,id));
+    s.add(new Option(`${v.profile[4]} · ${v.device==='UHD770'?'iGPU '+site.igpu:v.device}`,id));
   };
   const apply=()=>{
    if(!ready(k,s.value)){
@@ -492,7 +496,7 @@ function stageMeta(k,profile,nodes,reuse,probe){
  const meta=el('div','','stageMeta');
  for(const key of k==='ocr'?ocrRoles:[k]){
   const [name,precision,,,engine,hardware]=profile[key];
-  const device={'Intel Core i7-13700 CPU':'CPU','Intel UHD 770':'iGPU UHD 770','Intel Arc Pro B70':'B70'}[hardware]||hardware;
+  const device={[site.cpu+' CPU']:'CPU',['Intel '+site.igpu]:'iGPU '+site.igpu,'Intel Arc Pro B70':'B70'}[hardware]||hardware;
   const runtime=engine.replace(/ \d+\.\d+\.\d+(\.\d+)?$/,'');
   if(k==='ocr'){
    const n=nodes[key],state=reuse?'skipped':n?.state||(probe===key?current.status:null);
@@ -738,7 +742,21 @@ async function start(kind,role,timed=false,probe){
   busy(false);error(e)
  }
 }
+// The hub lists the platforms; each one serves this same page on its own port.
+async function platforms(){
+ for(const node of document.querySelectorAll('[data-site]'))node.textContent=site[node.dataset.site];
+ if(!site.hub_port)return;
+ const hub=`${location.protocol}//${location.hostname}:${site.hub_port}`;
+ try{
+  const list=await (await fetch(hub+'/platforms',{signal:AbortSignal.timeout(5000)})).json();
+  $('#platform').replaceChildren(...list.map(p=>new Option(p.name,p.port,false,p.name===site.name)));
+  $('#platform').onchange=()=>{location.href=`${location.protocol}//${location.hostname}:${$('#platform').value}/`};
+  $('#platformAdd').href=hub+'/';
+  $('#platformPick').hidden=false;
+ }catch{}
+}
 async function init(){
+ platforms();
  $('nav').hidden=!report;busy(true);info=await post('session');token=sessionStorage.workspace=info.token;
  setupEditor();routes();indexes(info.indexes);
  $('#checkServices').onclick=refreshServices;

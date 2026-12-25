@@ -167,15 +167,16 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 </style>
 <main>
 <header><h1>星舟 · 会议助手　<small>{{label}}</small></h1>
+<label id="platformPick" hidden>平台 / Platform <select id="platform"></select> <a id="platformAdd" href="#">添加 / Add</a></label>
 <nav hidden><a href="/report" target="_blank" rel="noopener">历史实测报告</a>　<a href="/download" download>下载报告 HTML</a></nav></header>
 <section id="services">
-<div class="toolbar"><h2><i>01</i>P1 模型服务 / Services</h2><span id="serviceCounts" role="status">探测中 / Checking</span><button id="checkServices">刷新 / Check</button></div>
+<div class="toolbar"><h2><i>01</i><span data-site="name">P1</span> 模型服务 / Services</h2><span id="serviceCounts" role="status">探测中 / Checking</span><button id="checkServices">刷新 / Check</button></div>
 <div class="console">
 <div>
 <div class="toolbar"><input type="search" id="serviceSearch" placeholder="搜索模型、角色、设备 / Search" aria-label="搜索服务 / Search services">
 <select id="serviceFilter" aria-label="状态 / Status"><option value="">全部状态 / All</option><option value="online">在线 / Online</option><option value="stopped">已停止 / Stopped</option><option value="loading">加载中 / Loading</option><option value="fault">故障 / Fault</option></select>
 <span id="serviceMatches"></span></div>
-<div class="svcRow svcHead" aria-hidden="true"><div>模型 · 精度 · 引擎</div><div>CPU</div><div>UHD 770</div><div>B70</div></div>
+<div class="svcRow svcHead" aria-hidden="true"><div>模型 · 精度 · 引擎</div><div>CPU</div><div data-site="igpu">UHD 770</div><div data-site="third">B70</div></div>
 <div id="serviceList" aria-label="模型服务 / Model services"></div></div>
 <div id="endpoint" hidden>
 <h3 id="endpointName"></h3><div id="endpointState"></div><code id="endpointUrl"></code>
@@ -201,7 +202,7 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <section id="flows">
 <div class="presets">
 <h2><i>02</i>链路编排 / Pipeline <small>仅在线服务 · 规划、检索词与回答共享 LLM</small></h2>
-<div class="toolbar"><button id="base">外围模型用 CPU</button><button id="mix">外围模型用 UHD 770</button><span id="variant"></span>
+<div class="toolbar"><button id="base">外围模型用 CPU</button><button id="mix">外围模型用 <span data-site="igpu">UHD 770</span></button><span id="variant"></span>
 <button id="save">保存 / Save</button><button id="restore">恢复 / Restore</button><button class="run" id="refresh">刷新模型 / Discover</button></div>
 <small id="policy"></small>
 <div id="migration" role="status"></div>
@@ -244,7 +245,7 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <small>实测数量 ÷ 阶段秒数；输出 token 取自服务。↳ 子指标已包含在上级。— 不适用，N/A 未提供。GB = 10⁹ 字节。</small>
 <div class="scroll"><table><thead><tr><th>阶段 / Stage</th><th>模型或算法 · 精度<br>参数量 · 权重 GB</th><th>引擎 / Device</th><th>客户端 / Client ms</th><th>原生内部 / Internal ms</th><th>吞吐 / Rate</th></tr></thead><tbody></tbody></table></div></section>
 </div>
-<aside hidden><h2>实时负载 / P1 · 30 s</h2><small id="sampleClock">等待采样 / Waiting</small>
+<aside hidden><h2>实时负载 / <span data-site="name">P1</span> · 30 s</h2><small id="sampleClock">等待采样 / Waiting</small>
 <div id="plots"></div>
 <canvas id="band" aria-label="阶段时间轴"></canvas><span id="cursor"></span>
 <details><summary>频率与采样 / MHz · ms</summary><div id="freq"></div></details>
@@ -274,6 +275,7 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <div id="nodeError" role="alert"></div><div id="nodeResult" aria-live="polite"></div>
 <button id="panelStop" hidden>停止 / Stop</button><button id="panelCopy" hidden>复制到草稿并编辑 / Copy</button>
 </dialog>
+<script type="application/json" id="site">{{site}}</script>
 <script>const mode='{{mode}}',report={{report}},samples={{samples}};</script>
 <script src="/deployment.js"></script>
 <script src="/workbench.js"></script></html>
