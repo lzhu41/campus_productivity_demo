@@ -301,6 +301,20 @@ def rotate(log, path, limit):
     return path.open("a", encoding="utf-8")
 
 
+def pause_flag(samples):
+    """While this file exists, next to the sample file, nothing is collected."""
+    return Path(samples).with_suffix(".paused")
+
+
+def supervise(flag, stop, collect):
+    """Run `collect` whenever sampling is not paused; idle costs one file check a second."""
+    while not stop.is_set():
+        if flag.exists():
+            stop.wait(1)
+        else:
+            collect()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--interval", type=int, default=200)
@@ -315,12 +329,19 @@ def main():
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())
-    rows = queue.SimpleQueue()
-    jobs = [threading.Thread(target=dram, args=(rows, args.perf, args.interval, stop))]
     names = dict(gpu_devices())
-    jobs.extend(threading.Thread(target=gpu, args=(rows, n, stop, names.get(n, "")))
+    flag = pause_flag(args.output)
+    supervise(flag, stop, lambda: collect(args, names, flag, stop))
+
+
+def collect(args, names, flag, stop):
+    """Sample until the process is asked to stop or sampling is paused."""
+    done = threading.Event()  # ends this session's threads, and with them perf and xpu-smi
+    rows = queue.SimpleQueue()
+    jobs = [threading.Thread(target=dram, args=(rows, args.perf, args.interval, done))]
+    jobs.extend(threading.Thread(target=gpu, args=(rows, n, done, names.get(n, "")))
                 for n in (args.gpu or sorted(names) or [0]))
-    jobs.extend(threading.Thread(target=npu, args=(rows, device, stop)) for device in npu_devices()[:1])
+    jobs.extend(threading.Thread(target=npu, args=(rows, device, done)) for device in npu_devices()[:1])
     groups = topology()
     before = counters()
     prev = time.monotonic()
@@ -330,7 +351,7 @@ def main():
         for job in jobs:
             job.start()
         try:
-            while not stop.is_set():
+            while not stop.is_set() and not flag.exists():
                 target += args.interval / 1000
                 if stop.wait(max(0, target-time.monotonic())):
                     break
@@ -346,7 +367,7 @@ def main():
                 log.flush()
                 log = rotate(log, args.output, args.max_mb * 1024**2)
         finally:
-            stop.set()
+            done.set()
             for job in jobs:
                 job.join(timeout=6)
     finally:

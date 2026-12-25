@@ -35,6 +35,14 @@ async function post(path,data={}){
  if(!r.ok)throw Error(result.error||`请求失败 / HTTP ${r.status}`);
  return result;
 }
+let paused=false;
+// Someone else may pause or resume this machine; every page follows.
+function setPaused(value){
+ $('#autoRefresh').checked=!value;
+ if(value)$('#sampleClock').textContent='采集已暂停（对所有访问者）/ Paused';
+ if(value===paused)return;
+ paused=value;serviceView();if(!value)refreshServices();
+}
 let draftRoute={},panelKey=null,working=false;
 const steps={offline:{},online:{}};
 let services=[],serviceTime=null,operator=false,fresh=false,endpointId,revision=0,jobs=[];
@@ -395,7 +403,7 @@ function filterView(){
 function serviceView(){
  filterView();
  const n=k=>services.filter(s=>s.state===k).length;
- $('#serviceCounts').textContent=fresh?`${n('online')}/${services.length} 在线 · ${n('loading')} 加载中 · ${n('fault')} 故障 · ${clock(serviceTime)}`+($('#autoRefresh').checked?'':' · 自动刷新已关'):'状态不可用 / Stale';
+ $('#serviceCounts').textContent=fresh?`${n('online')}/${services.length} 在线 · ${n('loading')} 加载中 · ${n('fault')} 故障 · ${clock(serviceTime)}`+(paused?' · 监控已暂停':''):'状态不可用 / Stale';
  const root=$('#serviceList'),scroll=root.scrollTop;
  const query=$('#serviceSearch').value.trim().toLowerCase(),filter=$('#serviceFilter').value;
  if(endpointId==null)endpointId=services[0]?.id;
@@ -1018,11 +1026,13 @@ async function init(){
  };
  for(const id of ['index','files','wav','auth'])$('#'+id).onchange=syncSteps;
  $('#q').oninput=syncSteps;
- // Every status query costs the machine some CPU, so a measurement can switch the polling off.
- const auto=$('#autoRefresh');
- auto.checked=localStorage.getItem('autoRefresh')!=='off';
- auto.onchange=()=>{localStorage.setItem('autoRefresh',auto.checked?'on':'off');if(auto.checked)refreshServices();else serviceView()};
- refreshServices();setInterval(()=>{if(auto.checked)refreshServices()},10000);setInterval(syncSteps,1000);
+ // Sampling and status queries cost the machine CPU, so a measurement can pause both.
+ $('#autoRefresh').onchange=async e=>{
+  const pause=!e.target.checked;
+  try{setPaused((await post('sampling',{paused:pause})).paused)}
+  catch(err){e.target.checked=pause;error(err)}
+ };
+ refreshServices();setInterval(()=>{if(!paused)refreshServices()},10000);setInterval(syncSteps,1000);
  $('#refresh').onclick=async()=>{
   busy(true);$('#stop').disabled=true;$('#live').textContent='刷新 / Discovering';
   try{
@@ -1228,9 +1238,14 @@ function resources({now,points}){
  plots();
 }
 async function refresh(){
- try{const r=await fetch('/samples',{signal:AbortSignal.timeout(3500)});if(!r.ok)throw Error();resources(await r.json())}
+ try{
+  const r=await fetch('/samples',{signal:AbortSignal.timeout(3500)});if(!r.ok)throw Error();
+  const data=await r.json();setPaused(!!data.paused);
+  // The curves stay as they were while nothing is being collected.
+  if(!paused)resources(data);
+ }
  catch{resources({now:Date.now(),points:[]})}
- finally{setTimeout(refresh,1000)}
+ finally{setTimeout(refresh,paused?2000:1000)}
 }
 // The chosen length of the metrics download is remembered in this browser.
 const exportMinutes=$('#metricsExport input');

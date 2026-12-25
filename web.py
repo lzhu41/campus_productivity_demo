@@ -24,7 +24,7 @@ from catalog import Catalog
 from extra_models import KINDS
 from chain import exercise
 from deployment_config import defaults, plan, validate_settings
-from monitor import card_memory
+from monitor import card_memory, pause_flag
 from operator_access import allowed, local_request, operator_socket
 from readiness import ROUTE_KEYS, TTL, Services, modality
 from workbench import Workbench, profile, validate
@@ -177,15 +177,17 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.split("?")[0] == "/metrics.zip" and self.server.samples:
             return self.export_metrics()
         if self.path == "/samples" and self.server.samples:
+            now = time.time_ns()//1000000
+            if pause_flag(self.server.samples).exists():
+                return self.respond(200, now=now, points=[], paused=True)
             try:
                 with self.server.samples.open("rb") as f:
                     offset = max(0, f.seek(0, 2)-4_000_000)  # 30 s with 8 cards
                     f.seek(offset)
                     if offset:
                         f.readline()
-                    now = time.time_ns()//1000000
                     points = [json.loads(line) for line in f if line.endswith(b"\n")]
-                return self.send(200, json.dumps({"now": now, "points": [
+                return self.send(200, json.dumps({"now": now, "paused": False, "points": [
                     live_point(p) for p in points if now-30000 <= p["ts"] <= now]}).encode())
             except FileNotFoundError:
                 return self.send(503)
@@ -255,6 +257,14 @@ class Handler(BaseHTTPRequestHandler):
                                           if p["services"] is srv.services and p["until"] > time.monotonic()],
                                 options=catalog.options, inventory=catalog.inventory,
                                 profile=srv.profile, **session_view(desk, session))
+        if self.path == "/sampling":
+            # For the whole machine: a measurement wants no collector running, whoever is watching.
+            if self.headers.get("X-Campus-UI") != "1" or set(data) != {"paused"} or type(data["paused"]) is not bool:
+                return self.respond(403, error="仅允许工作台页面 / Workbench page only")
+            if srv.samples:
+                flag = pause_flag(srv.samples)
+                flag.touch() if data["paused"] else flag.unlink(missing_ok=True)
+            return self.respond(200, paused=data["paused"])
         if self.path == "/service":
             return self.service_action(session, data)
         if self.path == "/deployment":

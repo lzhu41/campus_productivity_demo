@@ -2,11 +2,13 @@ import csv
 import io
 import json
 import tempfile
+import threading
 import unittest
 import zipfile
 from pathlib import Path
 
 import metrics_export
+import monitor
 
 NOW = 1_800_000_000_000
 
@@ -45,6 +47,23 @@ class ExportTests(unittest.TestCase):
     def test_no_samples_still_gives_an_archive(self):
         self.write(self.path, [])
         self.assertEqual(sorted(self.read(5)), ["info.json", "raw.jsonl"])
+
+
+class PauseTests(unittest.TestCase):
+    def test_nothing_is_collected_while_the_flag_exists(self):
+        with tempfile.TemporaryDirectory() as folder:
+            flag = monitor.pause_flag(Path(folder)/"host.jsonl")
+            stop, sessions = threading.Event(), []
+
+            def collect():
+                sessions.append(flag.exists())
+                flag.touch()  # paused from the page during the first session
+
+            flag.touch()
+            threading.Timer(.2, flag.unlink).start()
+            threading.Timer(1.6, stop.set).start()
+            monitor.supervise(flag, stop, collect)
+            self.assertEqual(sessions, [False])
 
 
 if __name__ == "__main__":
