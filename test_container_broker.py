@@ -145,6 +145,7 @@ class BrokerTests(unittest.TestCase):
                              ["/dev/dri/renderD129", "/dev/dri/renderD130"])
             self.assertEqual(args[args.index("--tensor-parallel-size")+1], "2")
             self.assertNotIn("--data-parallel-size", args)
+            self.assertIn("--cap-add=SYS_PTRACE", args)
             self.assertFalse(self.call("apply", "B70/llm",
                                        settings=dict(settings, data_parallel_size=2))["ok"])
 
