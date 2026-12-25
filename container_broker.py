@@ -54,7 +54,7 @@ class Unit:
     name: str
 
 
-def units(prefix="case1", offset=0):
+def units(prefix="case1", offset=0, igpu_llm=False):
     """The deploy.sh layout. A different prefix and port offset isolate test containers."""
     result = {}
     for device, extra in (("CPU", 0), ("UHD770", 100)):
@@ -63,7 +63,10 @@ def units(prefix="case1", offset=0):
             result[f"{device}/{role}"] = Unit(device, role, port, folder, model,
                                              f"{prefix}-{role}-{port}")
     port = 39127 + offset
-    result["B70/llm"] = Unit("B70", "llm", port, LLM, LLM, f"{prefix}-b70-35-{port}")
+    if igpu_llm:  # A machine without the B70 serves the LLM with OVMS from models/uhd/llm.
+        result["UHD770/llm"] = Unit("UHD770", "llm", port, "llm", LLM, f"{prefix}-llm-{port}")
+    else:
+        result["B70/llm"] = Unit("B70", "llm", port, LLM, LLM, f"{prefix}-b70-35-{port}")
     return result
 
 
@@ -270,7 +273,7 @@ class Broker:
     def __init__(self, weights, allow_b70=False, prefix="case1", offset=0):
         self.root = weights.resolve(strict=True)
         self.allow_b70 = allow_b70
-        self.units = units(prefix, offset)
+        self.units = units(prefix, offset, (self.root/"uhd"/"llm"/"graph.pbtxt").is_file())
         self.mutation = threading.Lock()
         self.locks = {unit: threading.Lock() for unit in self.units.values()}
         self.start_ms = {}

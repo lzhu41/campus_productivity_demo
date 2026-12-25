@@ -78,7 +78,7 @@ class Service:
         try:
             if self.key == "answer":
                 path = u.path.removesuffix("/chat/completions") + "/models"
-                ready = await client.get(base+"/health")
+                ready = await client.get(base+("/v2/health/ready" if SITE["llm_local"] else "/health"))
             else:
                 path = u.path.removesuffix("/infer") if self.key in ("det", "rec") else "/v3/models"
                 ready = await client.get(base+"/v2/health/ready")
@@ -130,12 +130,19 @@ class Services:
             self.items[ident] = Service(ident, key, device, url.geturl(), model,
                                         tuple(catalog.options[key][device]["profile"]))
             if self.broker and key != "query_embedding" and not (key == "answer" and SITE["llm_remote"]):
-                self.managed[ident] = "B70/llm" if key == "answer" else f"{device}/{key}"
+                llm = "UHD770/llm" if SITE["llm_local"] else "B70/llm"
+                self.managed[ident] = llm if key == "answer" else f"{device}/{key}"
         for ident, (_, _, kind) in catalog.native.items():
             key = "doc" if kind == "embedding" else kind
             option = catalog.extra.get(ident) or catalog.options[key][ident]
             self.items[ident] = Service(ident, key, option["device"], "", option["profile"][0],
                                         tuple(option["profile"]))
+
+    def device(self, ident):
+        """The hardware a service's settings apply to; a local LLM occupies the B70 slot."""
+        if ident == "B70/vLLM" and SITE["llm_local"]:
+            return "UHD770"
+        return self.items[ident].device
 
     def rows(self, observations):
         return [self.public(ident, observations[ident]) for ident in self.items]
@@ -169,7 +176,9 @@ class Services:
                       else "非本工作台管理的服务 / Not managed here")
         if not native and item.key == "doc" and item.device in self.catalog.combined:
             result["roles"] = ["doc", "query_embedding"]
-        if item.device in ("CPU", "B70"):
+        if ident == "B70/vLLM" and SITE["llm_local"]:
+            result["name"] = "UHD770/OVMS/llm"
+        if self.device(ident) in ("CPU", "B70"):
             result.update(defaults=defaults(item.device), settings=info.get("affinity") if native else info.get("settings"),
                           cpus=info.get("cpus") or [], verified=bool(info.get("verified") and state == "online"))
             if item.device == "B70":

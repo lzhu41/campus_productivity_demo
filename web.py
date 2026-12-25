@@ -343,7 +343,8 @@ class Handler(BaseHTTPRequestHandler):
             services.lease((ident,))
             if action in ("start", "stop", "apply"):
                 try:
-                    settings = validate_settings(item.device, data.get("settings", defaults(item.device)))
+                    device = services.device(ident)
+                    settings = validate_settings(device, data.get("settings", defaults(device)))
                     if ident in services.managed:
                         if action == "start":
                             if asyncio.run(services.observe((ident,)))[ident][0] == "online":

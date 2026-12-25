@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from container_broker import units as broker_units
 from hub import Hub
 from monitor import rotate
 from provision import CONFIG, units, unit_file
@@ -37,6 +38,15 @@ class HubTests(unittest.TestCase):
         commands = units("/home/u/campus_demo")
         self.assertNotIn("--allow-b70", commands["campus-unified-broker"])
         self.assertIn("Restart=always", unit_file(commands["campus-unified"], "/home/u/campus_demo/app"))
+
+
+class LocalLlmTests(unittest.TestCase):
+    def test_a_local_llm_replaces_the_b70_unit(self):
+        self.assertIn("B70/llm", broker_units())
+        local = broker_units(igpu_llm=True)
+        self.assertNotIn("B70/llm", local)
+        unit = local["UHD770/llm"]
+        self.assertEqual((unit.device, unit.port, unit.folder), ("UHD770", 39127, "llm"))
 
 
 class RotationTests(unittest.TestCase):

@@ -4,7 +4,7 @@ from pathlib import Path
 
 
 SITE = dict(name="P1", cpu="Intel Core i7-13700", cpu_short="i7-13700", igpu="UHD 770",
-            third="B70", dgpu="Arc Pro B70", llm_remote=False, hub_port=None)
+            third="B70", dgpu="Arc Pro B70", llm_remote=False, llm_local=False, hub_port=None)
 
 
 def load(path):

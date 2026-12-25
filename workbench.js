@@ -11,7 +11,7 @@ const stageKey=k=>ocrRoles.includes(k)?'ocr':k;
 // Stand-alone services: added after the stage lists so they never appear in the flow.
 Object.assign(labels,{siglip:'图文编码 SigLIP',vl_embedding:'多模态向量 VL-Embedding',vl_rerank:'多模态重排 VL-Reranker'});
 const site=(()=>{
- const base={name:'P1',cpu:'Intel Core i7-13700',cpu_short:'i7-13700',igpu:'UHD 770',third:'B70',dgpu:'Arc Pro B70',llm_remote:false,hub_port:null};
+ const base={name:'P1',cpu:'Intel Core i7-13700',cpu_short:'i7-13700',igpu:'UHD 770',third:'B70',dgpu:'Arc Pro B70',llm_remote:false,llm_local:false,hub_port:null};
  try{return {...base,...JSON.parse($('#site').textContent)}}catch{return base}
 })();
 const val=x=>x??'N/A',error=e=>{
@@ -93,7 +93,7 @@ function topology(job){
  $('#resumeDraft').hidden=$('#draft').hidden;
  $('#copy').hidden=$('#draft').hidden;
  $('#live').textContent=job?`${states[job.status]} / ${job.status} · ${job.phase} ${dirty?'· 新配置待应用 / Pending':''}`:'待应用 / Pending';
- $('#topology').replaceChildren(...Object.entries({CPU:'CPU · '+site.cpu_short,UHD770:'iGPU · '+site.igpu,B70:'dGPU · '+site.dgpu}).map(([device,name])=>{
+ $('#topology').replaceChildren(...Object.entries({CPU:'CPU · '+site.cpu_short,UHD770:'iGPU · '+site.igpu,B70:(site.llm_local?'iGPU · ':'dGPU · ')+site.dgpu}).map(([device,name])=>{
   const box=el('div','','chip'),groups=new Map();box.append(el('h3',name));
   for(const [k,id] of Object.entries(frozen)){
    const choice=info.options[k][id],p=job?job.profile[k]:choice?.profile;
@@ -133,7 +133,7 @@ function preset(saved,hybrid=false){
 function routes(saved){
  $('#inventory').replaceChildren(...Object.entries(info.inventory).map(([name,state])=>el('div',`${name} · ${state}`)));
  $('#preset').textContent=`模型清单 / Inventory · ${Object.keys(info.inventory).length} · 展开查看状态与原因`;
- $('#policy').textContent=mode==='external'?'预设：外围模型 OVMS · 规划 / 检索词 / 回答共用 B70 大模型 · 工具 CPU':
+ $('#policy').textContent=mode==='external'?'预设：外围模型 OVMS · 规划 / 检索词 / 回答共用 '+(site.llm_local?site.igpu:'B70')+' 大模型 · 工具 CPU':
   '规则规划与回答 / Rules · 工具 CPU';
  $('#base').onclick=()=>preset();$('#mix').onclick=()=>preset(null,true);
  $('#save').onclick=()=>{
@@ -392,7 +392,7 @@ async function refreshServices(){
 }
 async function serviceAction(action){
  const s=selectedService();
- const restart=s.device==='B70'?'B70 大模型重新加载需要数分钟。':'';
+ const restart=s.device==='B70'?(site.llm_local?'大模型重新加载需要一些时间。':'B70 大模型重新加载需要数分钟。'):'';
  if(action==='stop'&&!window.confirm(`确认停止 ${s.model} · ${s.device}？\n所有正在使用它的人都会受影响。${restart}`))return;
  messages.set(s.id,{start:'启动中 / Starting…',warm:'预热中 / Warming…',stop:'停止中 / Stopping…'}[action]);
  busy(true);$('#stop').disabled=true;serviceView();

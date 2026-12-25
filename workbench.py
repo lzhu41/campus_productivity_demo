@@ -52,6 +52,10 @@ def profile(mode, config, weights=None):
     if SITE["llm_remote"]:
         llm = [config.get("llm", {}).get("model", "N/A"), "AWQ INT4 g32", "35B · A3B (nominal)", "—",
                "vLLM XPU (P1)", "P1 · Intel Arc Pro B70"]
+    if SITE["llm_local"]:
+        files = list(weights.glob("uhd/llm/*.bin")) if weights else []
+        llm = [config.get("llm", {}).get("model", "N/A"), "AWQ INT4", "35B · A3B (nominal)",
+               round(sum(p.stat().st_size for p in files)/1e9, 3), "OVMS 2026.5.0", "Intel "+SITE["igpu"]]
     ov = "OVMS 2026.5.0"
     result = dict(plan=llm if mode == "external" else rule, calendar=algorithm("JSON 日期过滤 / Date filter"),
                   recall=algorithm("二元组余弦 / Bigram cosine") if demo else algorithm("IndexFlatIP · FP32", "FAISS CPU"),

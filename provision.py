@@ -129,7 +129,24 @@ def copy_models(host, root):
            [*SSH, host, f"tar -C {base} --unlink-first -xf -"])
 
 
-def site_script(root, name, hub_port):
+def local_llm(host, root, source):
+    """True when the target serves the LLM itself; optionally set that up from an OpenVINO IR on it."""
+    folder = f"{root}/models/uhd/llm"
+    if source:
+        step("配置本机大模型")
+        # Hard links: the original folder stays untouched and no disk space is used.
+        run(host, f"""
+[[ -e {folder} ]] || cp -al {shlex.quote(source)} {folder}
+gid=$(stat -c %g /dev/dri/renderD128)
+[[ -f {folder}/graph.pbtxt ]] || docker run --rm --network none --user $(id -u):$(id -g) --device /dev/dri/renderD128 \\
+  --group-add $gid -v {folder}:/model {OVMS} --configure --model_path /model --task text_generation \\
+  --target_device GPU --pipeline_type VLM_CB --cache_size 6 --max_num_seqs 4 --enable_prefix_caching false
+""")
+    return run(host, f"test -f {folder}/graph.pbtxt && echo yes || true").strip() == "yes"
+
+
+def site_script(root, name, hub_port, local=False):
+    third, dgpu = ("LLM", "") if local else ("P1 B70", "P1 · Arc Pro B70")
     return f"""
 cd {root}/private
 {root}/.venv/bin/python - <<'PY'
@@ -141,8 +158,9 @@ cpu = clean(core.get_property("CPU", "FULL_DEVICE_NAME"))
 igpu = next(clean(core.get_property(d, "FULL_DEVICE_NAME")) for d in core.available_devices
             if d.startswith("GPU") and "INTEGRATED" in str(core.get_property(d, "DEVICE_TYPE")).upper())
 igpu = igpu.replace("Intel ", "")
-json.dump(dict(name={name!r}, cpu=cpu, cpu_short=cpu.replace("Intel Core ", ""), igpu=igpu, third="P1 B70",
-               dgpu="P1 · Arc Pro B70", llm_remote=True, hub_port={hub_port}), open("site.json", "w"), ensure_ascii=False)
+json.dump(dict(name={name!r}, cpu=cpu, cpu_short=cpu.replace("Intel Core ", ""), igpu=igpu, third={third!r},
+               dgpu={dgpu!r} or igpu, llm_remote={not local}, llm_local={local}, hub_port={hub_port}),
+          open("site.json", "w"), ensure_ascii=False)
 print(cpu, "/", igpu)
 PY
 """
@@ -191,7 +209,7 @@ op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 token = json.loads(op.open(urllib.request.Request(base+"session", b"{}", {"Content-Type": "application/json"}), timeout=60).read())["token"]
 def rows():
     return json.loads(op.open(base+"services", timeout=60).read())["services"]
-for row in [r for r in rows() if "/OVMS/" in r["id"] and r["managed"] and r["state"] == "stopped"]:
+for row in [r for r in rows() if ("/OVMS/" in r["id"] or r["id"] == "B70/vLLM") and r["managed"] and r["state"] == "stopped"]:
     body = json.dumps(dict(id=row["id"], action="start", confirm=True)).encode()
     headers = {"Content-Type": "application/json", "X-Workspace": token, "X-Campus-UI": "1"}
     try:
@@ -209,7 +227,7 @@ PY
 """
 
 
-def provision(host, ident, name, port, hub_port):
+def provision(host, ident, name, port, hub_port, llm_dir=None):
     step("检查目标机器")
     facts = check(host)
     root = f"{facts['HOME']}/{DEST}"
@@ -227,8 +245,9 @@ set -a; . /etc/environment; set +a
 [[ -x {root}/.venv/bin/python ]] || python3 -m venv {root}/.venv
 {root}/.venv/bin/pip install -q --no-cache-dir --timeout 90 {PACKAGES}
 """, timeout=1800)
+    local_model = local_llm(host, root, llm_dir)
     step("识别硬件")
-    print(run(host, site_script(root, name, hub_port)).strip(), flush=True)
+    print(run(host, site_script(root, name, hub_port, local_model)).strip(), flush=True)
     step("启动工作台服务")
     run(host, "loginctl enable-linger\n" + install(units(root), root+"/app"))
     step("建立访问隧道")
@@ -237,7 +256,13 @@ set -a; . /etc/environment; set +a
         f"campus-{ident}-llm": tunnel(f"-R 127.0.0.1:{LLM_PORT}:127.0.0.1:{LLM_PORT}", host),
         f"campus-{ident}-web": tunnel(f"-L {BIND}:{port}:127.0.0.1:48860", host),
     }
-    subprocess.run(["bash", "-c", "set -e\n"+install(local)], check=True, capture_output=True, timeout=60)
+    remove = ""
+    if local_model:
+        remote = f"campus-{ident}-llm"
+        local = {f"campus-{ident}-web": local[f"campus-{ident}-web"]}
+        remove = (f"export XDG_RUNTIME_DIR=/run/user/$(id -u)\nif [[ -f $HOME/.config/systemd/user/{remote}.service ]]; then\n"
+                  f"systemctl --user disable -q --now {remote}; rm $HOME/.config/systemd/user/{remote}.service\nfi\n")
+    subprocess.run(["bash", "-c", "set -e\n"+remove+install(local)], check=True, capture_output=True, timeout=60)
     step("启动模型容器")
     print(run(host, "sleep 5\n"+START, timeout=1800).strip(), flush=True)
     step(f"完成: http://cifa.sh.intel.com:{port}/")
@@ -250,9 +275,10 @@ if __name__ == "__main__":
     parser.add_argument("--name", required=True)
     parser.add_argument("--port", required=True, type=int)
     parser.add_argument("--hub-port", type=int, default=8850)
+    parser.add_argument("--llm-dir", help="OpenVINO LLM IR on the target; serve it there instead of using P1")
     args = parser.parse_args()
     try:
-        provision(args.host, args.id, args.name, args.port, args.hub_port)
+        provision(args.host, args.id, args.name, args.port, args.hub_port, args.llm_dir)
     except (Failed, subprocess.SubprocessError, OSError) as exc:
         print("失败: "+str(exc), flush=True)
         sys.exit(1)
