@@ -33,7 +33,15 @@ def topology():
         base = CPU / f"cpu{n}" / "topology"
         key = tuple((base / item).read_text().strip() for item in ("physical_package_id", "core_id"))
         groups.setdefault(key, []).append(n)
-    return [(types.get(ids[0], "?"), ids) for ids in groups.values()]
+    return low_power([(types.get(ids[0], "?"), ids) for ids in groups.values()])
+
+
+def low_power(groups, root=None):
+    """Core Ultra's low-power island: efficiency cores that have no L3 cache."""
+    shared = {ids[0]: ((root or CPU)/f"cpu{ids[0]}/cache/index3").exists() for _, ids in groups}
+    if not any(shared.values()):
+        return groups
+    return [("LPE" if kind == "E" and not shared[ids[0]] else kind, ids) for kind, ids in groups]
 
 
 def counters():
@@ -71,7 +79,7 @@ def cpu_sample(groups, old, now):
            (line.split(":", 1) for line in Path("/proc/meminfo").read_text().splitlines())}
     row = {"cores": cores, "ram_gb": round((mem["MemTotal"]-mem["MemAvailable"])*1024/1e9, 4),
            "ram_total_gb": round(mem["MemTotal"]*1024/1e9, 2)}
-    for kind in ("P", "E"):
+    for kind in ("P", "E", "LPE"):
         row[kind] = {k: average([c[k] for c in cores if c["kind"] == kind])
                      for k in ("percent", "mhz")}
     return row
@@ -207,7 +215,21 @@ def card_memory(devices=(0, 1, 2, 3)):
     return None
 
 
-def gpu(out, device, stop):
+def gpu_devices():
+    """Every GPU xpu-smi knows, as (id, name): one iGPU and up to eight cards."""
+    try:
+        raw = subprocess.check_output(["xpu-smi", "discovery", "-j"], timeout=20, stderr=subprocess.DEVNULL)
+        return discovered(json.loads(raw))
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError):
+        return []
+
+
+def discovered(data):
+    return [(int(item["device_id"]), str(item.get("device_name", "")).replace("Intel(R) ", "")
+             .replace("(TM)", "").removesuffix(" Graphics")) for item in data["device_list"]]
+
+
+def gpu(out, device, stop, name=""):
     last = None
     cycles = {}
     total = vram_total_gb(device)
@@ -224,7 +246,7 @@ def gpu(out, device, stop):
                     previous, cycles = cycles, engine_cycles(values["pci"])
                     values["percent"] = busy_percent(previous, cycles) if cycles else None
             else:
-                values["total_gb"] = total
+                values.update(total_gb=total, name=name)
         except (OSError, subprocess.SubprocessError, ValueError):
             values = dict(error="xpu-smi unavailable")
         now = time.monotonic()
@@ -291,7 +313,9 @@ def main():
     signal.signal(signal.SIGINT, lambda *_: stop.set())
     rows = queue.SimpleQueue()
     jobs = [threading.Thread(target=dram, args=(rows, args.perf, args.interval, stop))]
-    jobs.extend(threading.Thread(target=gpu, args=(rows, n, stop)) for n in (args.gpu or [0]))
+    names = dict(gpu_devices())
+    jobs.extend(threading.Thread(target=gpu, args=(rows, n, stop, names.get(n, "")))
+                for n in (args.gpu or sorted(names) or [0]))
     jobs.extend(threading.Thread(target=npu, args=(rows, device, stop)) for device in npu_devices()[:1])
     groups = topology()
     before = counters()

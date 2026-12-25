@@ -8,7 +8,7 @@ from catalog import Catalog
 from ir_worker import rank_pairs
 from probe import drive
 from web import live_point
-from monitor import average, busy_percent, npu_devices, npu_values, shared_gb
+from monitor import average, busy_percent, discovered, low_power, npu_devices, npu_values, shared_gb
 from ingest import InputError, decode_files
 from routing import freeze
 from services import Demo, record_usage
@@ -55,6 +55,19 @@ class DeskTests(unittest.IsolatedAsyncioTestCase):
             (device/"npu_busy_time_us").write_text("1500000\n")
             self.assertEqual(npu_values(device, before, 12.0)[0]["percent"], 25.0)
             self.assertEqual(npu_devices(Path(tmp)/"absent"), [])
+
+    def test_core_ultra_low_power_cores_are_those_without_l3(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for n in (0, 1):
+                (Path(tmp)/f"cpu{n}/cache/index3").mkdir(parents=True)
+            groups = [("P", [0]), ("E", [1]), ("E", [2])]
+            self.assertEqual([k for k, _ in low_power(groups, Path(tmp))], ["P", "E", "LPE"])
+            self.assertEqual(low_power(groups, Path(tmp)/"absent"), groups)
+
+    def test_every_card_is_discovered(self):
+        data = dict(device_list=[dict(device_id=n, device_name="Intel(R) Arc(TM) Pro B60 Graphics")
+                                 for n in range(8)])
+        self.assertEqual(discovered(data), [(n, "Arc Pro B60") for n in range(8)])
 
     def test_xe_busy_share_uses_the_busiest_engine(self):
         before = {("1", "ccs"): (0, 1000), ("2", "ccs"): (0, 1000), ("1", "bcs"): (0, 1000)}

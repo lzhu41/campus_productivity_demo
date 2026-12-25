@@ -32,10 +32,10 @@ def live_point(point):
     if point.get("source") != "cpu":
         return point
     result = point.copy()
-    for kind in ("P", "E"):
+    for kind in ("P", "E", "LPE"):
         values = [c["percent"] for c in point["cores"] if c["kind"] == kind]
         total = round(sum(values), 2) if values and None not in values else None
-        result[kind] = dict(point[kind], percent=total, capacity=len(values)*100)
+        result[kind] = dict(point.get(kind, {}), percent=total, capacity=len(values)*100)
     return result
 
 
@@ -158,7 +158,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/samples" and self.server.samples:
             try:
                 with self.server.samples.open("rb") as f:
-                    offset = max(0, f.seek(0, 2)-512000)
+                    offset = max(0, f.seek(0, 2)-4_000_000)  # 30 s with 8 cards
                     f.seek(offset)
                     if offset:
                         f.readline()

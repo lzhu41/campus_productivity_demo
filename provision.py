@@ -176,7 +176,7 @@ def units(root):
            f"--extra-root {root}/models_extra --operator-socket {root}/private/operator.sock "
            f"--broker-socket {root}/private/broker.sock")
     broker = f"{python} container_broker.py --socket {root}/private/broker.sock --weights {root}/models"
-    monitor = (f"/bin/sh -c 'exec {python} monitor.py --interval 200 --gpu 0 --output {root}/private/host.jsonl "
+    monitor = (f"/bin/sh -c 'exec {python} monitor.py --interval 200 --output {root}/private/host.jsonl "
                "--perf $(ls /usr/lib/linux-tools/$(uname -r)/perf /usr/bin/perf 2>/dev/null | head -1)'")
     return {"campus-unified-broker": broker, "campus-unified-monitor": monitor, "campus-unified": web}
 
