@@ -1142,7 +1142,7 @@ async function refresh(){
  finally{setTimeout(refresh,1000)}
 }
 // The chosen length of the metrics download is remembered in this browser.
-const exportMinutes=$('#export input');
+const exportMinutes=$('#metricsExport input');
 exportMinutes.value=localStorage.getItem('exportMinutes')||5;
 exportMinutes.onchange=()=>{if(exportMinutes.checkValidity())localStorage.setItem('exportMinutes',exportMinutes.value)};
 if(samples){$('aside').hidden=false;refresh()}

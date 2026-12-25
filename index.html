@@ -61,7 +61,7 @@ td:last-child,td:nth-last-child(2){text-align:right}td,th{border-color:var(--lin
 #flows h2{display:flex;justify-content:space-between;align-items:center;font-size:16px}#flows h2 small{font-weight:400}
 #runPanel{background:var(--tint);padding:10px;border-radius:8px;white-space:pre-line}progress{width:100%;accent-color:var(--accent)}
 aside details{margin-top:10px;border-top:1px solid #476074;padding-top:8px;white-space:pre-line}
-aside summary{color:#e6f2ff}aside h2{margin:0}#export{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:8px 0;font-size:13px}#export input{width:5em}#plots figure{margin:6px 0}#plots figcaption{display:flex;justify-content:space-between;align-items:baseline}
+aside summary{color:#e6f2ff}aside h2{margin:0}#metricsExport{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:8px 0;font-size:13px}#metricsExport input{width:5em}#plots figure{margin:6px 0}#plots figcaption{display:flex;justify-content:space-between;align-items:baseline}
 #plots strong{font-size:19px}#plots canvas{height:68px;display:block;background:transparent;cursor:crosshair}
 #cursor{display:block;min-height:24px;font-size:12px;color:#fff}#band{display:block;height:21px;background:transparent}
 @media(max-width:1200px){.chain{grid-template-columns:repeat(4,minmax(0,1fr))}.chain article:nth-child(4) svg{transform:rotate(90deg);left:calc(50% - 10px);top:calc(100% + 4px)}.chain article:nth-child(n+5){grid-row:2;grid-column:var(--reverse)}.chain article:nth-child(n+5) svg{transform:rotate(180deg);left:-20px}.task{grid-template-columns:1fr 1fr}.task .actions{grid-area:1/2;justify-self:end}}
@@ -278,7 +278,7 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <div class="scroll"><table><thead><tr><th>阶段 / Stage</th><th>模型或算法 · 精度<br>参数量 · 权重 GB</th><th>引擎 / Device</th><th>客户端 / Client ms</th><th>原生内部 / Internal ms</th><th>吞吐 / Rate</th></tr></thead><tbody></tbody></table></div></section>
 </div>
 <aside hidden><h2>实时负载 / <span data-site="name">P1</span> · 30 s</h2><small id="sampleClock">等待采样 / Waiting</small>
-<form id="export" action="/metrics.zip" method="get">下载指标 最近 <input type="number" name="minutes" min="1" max="120" step="1" value="5" required aria-label="分钟数 / Minutes"> 分钟 <button type="submit">下载 / Download</button></form>
+<form id="metricsExport" action="/metrics.zip" method="get">下载指标 最近 <input type="number" name="minutes" min="1" max="120" step="1" value="5" required aria-label="分钟数 / Minutes"> 分钟 <button type="submit">下载 / Download</button></form>
 <div id="plots"></div>
 <canvas id="band" aria-label="阶段时间轴"></canvas><span id="cursor"></span>
 <details><summary>频率与采样 / MHz · ms</summary><div id="freq"></div></details>
