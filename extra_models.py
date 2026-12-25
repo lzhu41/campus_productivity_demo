@@ -7,6 +7,7 @@ import wave
 from pathlib import Path
 
 from ingest import InputError
+import testdata
 
 
 # kind: (catalog folder, model name, precision, IR graphs relative to the folder)
@@ -82,7 +83,7 @@ def load(folder, target, kind):
                 if (clip.getframerate(), clip.getnchannels(), clip.getsampwidth()) != (16000, 1, 2):
                     raise ValueError("Expected 16 kHz mono PCM16")
                 audio = np.frombuffer(clip.readframes(clip.getnframes()), np.int16) / 32768
-            return str(pipeline.generate(audio.astype("float32").tolist(), max_new_tokens=64))
+            return str(pipeline.generate(audio.astype("float32").tolist(), max_new_tokens=440))
         return transcribe
     models = {g: core.compile_model(str(folder/g/"1"/"model.xml"), target) for g in MODELS[kind][3]}
     tokenizer = Tokenizer.from_file(str(folder/"tokenizer.json"))
@@ -150,44 +151,27 @@ def valid(kind, args):
             and all(isinstance(i, str) for i in args[1]))
 
 
-def picture():
-    """A synthetic picture; no user data is used for tests."""
-    import cv2
-    import numpy as np
-    image = np.full((224, 224, 3), 240, dtype="uint8")
-    cv2.rectangle(image, (30, 40), (190, 180), (60, 90, 200), -1)
-    cv2.circle(image, (112, 110), 40, (40, 180, 60), -1)
-    return base64.b64encode(cv2.imencode(".png", image)[1].tobytes()).decode()
-
-
-def tone():
-    """Two seconds of a synthetic tone as a base64 WAV."""
-    import numpy as np
-    wav = io.BytesIO()
-    with wave.open(wav, "wb") as clip:
-        clip.setparams((1, 2, 16000, 0, "NONE", "NONE"))
-        clip.writeframes((3000*np.sin(np.arange(32000)*2*np.pi*440/16000)).astype(np.int16).tobytes())
-    return base64.b64encode(wav.getvalue()).decode()
-
-
-def sample(kind):
-    """Arguments and a check of the reply for one synthetic request."""
+def sample(kind, data=None):
+    """Arguments and a check of the reply for one request made from a test input file."""
+    value = (data or testdata.load(kind))["value"]
     if kind == "whisper":
-        return (tone(),), lambda r: isinstance(r, str)
-    if kind == "vllm_embedding":
-        return ([QUERY],), lambda r: len(r) == 1 and len(r[0]) == 1024
-    if kind == "vllm_rerank":
-        return (QUERY, DOCS), lambda r: sorted(i for i, _ in r) == list(range(len(DOCS)))
-    if kind == "vl_embedding":
-        return ([QUERY],), lambda r: len(r) == 1 and len(r[0]) == 2048
-    if kind == "vl_rerank":
-        return (QUERY, DOCS), lambda r: sorted(i for i, _ in r) == list(range(len(DOCS)))
-    return ((["a blue square with a green circle"], [picture()]),
+        return (base64.b64encode(value).decode(),), lambda r: isinstance(r, str) and bool(r.strip())
+    if kind in ("vl_embedding", "vllm_embedding"):
+        size = 2048 if kind == "vl_embedding" else 1024
+        return (value,), lambda r: len(r) == len(value) and all(len(v) == size for v in r)
+    if kind in ("vl_rerank", "vllm_rerank"):
+        query, docs = value
+        return (query, docs), lambda r: sorted(i for i, _ in r) == list(range(len(docs)))
+    text, image = value
+    return (([text], [image]),
             lambda r: len(r["text"]) == len(r["image"]) == 1 and len(r["image"][0]) == 768)
 
 
-async def invoke(api, kind):
-    args, check = sample(kind)
+async def invoke(api, kind, data=None):
+    """One request; returns how many units of work it carried."""
+    args, check = sample(kind, data)
     if not check(await api.native[kind].infer(*args)):
         raise InputError("模型输出异常 / Unexpected output")
-    return len(DOCS) if kind in ("vl_rerank", "vllm_rerank") else 1
+    if kind in ("vl_rerank", "vllm_rerank"):
+        return len(args[1])
+    return len(args[0]) if kind in ("vl_embedding", "vllm_embedding") else 1

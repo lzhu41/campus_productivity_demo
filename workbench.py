@@ -18,6 +18,7 @@ from pathlib import Path
 from campus import Trace, ask, load, stage
 from ingest import InputError, decode_files, ingest
 import extra_models
+import testdata
 from probe import SPECS, measure
 from site_info import SITE
 
@@ -30,11 +31,7 @@ UNITS = dict(plan="output tokens", calendar="queries", terms="output tokens",
              chunk="chunks", doc="chunks", index="vectors", save="chunks", **extra_models.UNITS)
 
 
-# seconds of audio in the fixed probe clip, for the real-time factor
-AUDIO_S = dict(asr=2.7, whisper=2.0)
-
-
-def typed_metrics(key, measured, counts):
+def typed_metrics(key, measured, counts, audio_s=None):
     """Per-request figures that only some model types have."""
     def mean(values):
         return round(sum(values)/len(values), 3) if values else None
@@ -48,9 +45,9 @@ def typed_metrics(key, measured, counts):
                           if "ttft" in t and u.get("completion_tokens", 0) > 1]))
     else:
         result["items"] = counts[0] if counts else None
-        if key in AUDIO_S:
-            result["audio_s"] = AUDIO_S[key]
-            result["rtf"] = (round(result["mean_ms"]/1000/AUDIO_S[key], 4)
+        if audio_s:  # the length of the clip that was sent
+            result["audio_s"] = audio_s
+            result["rtf"] = (round(result["mean_ms"]/1000/audio_s, 4)
                              if result["mean_ms"] is not None else None)
     return result
 
@@ -59,7 +56,7 @@ def typed_metrics(key, measured, counts):
 RESULT_FIELDS = ("time", "status", "test", "model", "precision", "engine", "device", "choice", "settings",
                  "parallel", "duration_s", "ok", "failed", "p50_ms", "p95_ms", "rps", "rate", "rate_unit",
                  "ttft_ms", "tpot_ms", "rtf", "warm_ms", "mean_ms", "items", "min_ms", "p90_ms", "p99_ms", "max_ms",
-                 "internal_ms", "seconds", "tail_s", "spec", "params", "weight_gb", "role", "id", "problem")
+                 "internal_ms", "seconds", "tail_s", "input", "audio_s", "spec", "params", "weight_gb", "role", "id", "problem")
 
 
 def result_record(job, status):
@@ -88,7 +85,7 @@ def result_record(job, status):
     record.update(min_ms=times[0] if times else None, p90_ms=rank(90), p99_ms=rank(99),
                   max_ms=times[-1] if times else None,
                   internal_ms=round(sum(internal)/len(internal), 3) if internal else None,
-                  seconds=summary.get("seconds"), tail_s=summary.get("tail_s"), spec=options.get("spec"),
+                  seconds=summary.get("seconds"), tail_s=summary.get("tail_s"), spec=options.get("spec"), input=options.get("input"), audio_s=options.get("audio_s"),
                   params=meta[2], weight_gb=meta[3])
     return record
 
@@ -206,16 +203,19 @@ def validate(data, indexes, limit):
         raise InputError("无效任务 / Invalid job")
     kind = data.get("kind")
     if kind == "probe":
+        name = data.get("input")
+        if name is not None and (data.get("role") not in testdata.ROLES or name not in testdata.names(data["role"])):
+            raise InputError("测试输入不存在 / Unknown test input")
         if "mode" in data:
             n = data.get("parallel")
             seconds = data.get("duration_s", 60)
             if type(seconds) is not int or not 1 <= seconds <= 300:
                 raise InputError("测试时长须为 1–300 整秒 / Invalid duration")
-            if (set(data)-{"duration_s"} != {"kind", "role", "mode", "parallel"} or type(n) is not int
+            if (set(data)-{"duration_s", "input"} != {"kind", "role", "mode", "parallel"} or type(n) is not int
                     or n not in (1, 2, 3, 4) or n > limit or data["mode"] not in ("latency", "throughput")
                     or (data["mode"] == "latency" and n != 1)):
                 raise InputError("并发参数无效 / Invalid concurrency")
-        elif set(data) != {"kind", "role"}:
+        elif set(data)-{"input"} != {"kind", "role"}:
             raise InputError("无效测速参数 / Invalid probe options")
         if not isinstance(data.get("role"), str) or data["role"] not in SPECS:
             raise InputError("无效测速节点 / Invalid probe")
@@ -255,7 +255,7 @@ class Job:
     def __init__(self, data):
         self.id = secrets.token_hex(10)
         self.kind = data["kind"]
-        self.options = {k: data[k] for k in ("index", "parallel", "warm", "total", "sample", "role", "mode") if k in data}
+        self.options = {k: data[k] for k in ("index", "parallel", "warm", "total", "sample", "role", "mode", "input") if k in data}
         if self.kind == "probe" and "mode" in data:
             self.options["duration_s"] = data.get("duration_s", 60)
         self.reused = False
@@ -312,7 +312,7 @@ class Job:
                            tail_s=round(max(0, elapsed-self.options["duration_s"]), 3) if timed else None,
                            ttft=round(sum(t["ttft"] for t in measured)/len(measured), 2)
                            if measured and all("ttft" in t for t in measured) else None)
-            summary.update(typed_metrics(key, measured, counts))
+            summary.update(typed_metrics(key, measured, counts, self.options.get("audio_s")))
             if timed and not export:
                 rows = [r for r in rows if not r["finished"]] + for_metrics[-5:]
         for row in rows:

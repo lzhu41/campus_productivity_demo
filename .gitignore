@@ -18,6 +18,9 @@
 !/routing.py
 !/catalog.py
 !/probe.py
+!/testdata.py
+!/testdata/
+!/testdata/**
 !/readiness.py
 !/native_pool.py
 !/operator_access.py

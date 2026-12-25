@@ -3,6 +3,7 @@ import asyncio
 import time
 
 import extra_models
+import testdata
 from campus import Trace, stage
 from ingest import InputError
 
@@ -72,38 +73,50 @@ async def drive(job, request, clock=time.monotonic):
     job.phase = "停止 / Stopped" if job.cancel.is_set() else "测量结束 / Finished"
 
 
+def ocr_tensor(key, data):
+    """The PNG as the model takes it, prepared the way ocr.recognize does."""
+    import cv2
+    import numpy as np
+    image = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+    if image is None:
+        raise InputError("图像无法解码 / Bad image")
+    if key == "det":
+        frame = cv2.resize(image, (736, 960))
+        return ((frame / 255 - [0.485, 0.456, 0.406]) / [0.229, 0.224, 0.225]).astype("float32")
+    width = min(320, max(1, round(48 * image.shape[1] / image.shape[0])))
+    row = np.zeros((48, 320, 3), dtype="float32")
+    row[:, :width] = cv2.resize(image, (width, 48)) / 127.5 - 1
+    return row
+
+
 async def measure(job, api):
     import httpx
     key = job.options["role"]
-    job.options.update(spec=SPECS[key], warm=1)
+    data = testdata.load(key, job.options.get("input"))
+    value = data["value"]
+    job.options.update(spec=data["spec"], input=data["name"], warm=1)
+    if "audio_s" in data:
+        job.options["audio_s"] = data["audio_s"]
     if "mode" not in job.options:
         job.options.update(total=3, parallel=1)
     if key in ("det", "rec"):
-        import numpy as np
         from ocr import infer
-        shape = (960, 736, 3) if key == "det" else (48, 320, 3)
-        tensor = np.zeros(shape, dtype="float32")
-        tensor[::8, 10:240] = 1
-    if key == "asr":
-        if not getattr(api, "assets", None):
-            raise InputError("缺少合成音频 / No fixture")
-        audio = (api.assets/"synthetic.wav").read_bytes()
+        tensor = ocr_tensor(key, value)
     with httpx.Client(timeout=60, trust_env=False) as client:
         async def invoke(trace):
             with stage(trace, "total"), stage(trace, key):
                 if key in extra_models.KINDS:
-                    trace.counts[key] = await extra_models.invoke(api, key)
+                    trace.counts[key] = await extra_models.invoke(api, key, data)
                 elif key in ("doc", "query_embedding"):
-                    texts = DOCS[:8] if key == "doc" else [QUESTION]
-                    vectors = await api.embed("doc" if key == "doc" else "query", texts)
-                    if len(vectors) != len(texts) or not all(len(v) == 1024 for v in vectors):
+                    vectors = await api.embed("doc" if key == "doc" else "query", value)
+                    if len(vectors) != len(value) or not all(len(v) == 1024 for v in vectors):
                         raise InputError("向量维度错误 / Invalid vectors")
-                    trace.counts[key] = len(texts)
+                    trace.counts[key] = len(value)
                 elif key == "rerank":
-                    await api.rank(QUESTION, DOCS)
-                    trace.counts[key] = len(DOCS)
+                    await api.rank(*value)
+                    trace.counts[key] = len(value[1])
                 elif key == "asr":
-                    if not (await api.transcribe_bytes(audio, ".wav")).strip():
+                    if not (await api.transcribe_bytes(value, ".wav")).strip():
                         raise InputError("语音输出为空 / Empty ASR")
                     trace.counts[key] = 1
                 elif key in ("det", "rec"):
@@ -116,7 +129,8 @@ async def measure(job, api):
                 else:
                     instruction = {"plan": "只输出问题中的日期。", "terms": "只输出一个检索词。",
                                    "answer": "根据资料简答并标记[1]。"}[key]
-                    await api.chat(instruction, ms=trace, question=QUESTION, evidence={"1": DOCS[0]})
+                    await api.chat(instruction, ms=trace, question=value["question"],
+                                   evidence={"1": value["evidence"]})
 
         async def request(warm):
             trace = Trace()

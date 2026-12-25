@@ -198,6 +198,7 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 #results table{display:table;min-width:900px}#results thead{display:table-header-group}#results tbody{display:table-row-group}#results tr{display:table-row}
 #results th,#results td{display:table-cell;text-align:left;font-weight:400;border-bottom:1px solid var(--line);overflow-wrap:normal;vertical-align:top}#results th{font-weight:600;white-space:nowrap}
 #results td:before,#results td:after{content:none}
+#inputAudio{width:100%;max-width:420px;height:34px}#inputAudio[hidden]{display:none}#serviceInput{max-width:100%}
 #results tr[aria-expanded]{cursor:pointer}#results td[data-mark]:before{content:attr(data-mark) " ";color:var(--muted)}
 #results tr[hidden]{display:none}#results .resultDetail>td{background:var(--paper);white-space:normal}
 </style>
@@ -223,6 +224,8 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <div class="toolbar"><button id="serviceStart">启动 / Start</button><button id="serviceWarm">单服务预热 / Warmup</button><button id="serviceStop">停止 / Stop</button></div>
 <div class="toolbar"><label>角色 / Role <select id="serviceRole"></select></label><label>并发 N <select id="serviceN"></select></label>
 <label>时长 / s <input type="number" id="serviceDuration" required min="1" max="300" step="1" value="20"></label></div>
+<div class="toolbar"><label>测试输入 / Input <select id="serviceInput"></select></label> <a id="inputOpen" target="_blank" rel="noopener">查看文件</a></div>
+<audio id="inputAudio" controls preload="none" hidden></audio>
 <div class="toolbar"><button id="serviceQuick">快测 / Quick</button><button id="serviceLatency">延迟 / Latency ×1</button><button id="serviceThroughput">吞吐 / Throughput ×N</button></div>
 <small id="serviceHint"></small>
 <details id="testDoc"><summary>测试说明 / How the tests work</summary><div id="testDocBody"></div></details>

@@ -15,6 +15,8 @@ from operator_access import local_request
 from readiness import Service, Services
 from monitor import container_memory, process_memory
 from campus import Trace
+import testdata
+from ingest import InputError
 from web import Handler, same_instances
 from workbench import Job, load_results, results_csv
 from workbench import Workbench, profile
@@ -105,6 +107,23 @@ class ResultTests(unittest.TestCase):
             self.assertEqual(load_results(Path(root)/"absent"), [])
 
 
+class TestInputTests(unittest.TestCase):
+    def test_every_listed_file_loads_and_only_listed_names_are_accepted(self):
+        listing = testdata.listing()
+        for role, (_, default) in testdata.ROLES.items():
+            names = [f["name"] for f in listing[role]["files"]]
+            self.assertEqual(names, testdata.names(role), role)
+            self.assertIn(default, names, role)
+            for name in names:
+                self.assertTrue(testdata.load(role, name)["spec"].startswith(name))
+        self.assertEqual([f["name"] for f in listing["asr"]["files"]], ["zh_10s.wav", "zh_20s.wav", "zh_30s.wav"])
+        for name in ("zh_10s.wav", "zh_20s.wav", "zh_30s.wav"):
+            self.assertLess(abs(testdata.load("asr", name)["audio_s"]-int(name[3:5])), 3)
+        for bad in ("../README.md", "zh_10s.txt", "nope.wav"):
+            with self.assertRaises(InputError):
+                testdata.load("asr", bad)
+
+
 class HttpWorkflowTests(unittest.TestCase):
     def test_operator_origin(self):
         headers = Message()
@@ -158,6 +177,13 @@ class HttpWorkflowTests(unittest.TestCase):
                     self.assertEqual(json.loads(response.read())["rows"], [])
                 with opener.open(f"http://127.0.0.1:{srv.server_port}/results.csv", timeout=4) as response:
                     self.assertIn("campus-results-", response.headers["Content-Disposition"])
+                for path, status in (("asr/zh_10s.wav", 200), ("asr/%2e%2e%2fREADME.md", 404), ("asr/nope.wav", 404)):
+                    try:
+                        response = opener.open(f"http://127.0.0.1:{srv.server_port}/testdata/{path}", timeout=4)
+                    except HTTPError as exc:
+                        response = exc
+                    with response:
+                        self.assertEqual(response.status, status, path)
                 token = call("session")["token"]
                 srv.samples = Path(root)/"host.jsonl"
                 self.assertTrue(call("sampling", {"paused": True}, token)["paused"])

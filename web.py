@@ -19,6 +19,7 @@ from ingest import InputError
 import metrics_export
 import resources
 import site_info
+import testdata
 import vram
 from catalog import Catalog
 from extra_models import KINDS
@@ -159,6 +160,16 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/platform":
             host, port = self.server.server_address[:2]
             return self.respond(200, **resources.detect(), direct=resources.direct(host, port))
+        if self.path == "/testdata":
+            return self.respond(200, roles=testdata.listing())
+        if self.path.startswith("/testdata/"):
+            # only a file that a folder lists, so no path can climb out of testdata/
+            role, _, name = self.path.removeprefix("/testdata/").partition("/")
+            if role in testdata.ROLES and name in testdata.names(role):
+                folder = testdata.ROLES[role][0]
+                mime = {".wav": "audio/wav", ".png": "image/png"}.get(testdata.SUFFIX[folder], "text/plain")
+                return self.send(200, (testdata.ROOT/folder/name).read_bytes(), mime)
+            return self.send(404)
         if self.path == "/results":
             return self.respond(200, now=int(time.time()*1000), rows=load_results(self.server.desk.results, 200))
         if self.path == "/results.csv":
