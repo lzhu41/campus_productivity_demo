@@ -207,6 +207,8 @@ class Services:
                           cpus=info.get("cpus") or [], verified=bool(info.get("verified") and state == "online"))
             if item.device == "B70":
                 result["mtp_reason"] = MTP_REASON
+        if item.key in vllm_pooling.KINDS:  # fixed by the broker, not a setting of the page
+            result["memory_share"] = vllm_pooling.MODELS[item.key][2]
         warm = self.warms.get(ident)
         valid = bool(warm and warm["instance"] == instance and state == "online"
                      and warm["until"] > time.monotonic())

@@ -335,8 +335,8 @@ const testSpecs={
 testSpecs.siglip_int8=testSpecs.siglip;
 function testDocView(role){
  const root=$('#testDocBody');
- if(root.dataset.role===role)return;
- root.dataset.role=role;
+ if(root.dataset.shown===role)return;
+ root.dataset.shown=role;
  const list=items=>{const ul=el('ul');ul.append(...items.map(t=>el('li',t)));return ul};
  const spec=([name,input,batch,output,metrics])=>{
   const dl=el('dl');
@@ -746,6 +746,17 @@ function hardwareBlocks(){
  if((site.llm_remote||!cards.length&&!site.llm_local)&&on('B70').length)
   blocks.push({tag:site.llm_remote?'远程':'dGPU',name:site.dgpu,models:on('B70'),remote:site.llm_remote});
  return blocks;
+}
+// How a deployed model is provisioned: cores for a CPU service, share of the card for vLLM.
+function allocation(s){
+ if(s.device==='CPU'){
+  const c=s.settings,all=Object.values(detected.cores||{}).reduce((n,v)=>n+v,0);
+  if(!c)return '';
+  return c.mode==='split'?`核数 P ${count(c.p)} + E ${count(c.e)}`:c.mode==='total'?`核数 ${count(c.total)}`
+   :`核数 不限${all?` · 全部 ${count(all)} 核`:''}`;
+ }
+ const share=s.memory_share??(s.framework.includes('vLLM')?s.settings?.gpu_memory_utilization:null);
+ return share==null?'':`GPU_mem_util ${num(share*100)}%`;
 }
 function deployedView(){
  const root=$('#deployed');
