@@ -629,31 +629,29 @@ function machineItems(m){
 }
 // Which models each piece of hardware is running right now, from the same list as the table.
 let detected={};
-const roleColors={doc:'#38bdf8',query_embedding:'#38bdf8',vllm_embedding:'#38bdf8',vl_embedding:'#38bdf8',rerank:'#a78bfa',
- vllm_rerank:'#a78bfa',vl_rerank:'#a78bfa',asr:'#fbbf24',whisper:'#fbbf24',det:'#34d399',rec:'#2dd4bf',plan:'#f472b6'};
 function hardwareBlocks(){
  const gpus=detected.gpus||[],integrated=gpus.find(g=>g.integrated),cards=gpus.filter(g=>!g.integrated);
  const running=services.filter(s=>s.state!=='stopped');
  // A machine whose large model runs on the integrated GPU keeps it in the B70 column.
  const on=(...devices)=>running.filter(s=>devices.includes(s.device));
- const blocks=[{tag:'CPU',color:'#5eead4',name:detected.cpu||site.cpu_short,models:on('CPU')}];
- if(integrated||site.llm_local)blocks.push({tag:'iGPU',color:'#fcd34d',name:integrated?.name||site.igpu,
+ const blocks=[{tag:'CPU',name:detected.cpu||site.cpu_short,models:on('CPU')}];
+ if(integrated||site.llm_local)blocks.push({tag:'iGPU',name:integrated?.name||site.igpu,
   models:on('UHD770',...site.llm_local?['B70']:[])});
- if(detected.npu)blocks.push({tag:'NPU',color:'#c4b5fd',name:detected.npu,models:on('NPU')});
+ if(detected.npu)blocks.push({tag:'NPU',name:detected.npu,models:on('NPU')});
  // Services are pinned to one card; any further card is shown as idle.
  let index=0;
- for(const g of cards)for(let n=0;n<g.count;n++,index++)blocks.push({tag:'dGPU',color:'#f9a8d4',
+ for(const g of cards)for(let n=0;n<g.count;n++,index++)blocks.push({tag:'dGPU',
   name:cards.length>1||g.count>1?`${g.name} #${index+1}`:g.name,models:index||site.llm_local?[]:on('B70')});
- if(!cards.length&&!site.llm_local&&on('B70').length)blocks.push({tag:'dGPU',color:'#f9a8d4',name:site.dgpu,models:on('B70')});
+ if(!cards.length&&!site.llm_local&&on('B70').length)blocks.push({tag:'dGPU',name:site.dgpu,models:on('B70')});
  return blocks;
 }
 function deployedView(){
  const root=$('#deployed');
  root.replaceChildren(...hardwareBlocks().map(block=>{
-  const box=el('div','','hw'),head=el('header'),chips=el('div','','chips');box.style.setProperty('--hw',block.color);
+  const box=el('div','','hw'),head=el('header'),chips=el('div','','chips');
   head.append(el('b',block.tag),el('span',block.name),el('small',`${count(block.models.length)} 个模型`));
   for(const s of block.models){
-   const chip=el('button','','model');chip.dataset.state=s.state;chip.style.setProperty('--role',roleColors[s.roles[0]]||'#fb923c');
+   const chip=el('button','','model');chip.dataset.state=s.state;
    chip.setAttribute('aria-pressed',s.id===endpointId);
    chip.onclick=()=>{endpointId=s.id;serviceView()};
    chip.append(el('strong',s.model.replace('BAAI/','')),
