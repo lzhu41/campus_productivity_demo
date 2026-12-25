@@ -287,7 +287,7 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <details><summary>频率与采样 / MHz · ms</summary><div id="freq"></div></details>
 <details><summary>内存与 PCIe 带宽 / GB/s</summary><div id="numbers"></div></details>
 <details><summary>逐核负载与频率 / Cores · MHz</summary><div id="totals"></div><small>Σ 物理核合计 · 单核 100% · SMT 取平均</small><div id="cores"></div></details>
-<details><summary>不可用指标 / N/A</summary><small>内存带宽需要读取 IMC 计数器的权限（kernel.perf_event_paranoid ≤ 0），无权限时为 N/A。带宽图实线为读、虚线为写。GPU：驱动未提供部分带宽计数器。UHD 内存取驱动按进程记录的常驻量，只含本账号的进程。断流处不补零。</small></details></aside></main>
+<details><summary>不可用指标 / N/A</summary><small>内存带宽需要读取 IMC 计数器的权限（kernel.perf_event_paranoid ≤ 0），无权限时为 N/A。带宽图实线为读、虚线为写。GPU：驱动未提供部分带宽计数器。核显内存含在系统内存中，两者不能相加；取驱动按进程记录的已分配量，只含本账号的进程。断流处不补零。</small></details></aside></main>
 <dialog id="editor" aria-labelledby="editorTitle">
 <header><h2 id="editorTitle"></h2><button id="closeEditor" autofocus>关闭 / Esc</button></header>
 <div id="ocrRoles" hidden>

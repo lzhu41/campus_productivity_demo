@@ -1063,7 +1063,9 @@ const host=p=>p.source==='cpu',npu=p=>p.source==='npu';
 // One block per piece of hardware, each headed by the device it measures.
 const groups=Object.fromEntries([['cpu','CPU',site.cpu_short],['mem','系统内存',''],['igpu','核显',site.igpu],['npu','NPU',''],['dgpu','独显',site.dgpu]].map(([key,title,device])=>{
  const box=el('div','','hardware'),head=el('h3',title),body=el('div','','charts');
- box.dataset.hw=key;if(device&&device!==title)head.append(el('small',device));box.append(head,body);$('#plots').append(box);
+ box.dataset.hw=key;if(device&&device!==title)head.append(el('small',device));
+ if(key==='igpu')head.append(el('small',' · 内存含在系统内存中'));
+ box.append(head,body);$('#plots').append(box);
  return [key,{title,box,body}];
 }));
 const charts=[
