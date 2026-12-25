@@ -1,16 +1,22 @@
 """Inputs of the single-model tests: one folder per category under testdata/, chosen by file name.
 
-A file added to a folder shows up on the page; nothing else needs to change.
+A file added to a folder shows up on the page; nothing else needs to change. Files uploaded
+on the page are kept apart, outside the code, so that a release does not remove them.
 """
 import base64
 import io
 import json
 from pathlib import Path
+import re
 import wave
 
 from ingest import InputError
 
 ROOT = Path(__file__).with_name("testdata")
+UPLOADS = None  # <root>/private/testdata, set by the server
+MAX_UPLOADS = 30  # per folder
+# a plain file name: letters, digits, Chinese, space and ._-()
+NAME = re.compile(r"(?!\.)[\w\u4e00-\u9fff .()\-]{1,60}\.(wav|png|json)")
 # role -> (folder, file used when none is chosen)
 ROLES = {
     **{role: ("llm", "meeting_date.json") for role in ("plan", "terms", "answer")},
@@ -26,9 +32,74 @@ ROLES = {
 SUFFIX = dict(llm=".json", embedding=".json", rerank=".json", match=".json", asr=".wav", det=".png", rec=".png")
 
 
+def files(folder):
+    """{name: path} of a folder; a file of the repository wins over an upload of the same name."""
+    found = {}
+    for root in (UPLOADS, ROOT):
+        if root:
+            found.update((p.name, p) for p in (root/folder).glob("*"+SUFFIX[folder]) if p.is_file())
+    return found
+
+
 def names(role):
+    return sorted(files(ROLES[role][0]))
+
+
+def path(role, name):
+    """The file behind a listed name, or None."""
+    return files(ROLES[role][0]).get(name)
+
+
+def uploaded(role, name):
+    found = path(role, name)
+    return bool(found and UPLOADS and found.parent.parent == UPLOADS)
+
+
+def upload(role, name, data):
+    """Keep a file for a role, after reading it the way a test would. Returns the name to choose."""
+    if role not in ROLES or not UPLOADS:
+        raise InputError("不支持上传 / Upload unavailable")
     folder = ROLES[role][0]
-    return sorted(p.name for p in (ROOT/folder).glob("*"+SUFFIX[folder]) if p.is_file())
+    match = NAME.fullmatch(name)
+    picture = folder == "match" and match and match[1] == "png"  # a picture for the match model
+    if not match or "."+match[1] != SUFFIX[folder] and not picture:
+        raise InputError(f"文件名或类型不对，需要 {SUFFIX[folder]} / Wrong name or type")
+    target = UPLOADS/folder/name
+    if (ROOT/folder/name).exists() or target.exists():
+        raise InputError("同名文件已存在 / Name already used")
+    if len(files(folder)) - len(list((ROOT/folder).glob("*"+SUFFIX[folder]))) >= MAX_UPLOADS:
+        raise InputError("上传的文件已达上限，请先删除 / Upload limit")
+    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    target.write_bytes(data)
+    try:
+        if picture:  # the test is a picture with a caption: write the caption beside it
+            if data[:8] != b"\x89PNG\r\n\x1a\n" or len(data) > 4_000_000:
+                raise ValueError("not a PNG, or too large")
+            entry = target.with_suffix(".json")
+            if entry.exists() or (ROOT/folder/entry.name).exists():
+                raise ValueError("name used")
+            entry.write_text(json.dumps(dict(text="a blue square with a green circle", image=name)), "utf-8")
+            read(folder, entry)
+            return entry.name
+        read(folder, target)
+    except (OSError, ValueError, KeyError, TypeError, EOFError, wave.Error) as exc:
+        target.unlink(missing_ok=True)
+        raise InputError("文件内容不符合要求 / Unreadable or out of range") from exc
+    return name
+
+
+def remove(role, name):
+    """Only an upload can be removed."""
+    if role not in ROLES or not uploaded(role, name):
+        raise InputError("只能删除上传的文件 / Only uploads can be removed")
+    target = path(role, name)
+    if ROLES[role][0] == "match":
+        try:
+            picture = target.with_name(Path(json.loads(target.read_text("utf-8"))["image"]).name)
+            picture.unlink(missing_ok=True)
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    target.unlink()
 
 
 def texts(value, limit=32):
@@ -66,7 +137,9 @@ def read(folder, path):
         if not texts([value["query"]]) or not texts(value["documents"]):
             raise ValueError("query and 1-32 documents")
         return (value["query"], value["documents"]), f"{len(value['documents'])} 对", {}
-    image = path.with_name(Path(value["image"]).name).read_bytes()
+    picture = Path(value["image"]).name
+    beside = path.with_name(picture)
+    image = (beside if beside.is_file() else ROOT/folder/picture).read_bytes()
     if not texts([value["text"]]):
         raise ValueError("text and image")
     return (value["text"], base64.b64encode(image).decode()), "1 图 + 1 文", {}
@@ -79,7 +152,7 @@ def load(role, name=None):
     if name not in names(role):
         raise InputError("测试输入不存在 / Unknown test input")
     try:
-        value, detail, facts = read(folder, ROOT/folder/name)
+        value, detail, facts = read(folder, path(role, name))
     except (OSError, ValueError, KeyError, TypeError, EOFError, wave.Error) as exc:
         raise InputError(f"测试输入无法读取 / Bad test input: {name}") from exc
     return dict(name=name, value=value, spec=f"{name} · {detail}", **facts)
@@ -89,11 +162,11 @@ def listing():
     """What the page offers per role; a file that cannot be read is left out."""
     result = {}
     for role, (folder, default) in ROLES.items():
-        files = []
+        entries = []
         for name in names(role):
             try:
-                files.append(dict(name=name, detail=read(folder, ROOT/folder/name)[1]))
+                entries.append(dict(name=name, detail=read(folder, path(role, name))[1], uploaded=uploaded(role, name)))
             except (OSError, ValueError, KeyError, TypeError, EOFError, wave.Error):
                 continue
-        result[role] = dict(folder=folder, default=default, files=files)
+        result[role] = dict(folder=folder, default=default, files=entries)
     return result

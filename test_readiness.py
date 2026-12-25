@@ -1,3 +1,4 @@
+import base64
 import json
 from email.message import Message
 import tempfile
@@ -15,6 +16,7 @@ from operator_access import local_request
 from readiness import Service, Services
 from monitor import container_memory, process_memory
 from campus import Trace
+from unittest.mock import patch
 import testdata
 from ingest import InputError
 from web import Handler, same_instances
@@ -124,6 +126,28 @@ class TestInputTests(unittest.TestCase):
                 testdata.load("asr", bad)
 
 
+class UploadTests(unittest.TestCase):
+    def test_upload_is_validated_listed_and_removable(self):
+        clip = testdata.load("asr", "zh_10s.wav")["value"]
+        png = testdata.load("rec", "line_zh.png")["value"]
+        with tempfile.TemporaryDirectory() as root, patch.object(testdata, "UPLOADS", Path(root)):
+            self.assertEqual(testdata.upload("asr", "我的 录音.wav", clip), "我的 录音.wav")
+            self.assertIn("我的 录音.wav", testdata.names("whisper"))
+            self.assertTrue(testdata.load("asr", "我的 录音.wav")["audio_s"] > 10)
+            self.assertEqual(testdata.upload("siglip", "cat.png", png), "cat.json")
+            self.assertEqual(testdata.load("siglip", "cat.json")["value"][0], "a blue square with a green circle")
+            for role, name, data in (("asr", "zh_10s.wav", clip), ("asr", "../x.wav", clip), ("asr", "x.png", png),
+                                     ("asr", "bad.wav", b"RIFFnot audio"), ("rerank", "e.json", b'{"query": "q"}')):
+                with self.assertRaises(InputError, msg=name):
+                    testdata.upload(role, name, data)
+            self.assertFalse((Path(root)/"asr"/"bad.wav").exists())
+            with self.assertRaises(InputError):
+                testdata.remove("asr", "zh_10s.wav")
+            testdata.remove("asr", "我的 录音.wav")
+            testdata.remove("siglip", "cat.json")
+            self.assertEqual([p for p in Path(root).rglob("*") if p.is_file()], [])
+
+
 class HttpWorkflowTests(unittest.TestCase):
     def test_operator_origin(self):
         headers = Message()
@@ -185,6 +209,12 @@ class HttpWorkflowTests(unittest.TestCase):
                     with response:
                         self.assertEqual(response.status, status, path)
                 token = call("session")["token"]
+                sent = dict(role="rec", name="mine.png",
+                            data=base64.b64encode(testdata.load("rec")["value"]).decode())
+                with patch.object(testdata, "UPLOADS", Path(root)/"up"):
+                    self.assertEqual(call("upload", sent, token)["name"], "mine.png")
+                    self.assertEqual(call("upload", dict(role="rec", name="mine.png"), token)["removed"], "mine.png")
+                    call("upload", dict(role="rec", name="line_zh.png"), token, 400)
                 srv.samples = Path(root)/"host.jsonl"
                 self.assertTrue(call("sampling", {"paused": True}, token)["paused"])
                 self.assertTrue(srv.samples.with_suffix(".paused").exists())

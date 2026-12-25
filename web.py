@@ -1,5 +1,6 @@
 import argparse
 import asyncio
+import base64
 import json
 import logging
 import secrets
@@ -12,7 +13,7 @@ from copy import deepcopy
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from services import Demo, External, Extractive
 from ingest import InputError
@@ -165,10 +166,11 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.startswith("/testdata/"):
             # only a file that a folder lists, so no path can climb out of testdata/
             role, _, name = self.path.removeprefix("/testdata/").partition("/")
-            if role in testdata.ROLES and name in testdata.names(role):
+            name = unquote(name)
+            if role in testdata.ROLES and testdata.path(role, name):
                 folder = testdata.ROLES[role][0]
                 mime = {".wav": "audio/wav", ".png": "image/png"}.get(testdata.SUFFIX[folder], "text/plain")
-                return self.send(200, (testdata.ROOT/folder/name).read_bytes(), mime)
+                return self.send(200, testdata.path(role, name).read_bytes(), mime)
             return self.send(404)
         if self.path == "/results":
             return self.respond(200, now=int(time.time()*1000), rows=load_results(self.server.desk.results, 200))
@@ -274,6 +276,20 @@ class Handler(BaseHTTPRequestHandler):
                                           if p["services"] is srv.services and p["until"] > time.monotonic()],
                                 options=catalog.options, inventory=catalog.inventory,
                                 profile=srv.profile, **session_view(desk, session))
+        if self.path == "/upload":
+            # add or remove a test input; the same page-only rule as the monitoring switch
+            if self.headers.get("X-Campus-UI") != "1" or set(data) not in ({"role", "name", "data"}, {"role", "name"}):
+                return self.respond(403, error="仅允许工作台页面 / Workbench page only")
+            if not all(isinstance(value, str) for value in data.values()):
+                raise InputError("无效上传 / Invalid upload")
+            if "data" not in data:
+                testdata.remove(data["role"], data["name"])
+                return self.respond(200, removed=data["name"])
+            try:
+                content = base64.b64decode(data["data"], validate=True)
+            except ValueError:
+                raise InputError("无效上传 / Invalid upload") from None
+            return self.respond(200, name=testdata.upload(data["role"], data["name"], content))
         if self.path == "/sampling":
             # For the whole machine: a measurement wants no collector running, whoever is watching.
             if self.headers.get("X-Campus-UI") != "1" or set(data) != {"paused"} or type(data["paused"]) is not bool:
@@ -571,13 +587,13 @@ class Handler(BaseHTTPRequestHandler):
         if self.operator and not local_request(self.headers, True):
             return self.respond(403, error="仅允许同源 SSH 操作 / Local same-origin requests only")
         if self.path not in ("/session", "/service", "/deployment", "/preview", "/trial", "/prepare", "/start", "/poll",
-                             "/stop", "/refresh", "/export", "/sampling"):
+                             "/stop", "/refresh", "/export", "/sampling", "/upload"):
             return self.send(404)
         if self.headers.get_content_type() != "application/json":
             return self.send(415)
         try:
             size = int(self.headers.get("Content-Length", "0"))
-            if not 0 < size <= (7000000 if self.path == "/start" else 2048):
+            if not 0 < size <= {"/start": 7000000, "/upload": 5600000}.get(self.path, 2048):
                 return self.send(413)
             data = json.loads(self.rfile.read(size).decode("utf-8"))
             return self.work(data)
@@ -622,6 +638,7 @@ if __name__ == "__main__":
         server.mode = args.mode
         server.desk = Workbench(args.workspaces, args.max_concurrency)
         server.desk.results = args.workspaces.parent/"probe-results.jsonl"
+        testdata.UPLOADS = args.workspaces.parent/"testdata"
         server.report, server.samples = args.report, args.samples
         server.export_lock = threading.Lock()
         server.config = {} if args.mode == "demo" else tomllib.loads(args.config.read_text("utf-8-sig"))

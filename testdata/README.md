@@ -14,3 +14,7 @@
 | `match/` | 图文匹配 | `{"text": "...", "image": "同目录下的文件名"}` | `shapes.json` |
 
 音频和图片由 `make_media.ps1` 生成（Windows 中文语音 Huihui、微软雅黑）。
+
+页面上传的文件保存在各平台的 `private/testdata/<目录>/`，发版不会删除，不进 git；只能删除上传的文件。
+
+页面上传的文件保存在各平台的 `private/testdata/<目录>/`，发版不会删除，不进 git；只能删除上传的文件。

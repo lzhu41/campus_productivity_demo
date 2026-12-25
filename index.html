@@ -225,6 +225,8 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <div class="toolbar"><label>角色 / Role <select id="serviceRole"></select></label><label>并发 N <select id="serviceN"></select></label>
 <label>时长 / s <input type="number" id="serviceDuration" required min="1" max="300" step="1" value="20"></label></div>
 <div class="toolbar"><label>测试输入 / Input <select id="serviceInput"></select></label> <a id="inputOpen" target="_blank" rel="noopener">查看文件</a></div>
+<div class="toolbar"><button id="inputUpload" type="button">上传 / Upload</button><button id="inputDelete" type="button" hidden>删除所选</button><small id="inputHint"></small></div>
+<input type="file" id="inputFile" hidden>
 <audio id="inputAudio" controls preload="none" hidden></audio>
 <div class="toolbar"><button id="serviceQuick">快测 / Quick</button><button id="serviceLatency">延迟 / Latency ×1</button><button id="serviceThroughput">吞吐 / Throughput ×N</button></div>
 <small id="serviceHint"></small>

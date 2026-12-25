@@ -307,6 +307,68 @@ function inputView(){
  if(sound&&audio.getAttribute('src')!==url)audio.src=url;
  $('#inputOpen').hidden=!url;
  if(url)$('#inputOpen').href=url;
+ const kind=uploadKinds[entry?.folder];
+ $('#inputUpload').disabled=!kind;$('#inputFile').accept=kind?.accept||'';
+ $('#inputDelete').hidden=!files.find(f=>f.name===select.value)?.uploaded;
+ if($('#inputHint').dataset.folder!==entry?.folder){$('#inputHint').dataset.folder=entry?.folder||'';$('#inputHint').textContent=kind?.hint||''}
+}
+// What each folder takes. The browser converts to the one format the tests read.
+const textKind=(hint,build)=>({accept:'.json,.txt',hint,build});
+const uploadKinds={
+ asr:{accept:'audio/*',hint:'任意音频，自动转 16 kHz 单声道；最长 30 秒'},
+ det:{accept:'image/*',hint:'任意图片，自动转 PNG'},
+ rec:{accept:'image/*',hint:'单行文字图片，自动转 PNG'},
+ match:{accept:'image/*,.json',hint:'图片（文字用默认英文描述），或 JSON'},
+ llm:textKind('JSON，或 TXT：首行问题，其余为资料',l=>({question:l[0],evidence:l.slice(1).join('\n')})),
+ embedding:textKind('JSON，或 TXT：每行一条，最多 32 条',l=>({texts:l})),
+ rerank:textKind('JSON，或 TXT：首行问题，其余每行一个候选',l=>({query:l[0],documents:l.slice(1)}))
+};
+function wavFile(samples,rate){
+ const view=new DataView(new ArrayBuffer(44+samples.length*2));
+ const tag=(at,text)=>[...text].forEach((c,i)=>view.setUint8(at+i,c.charCodeAt(0)));
+ tag(0,'RIFF');view.setUint32(4,36+samples.length*2,true);tag(8,'WAVE');tag(12,'fmt ');
+ view.setUint32(16,16,true);view.setUint16(20,1,true);view.setUint16(22,1,true);view.setUint32(24,rate,true);
+ view.setUint32(28,rate*2,true);view.setUint16(32,2,true);view.setUint16(34,16,true);tag(36,'data');
+ view.setUint32(40,samples.length*2,true);
+ samples.forEach((v,i)=>view.setInt16(44+i*2,Math.round(Math.max(-1,Math.min(1,v))*32767),true));
+ return new Blob([view],{type:'audio/wav'});
+}
+async function toWav(file){
+ const context=new AudioContext();
+ let sound;
+ try{sound=await context.decodeAudioData(await file.arrayBuffer())}catch{throw Error('无法解码该音频 / Unreadable audio')}finally{context.close()}
+ if(sound.duration>30)throw Error(`音频 ${num(sound.duration)} 秒，超过 30 秒 / Too long`);
+ const offline=new OfflineAudioContext(1,Math.floor(sound.duration*16000),16000),source=offline.createBufferSource();
+ source.buffer=sound;source.connect(offline.destination);source.start();
+ return wavFile((await offline.startRendering()).getChannelData(0),16000);
+}
+async function toPng(file){
+ let image;
+ try{image=await createImageBitmap(file)}catch{throw Error('无法读取该图片 / Unreadable image')}
+ const scale=Math.min(1,1920/Math.max(image.width,image.height)),canvas=document.createElement('canvas');
+ canvas.width=Math.max(1,Math.round(image.width*scale));canvas.height=Math.max(1,Math.round(image.height*scale));
+ const context=canvas.getContext('2d');context.fillStyle='#fff';context.fillRect(0,0,canvas.width,canvas.height);
+ context.drawImage(image,0,0,canvas.width,canvas.height);
+ return new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+}
+async function converted(folder,file){
+ const stem=file.name.replace(/\.[^.]*$/,'').replace(/[^\w\u4e00-\u9fff .()-]+/g,'_').replace(/^\.+/,'').slice(0,50)||'upload';
+ if(folder==='asr')return [stem+'.wav',await toWav(file)];
+ if(folder==='det'||folder==='rec'||folder==='match'&&!/\.json$/i.test(file.name))return [stem+'.png',await toPng(file)];
+ if(/\.json$/i.test(file.name))return [stem+'.json',file];
+ const lines=(await file.text()).replace(/^\uFEFF/,'').split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+ return [stem+'.json',new Blob([JSON.stringify(uploadKinds[folder].build(lines),null,1)])];
+}
+async function changeInput(body){
+ const role=$('#serviceRole').value;
+ $('#inputHint').textContent='处理中…';
+ try{
+  const result=await post('upload',{role,...await body(testInputs[role].folder)});
+  if(result.name){chosenInput[role]=result.name;localStorage.setItem('testInput',JSON.stringify(chosenInput))}
+  await loadInputs();
+  $('#serviceInput').dataset.shown='';inputView();
+  $('#inputHint').textContent=result.name?`已上传 ${result.name}`:`已删除 ${result.removed}`;
+ }catch(e){$('#inputHint').textContent=e.message}
 }
 function endpointView(){
  const s=selectedService();
@@ -1145,6 +1207,18 @@ async function init(){
  $('#serviceDuration').oninput=endpointView; $('#serviceRole').onchange=e=>{testDocView(e.target.value);inputView()};
  $('#serviceInput').onchange=e=>{
   chosenInput[$('#serviceRole').value]=e.target.value;localStorage.setItem('testInput',JSON.stringify(chosenInput));inputView();
+ };
+ $('#inputUpload').onclick=()=>$('#inputFile').click();
+ $('#inputFile').onchange=e=>{
+  const file=e.target.files[0];e.target.value='';
+  if(file)changeInput(async folder=>{
+   const [name,blob]=await converted(folder,file);
+   return {name,data:await encoded(blob)};
+  });
+ };
+ $('#inputDelete').onclick=()=>{
+  const name=$('#serviceInput').value;
+  if(confirm(`删除上传的文件 ${name}？所有访问者都将看不到它。`))changeInput(async()=>({name}));
  };
  loadInputs();
  for(const action of ['Start','Stop','Warm'])$('#service'+action).onclick=()=>serviceAction(action.toLowerCase());
