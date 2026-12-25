@@ -433,7 +433,7 @@ function serviceView(){
    }
    text(row.firstChild.firstChild,first.model.replace('BAAI/',''));
    row.firstChild.style.setProperty('--model',modelColor(first.model));
-   text(row.firstChild.lastChild,`${first.precision.replace(' mixed IR','')} · ${first.framework.replace('OpenVINO ','').replace(/\.0$/,'')} · ${weightText(first)}`);
+   text(row.firstChild.lastChild,`${first.precision.replace(' mixed IR','')} · ${first.framework.replace('OpenVINO ','').replace(/\.0$/,'')} · ${paramText(first)} · ${weightText(first)}`);
    deviceColumns.forEach((device,i)=>{
     const cell=row.children[i+1],s=cells[device];
     if(!s){cell.replaceChildren();return}
@@ -767,6 +767,18 @@ function allocation(s){
  const share=s.memory_share??(s.framework.includes('vLLM')?s.settings?.gpu_memory_utilization:null);
  return share==null?'':`GPU_mem_util ${num(share*100)}%`;
 }
+// Parameters of what the service loads, counted from the model files (the same at every precision).
+// The 35B model is quantized into packed tensors, so it keeps its published figure.
+const parameterCounts={'bge-large-zh-v1.5':325522944,'bge-reranker-large':559891971,'bge-reranker-base':278044931,
+ 'whisper-large-v3-turbo':809e6,'PP-OCRv5 mobile det':1.19e6,'PP-OCRv5 mobile rec':4.15e6,
+ 'PP-OCRv5 server det':22e6,'PP-OCRv5 server rec':21.1e6,'SigLIP2-base-patch16-224':375e6,
+ 'Qwen3-VL-Embedding-2B':1.72e9,'Qwen3-VL-Reranker-2B':1.72e9,'Qwen3.6-35B-A3B-AWQ':35e9};
+function paramText(s){
+ const name=s.model.replace('BAAI/',''),n=parameterCounts[name];
+ if(!n)return '参数 N/A';
+ const note=name.startsWith('Qwen3.6')?'（激活 3B）':name.startsWith('Qwen3-VL')?'（文本部分）':'';
+ return `参数 ${n>=1e9?num(n/1e9)+'B':num(n/1e6)+'M'}${note}`;
+}
 // Weight files of a model, and what its running service holds. N/A rather than a guess.
 function weightText(s){
  const g=s.size_gb;
@@ -792,7 +804,7 @@ function deployedView(){
      +(s.state==='online'?'':` · ${serviceStates[s.state]}`)));
    const given=allocation(s);
    if(given)chip.append(el('small',given));
-   chip.append(el('small',weightText(s)));
+   chip.append(el('small',paramText(s)),el('small',weightText(s)));
    const held=memoryText(s);
    if(held)chip.append(el('small',held));
    chips.append(chip);
