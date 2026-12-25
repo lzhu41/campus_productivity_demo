@@ -139,8 +139,10 @@ class Services:
                                         tuple(option["profile"]))
 
     def device(self, ident):
-        """The hardware a service's settings apply to; a local LLM occupies the B70 slot."""
-        if ident == "B70/vLLM" and SITE["llm_local"]:
+        """The kind of settings a service takes; a local LLM occupies the B70 slot."""
+        # Only vLLM has B70 settings. A GPU graph, on either GPU, takes none.
+        if (ident == "B70/vLLM" and SITE["llm_local"]
+                or self.items[ident].device == "B70" and self.items[ident].key != "answer"):
             return "UHD770"
         return self.items[ident].device
 
@@ -179,7 +181,7 @@ class Services:
         if ident == "B70/vLLM" and SITE["llm_local"]:
             result["name"] = "UHD770/OVMS/llm"
         if self.device(ident) in ("CPU", "B70"):
-            result.update(defaults=defaults(item.device), settings=info.get("affinity") if native else info.get("settings"),
+            result.update(defaults=defaults(self.device(ident)), settings=info.get("affinity") if native else info.get("settings"),
                           cpus=info.get("cpus") or [], verified=bool(info.get("verified") and state == "online"))
             if item.device == "B70":
                 result["mtp_reason"] = MTP_REASON

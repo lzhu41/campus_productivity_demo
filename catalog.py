@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 import extra_models
 from ingest import InputError
 from site_info import SITE
-from routing import devices, endpoint, freeze
+from routing import SHIFT, devices, endpoint, freeze
 
 
 LLM = ("plan", "terms", "answer")
@@ -75,22 +75,42 @@ def hardware():
         # "UHD770" is the service key of the integrated GPU, whatever its model.
         if device.startswith("GPU") and "INTEGRATED" in str(core.get_property(device, "DEVICE_TYPE")).upper():
             targets["UHD770"] = device
+        elif (device.startswith("GPU") and card_present()
+              and "B70" in str(core.get_property(device, "FULL_DEVICE_NAME"))):
+            targets["B70"] = device
     return targets
+
+
+def card_present():
+    """Only the machine whose own B70 serves the large model offers it to small models."""
+    return not (SITE["llm_local"] or SITE["llm_remote"])
+
+
+def has_card():
+    try:
+        return "B70" in hardware()
+    except (ImportError, RuntimeError):
+        return False
+
+
+def device_label(device):
+    return dict(UHD770="Intel "+SITE["igpu"], B70="Intel Arc Pro B70").get(device, SITE["cpu"]+" CPU")
 
 
 class Catalog:
     def __init__(self, args, config, profile):
         self.args, self.config, self.profile = args, config, profile
-        self.remote = devices(args.mode, config, args.weights, args.uhd_port_offset)
+        self.remote = devices(args.mode, config, args.weights, args.uhd_port_offset,
+                              args.mode != "demo" and bool(args.uhd_port_offset) and has_card())
         self.options = {k: {} for k in self.remote}
         self.native = {}
         self.extra = {}
         self.combined = set()
         self.inventory = {}
         self.baseline = {k: v[0] for k, v in self.remote.items()}
-        for device in ("baseline", "UHD770"):
+        for device in ("baseline", *SHIFT):
             route = self.baseline if device == "baseline" else {
-                k: v[-1] for k, v in self.remote.items()}
+                k: device if device in v else v[0] for k, v in self.remote.items()}
             cfg = freeze(config, self.remote, route, args.uhd_port_offset)
             keys = [k for k, d in route.items() if device == "baseline" or d == device]
             models = [k for k in keys if k not in TOOLS and args.mode != "demo"
@@ -98,8 +118,8 @@ class Catalog:
             health = check(cfg, models) if models and args.weights else {}
             for k in keys:
                 meta = list(profile[k])
-                if route[k] == "UHD770":
-                    meta[-1] = "Intel "+SITE["igpu"]
+                if route[k] == device and device in SHIFT:
+                    meta[-1] = device_label(device)
                 down = "start" if getattr(args, "broker_socket", None) else "missing"
                 state = "ready" if health.get(k, True) else down
                 self.add(k, route[k], route[k], meta, state, k in models)
@@ -132,7 +152,7 @@ class Catalog:
         key = "query_embedding"
         for device in self.remote[key]:
             if device not in self.remote["doc"] or not interchangeable(
-                    root/"uhd" if device == "UHD770" else root, self.config):
+                    root/"uhd" if device in SHIFT else root, self.config):
                 continue
             self.combined.add(device)
             self.options[key][device] = self.options["doc"][device]
@@ -159,8 +179,7 @@ class Catalog:
                 ident = f"{kind}:{device}"
                 self.native[ident] = (folder, target, kind)
                 profile = [name, precision, "N/A", round(extra_models.size(folder, kind), 3),
-                           "OpenVINO Runtime "+runtime,
-                           "Intel "+SITE["igpu"] if device == "UHD770" else SITE["cpu"]+" CPU"]
+                           "OpenVINO Runtime "+runtime, device_label(device)]
                 self.extra[ident] = dict(key=kind, device=device, profile=profile)
             self.inventory[f"{name} · {precision}"] = "可启动 / On demand"
 
@@ -182,8 +201,7 @@ class Catalog:
                 meta = list(self.profile[key])
                 if label:
                     meta[:4] = [f"{label} {key}", "FP16", "N/A", round((folder/"model.bin").stat().st_size/1e9, 3)]
-                meta[4:] = ["OpenVINO Runtime "+runtime,
-                            "Intel "+SITE["igpu"] if device == "UHD770" else SITE["cpu"]+" CPU"]
+                meta[4:] = ["OpenVINO Runtime "+runtime, device_label(device)]
                 self.add(key, ident, device, meta, "start", True)
 
     def discover(self, root):
@@ -215,8 +233,7 @@ class Catalog:
                         if name.endswith("-base"):
                             meta[2] = "278,044,931"
                         meta[3:] = [(folder/"openvino_model.bin").stat().st_size/1e9,
-                                    "OpenVINO GenAI "+runtime,
-                                    "Intel "+SITE["igpu"] if device == "UHD770" else SITE["cpu"]+" CPU"]
+                                    "OpenVINO GenAI "+runtime, device_label(device)]
                         self.add(key, ident, device, meta, "start", True)
 
     def select(self, route, data):
@@ -238,6 +255,6 @@ class Catalog:
         if query in self.combined:
             # Query and document devices may differ. Never borrow the current doc route.
             target = urlsplit(self.config["doc"]["url"])
-            port = target.port + (self.args.uhd_port_offset if query == "UHD770" else 0)
+            port = target.port + (self.args.uhd_port_offset*SHIFT[query] if query in SHIFT else 0)
             cfg["query"]["url"] = target._replace(netloc=f"127.0.0.1:{port}").geturl()
         return cfg, meta

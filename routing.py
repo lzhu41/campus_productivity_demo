@@ -10,13 +10,17 @@ FIXED = {"plan": "B70", "terms": "B70", "answer": "B70",
          "calendar": "CPU", "index": "CPU", "recall": "CPU"}
 
 
+# Port blocks of the small models, in multiples of --uhd-port-offset.
+SHIFT = {"UHD770": 1, "B70": 2}
+
+
 def endpoint(cfg, key):
     if key in ("rec", "det"):
         return cfg["ocr"], key
     return cfg["query" if key == "query_embedding" else key], "url"
 
 
-def devices(mode, config, root, offset):
+def devices(mode, config, root, offset, card=False):
     choices = {k: [v if mode == "external" or v == "CPU" else "CPU"] for k, v in FIXED.items()}
     choices.update({key: ["CPU"] for key in ROLES})
     if not offset or mode == "demo":
@@ -37,6 +41,8 @@ def devices(mode, config, root, offset):
             matched = False
         if matched:
             choices[key].append("UHD770")
+            if card:  # The same GPU graphs serve the discrete card from another port.
+                choices[key].append("B70")
     return choices
 
 
@@ -47,8 +53,8 @@ def freeze(config, choices, route, offset):
     for key, device in route.items():
         if device not in choices[key]:
             raise ValueError("设备未部署 / Device unavailable")
-        if device == "UHD770":
+        if device in SHIFT:
             cfg, field = endpoint(frozen, key)
             url = urlsplit(cfg[field])
-            cfg[field] = url._replace(netloc=f"127.0.0.1:{url.port+offset}").geturl()
+            cfg[field] = url._replace(netloc=f"127.0.0.1:{url.port+offset*SHIFT[device]}").geturl()
     return frozen

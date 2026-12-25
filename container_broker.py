@@ -63,6 +63,10 @@ def units(prefix="case1", offset=0, igpu_llm=False):
             result[f"{device}/{role}"] = Unit(device, role, port, folder, model,
                                              f"{prefix}-{role}-{port}")
     port = 39127 + offset
+    if not igpu_llm:  # Small models may share the B70, on their own port block.
+        for role, (folder, model) in ROLES.items():
+            small = PORTS[role] + 200 + offset
+            result[f"B70/{role}"] = Unit("B70", role, small, folder, model, f"{prefix}-{role}-{small}")
     if igpu_llm:  # A machine without the B70 serves the LLM with OVMS from models/uhd/llm.
         result["UHD770/llm"] = Unit("UHD770", "llm", port, "llm", LLM, f"{prefix}-llm-{port}")
     else:
@@ -71,6 +75,15 @@ def units(prefix="case1", offset=0, igpu_llm=False):
 
 
 UNITS = units()
+
+
+def is_vllm(unit):
+    return unit.device == "B70" and unit.role == "llm"
+
+
+def kind(unit):
+    """Which settings a unit takes: vLLM arguments, CPU binding, or none for a GPU."""
+    return "B70" if is_vllm(unit) else "CPU" if unit.device == "CPU" else "UHD770"
 
 
 class Refused(Exception):
@@ -142,14 +155,19 @@ def render(device):
     return matches[0]
 
 
+def base_dir(root, unit):
+    """CPU graphs and the vLLM weights sit in the root; GPU graphs of small models in uhd."""
+    return (root if unit.device == "CPU" or is_vllm(unit) else root/"uhd")/unit.folder
+
+
 def model_dir(root, unit):
-    folder = (root/"uhd" if unit.device == "UHD770" else root)/unit.folder
+    folder = base_dir(root, unit)
     require(folder.resolve(strict=True) == folder and folder.is_dir()
             and not any(c in str(folder) for c in ',\"\r\n'), "Invalid model directory")
     files = list(folder.rglob("*"))
     require(all(not p.is_symlink() and (p.is_file() or p.is_dir()) for p in files),
             "Unsafe model tree")
-    if unit.device == "B70":
+    if is_vllm(unit):
         config = json.loads((folder/"config.json").read_text())
         q = config["quantization_config"]
         require(config["model_type"] == "qwen3_5_moe"
@@ -188,7 +206,7 @@ def cpulist(text):
 
 def command(unit, settings):
     """Container arguments after the image, identical to deploy.sh."""
-    if unit.device == "B70":
+    if is_vllm(unit):
         args = ["/model", "--served-model-name", LLM]
         for key in ("max_model_len", "max_num_seqs"):
             args += ["--"+key.replace("_", "-"), str(settings[key])]
@@ -202,7 +220,7 @@ def command(unit, settings):
 
 def launch_settings(unit, info):
     """Read the effective settings back from a running or exited container."""
-    if unit.device == "B70":
+    if is_vllm(unit):
         cmd = info["Config"]["Cmd"]
         value = lambda flag: cmd[cmd.index(flag)+1]
         return validate_settings("B70", dict(
@@ -226,7 +244,7 @@ def verify(info, cpus):
 
 
 def ready(unit):
-    llm = unit.device == "B70"
+    llm = is_vllm(unit)
     ocr = unit.role in ("det", "rec")
     path = "/v2/models/"+unit.model if ocr else ("/v1/models" if llm else "/v3/models")
     try:
@@ -254,7 +272,7 @@ def age(info):
     return (datetime.now(timezone.utc)-started).total_seconds()
 
 
-def gpu_free(node, own):
+def gpu_free(node, own, shared=()):
     """Refuse to start while another running container already maps this GPU."""
     ids = (docker("ps", "-q", "--no-trunc") or "").split()
     for cid in ids:
@@ -263,7 +281,7 @@ def gpu_free(node, own):
         if raw is None:
             continue
         name, devices = raw.split(" ", 1)
-        if name == "/"+own:
+        if name == "/"+own or name[1:] in shared:
             continue
         require(not any(d["PathOnHost"] == str(node) for d in json.loads(devices) or []),
                 "GPU in use by another container")
@@ -279,7 +297,7 @@ class Broker:
         self.start_ms = {}
 
     def folder(self, unit):
-        return (self.root/"uhd" if unit.device == "UHD770" else self.root)/unit.folder
+        return base_dir(self.root, unit)
 
     def matches(self, unit, info):
         try:
@@ -287,7 +305,7 @@ class Broker:
             mounts = [m for m in info["Mounts"] if m["Destination"] == "/model"]
             devices = [d["PathOnHost"] for d in host.get("Devices") or []]
             expected = [] if unit.device == "CPU" else [str(render(unit.device)[0])]
-            return (info["Image"] == (VLLM_ID if unit.device == "B70" else OVMS_ID)
+            return (info["Image"] == (VLLM_ID if is_vllm(unit) else OVMS_ID)
                     and info["Config"]["Cmd"] == command(unit, launch_settings(unit, info))
                     and host["PortBindings"] == {"8000/tcp": [{"HostIp": "127.0.0.1",
                                                               "HostPort": str(unit.port)}]}
@@ -299,7 +317,9 @@ class Broker:
     def startable(self, unit):
         if unit.device == "B70":
             require(self.allow_b70, "B70 disabled by operator")
-            gpu_free(render("B70")[0], unit.name)
+            if is_vllm(unit):  # Foreign users of the card still block it; our small models do not.
+                gpu_free(render("B70")[0], unit.name,
+                         {u.name for u in self.units.values() if u.device == "B70"})
         model_dir(self.root, unit)
 
     def prepare(self, unit, settings):
@@ -317,7 +337,7 @@ class Broker:
         else:
             node, gid, _ = render(unit.device)
             args += ["--device", str(node), "--group-add", str(gid)]
-        if unit.device == "B70":
+        if is_vllm(unit):
             args += ["--shm-size", "2g", "-e", "HOME=/tmp", "-e", "HF_HUB_OFFLINE=1",
                      "-e", "VLLM_NO_USAGE_STATS=1", VLLM]
         else:
@@ -437,7 +457,7 @@ class Broker:
                     and data["action"] in ("start", "stop", "apply") and data["confirm"] is True
                     and isinstance(data["id"], str) and data["id"] in self.units, "Invalid request")
             unit = self.units[data["id"]]
-            settings = validate_settings(unit.device, data["settings"])
+            settings = validate_settings(kind(unit), data["settings"])
             require(self.mutation.acquire(False), "Broker busy")
             try:
                 with self.locks[unit]:

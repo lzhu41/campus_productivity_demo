@@ -53,3 +53,5 @@
 !/provision.py
 !/hub.py
 !/test_hub.py
+!/vram.py
+!/test_vram.py

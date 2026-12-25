@@ -39,11 +39,11 @@ class BrokerTests(unittest.TestCase):
 
     def add(self, unit, settings=None, status="running", cid=None):
         """A container as deploy.sh or the broker leaves it."""
-        settings = defaults(unit.device) if settings is None else settings
+        settings = defaults(cb.kind(unit)) if settings is None else settings
         gpu = [] if unit.device == "CPU" else [dict(PathOnHost=str(cb.render(unit.device)[0]))]
         self.containers[unit.name] = dict(
             Name="/"+unit.name, Id=cid or f"{unit.port:064x}",
-            Image=cb.VLLM_ID if unit.device == "B70" else cb.OVMS_ID,
+            Image=cb.VLLM_ID if cb.is_vllm(unit) else cb.OVMS_ID,
             Config=dict(Cmd=cb.command(unit, settings), Labels={}),
             HostConfig=dict(CpusetCpus="", Devices=gpu,
                             PortBindings={"8000/tcp": [dict(HostIp="127.0.0.1", HostPort=str(unit.port))]}),
@@ -87,11 +87,16 @@ class BrokerTests(unittest.TestCase):
             del self.containers[name]
 
     def call(self, action="start", key="CPU/doc", **kwargs):
-        request = dict(action=action, id=key, confirm=True, settings=defaults(key.split("/")[0]))
+        device, role = key.split("/")
+        settings = defaults("UHD770" if device == "B70" and role != "llm" else device)
+        request = dict(action=action, id=key, confirm=True, settings=settings)
         return self.broker.request({**request, **kwargs})
 
     def test_layout_matches_deploy_script(self):
-        self.assertEqual(len(cb.UNITS), 11)
+        self.assertEqual(len(cb.UNITS), 16)
+        self.assertEqual(cb.UNITS["B70/doc"].name, "case1-doc-39321")
+        self.assertEqual(len({u.port for u in cb.UNITS.values()}), 16)
+        self.assertNotIn("B70/doc", cb.units(igpu_llm=True))
         self.assertEqual(cb.UNITS["CPU/doc"].name, "case1-doc-39121")
         self.assertEqual(cb.UNITS["UHD770/rec"].name, "case1-rec-39226")
         self.assertEqual(cb.UNITS["B70/llm"].name, "case1-b70-35-39127")
@@ -114,7 +119,20 @@ class BrokerTests(unittest.TestCase):
         self.assertEqual(items["B70/llm"]["settings"], defaults("B70"))
         self.assertTrue(self.call("stop", "B70/llm")["ok"])
         self.assertNotIn("case1-b70-35-39127", self.containers)
-        self.assertEqual(len(self.containers), 10)
+        self.assertEqual(len(self.containers), 15)
+
+    def test_small_models_share_the_card_with_the_large_model(self):
+        self.assertFalse(self.call(key="B70/doc")["ok"])  # The operator has not allowed the card.
+        self.broker.allow_b70 = True
+        self.assertTrue(self.call(key="B70/doc")["ok"])
+        args, = self.created
+        self.assertIn(cb.OVMS_IMAGE, args)
+        self.assertIn("/dev/dri/renderD129", args)
+        self.assertIn("type=bind,src="+str(self.broker.root/"uhd"/"embedding")+",dst=/model,readonly", args)
+        self.assertTrue(self.call(key="B70/llm")["ok"])
+        self.add(self.broker.units["B70/rerank"])
+        self.containers["case1-b70-35-39127"]["State"]["Status"] = "exited"
+        self.assertTrue(self.call(key="B70/llm")["ok"])
 
     def test_foreign_container_is_never_touched(self):
         unit = self.broker.units["CPU/doc"]

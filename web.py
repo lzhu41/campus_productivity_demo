@@ -16,10 +16,12 @@ from pathlib import Path
 from services import Demo, External, Extractive
 from ingest import InputError
 import site_info
+import vram
 from catalog import Catalog
 from extra_models import KINDS
 from chain import exercise
 from deployment_config import defaults, plan, validate_settings
+from monitor import card_memory
 from operator_access import local_request, operator_socket
 from readiness import ROUTE_KEYS, TTL, Services, modality
 from workbench import Workbench, profile, validate
@@ -54,7 +56,7 @@ def page_bytes(server):
     labels = {"demo": "演示模式", "extract": "OVMS 实测 · 规则摘录"}
     label = labels.get(server.mode)
     if label is None:
-        label = "真实推理 · " + server.config["llm"]["model"]
+        label = "Major Model · " + server.config["llm"]["model"]
     site = json.dumps(site_info.SITE).replace("<", "\\u003c")
     return (page.replace("{{label}}", escape(label)).replace("{{mode}}", server.mode)
             .replace("{{site}}", site).encode())
@@ -315,6 +317,21 @@ class Handler(BaseHTTPRequestHandler):
         desk.warm_times.append(now)
         session.warm_times.append(now)
 
+    def fits(self, services, ident, settings):
+        """Keep the large model and the small models within the B70's memory."""
+        item = services.items[ident]
+        if item.device != "B70":
+            return
+        running = asyncio.run(services.observe(tuple(services.items)))
+        if running[ident][0] in ("online", "loading"):
+            return
+        if item.key == "answer":
+            vram.large(settings["gpu_memory_utilization"], card_memory())
+            return
+        if running.get("B70/vLLM", ("",))[0] == "loading":
+            raise InputError("大模型正在加载，完成后再启动小模型 / Wait for the large model")
+        vram.small(item.key, card_memory())
+
     def service_action(self, session, data):
         srv = self.server
         if not isinstance(data.get("id"), str) or not isinstance(data.get("action"), str):
@@ -345,6 +362,8 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     device = services.device(ident)
                     settings = validate_settings(device, data.get("settings", defaults(device)))
+                    if action != "stop":
+                        self.fits(services, ident, settings)
                     if ident in services.managed:
                         if action == "start":
                             if asyncio.run(services.observe((ident,)))[ident][0] == "online":

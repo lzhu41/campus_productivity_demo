@@ -392,7 +392,7 @@ async function refreshServices(){
 }
 async function serviceAction(action){
  const s=selectedService();
- const restart=s.device==='B70'?(site.llm_local?'大模型重新加载需要一些时间。':'B70 大模型重新加载需要数分钟。'):'';
+ const restart=s.device==='B70'&&s.roles.includes('plan')?(site.llm_local?'大模型重新加载需要一些时间。':'B70 大模型重新加载需要数分钟。'):'';
  if(action==='stop'&&!window.confirm(`确认停止 ${s.model} · ${s.device}？\n所有正在使用它的人都会受影响。${restart}`))return;
  messages.set(s.id,{start:'启动中 / Starting…',warm:'预热中 / Warming…',stop:'停止中 / Stopping…'}[action]);
  busy(true);$('#stop').disabled=true;serviceView();

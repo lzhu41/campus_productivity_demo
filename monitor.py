@@ -191,6 +191,22 @@ def vram_total_gb(device):
     return round(size/1e9, 2) or None
 
 
+def card_memory(devices=(0, 1, 2, 3)):
+    """(used, total) GB of the discrete GPU, or None when it cannot be read."""
+    for device in devices:
+        try:
+            raw = subprocess.check_output(["xpu-smi", "stats", "-d", str(device), "-j"],
+                                          timeout=5, stderr=subprocess.DEVNULL)
+            values = gpu_values(json.loads(raw))
+        except (OSError, subprocess.SubprocessError, ValueError, AttributeError):
+            continue
+        if str(values.get("pci")).startswith("0000:00:") or values.get("gb") is None:
+            continue
+        total = vram_total_gb(device)
+        return (values["gb"], total) if total else None
+    return None
+
+
 def gpu(out, device, stop):
     last = None
     cycles = {}
