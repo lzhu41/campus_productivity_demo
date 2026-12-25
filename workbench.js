@@ -920,6 +920,7 @@ async function watch(id,source,newRun=false){
 }
 // Finished single-model tests, kept by the platform for every viewer.
 let results=[],resultSkew=0;
+const openResults=new Set();
 const testNames={quick:'快测',latency:'延迟',throughput:'吞吐'};
 function settingText(c){
  if(!c)return '';
@@ -940,6 +941,33 @@ async function loadResults(){
  select.value=models.includes(chosen)?chosen:'';
  resultTable();
 }
+// Everything kept about one test. Records written before a field existed show a dash.
+function resultDetail(r){
+ const grid=el('div','','kpis');
+ const item=(label,value,unit='')=>{
+  const card=el('div','');
+  card.append(el('small',label),el('strong',value==null||value===''?'—':(typeof value==='number'?num(value):value)+unit));
+  grid.append(card);
+ };
+ item('输入 / 每请求',r.spec);
+ item('参数量',paramText(r).replace('参数 ',''));
+ item('权重',typeof r.weight_gb==='number'?weightText({size_gb:r.weight_gb}).replace('权重 ',''):null);
+ item('并发',count(r.parallel));
+ item('设定时长',r.duration_s,' s');item('实际计时',r.seconds,' s');item('尾时',r.tail_s,' s');
+ item('预热',r.warm_ms,' ms');
+ item('最短',r.min_ms,' ms');item('平均',r.mean_ms,' ms');item('P50',r.p50_ms,' ms');item('P90',r.p90_ms,' ms');
+ item('P95',r.p95_ms,' ms');item('P99',r.p99_ms,' ms');item('最长',r.max_ms,' ms');
+ item('引擎内部平均',r.internal_ms,' ms');
+ item('每请求数量',r.items==null?null:count(r.items));
+ item('单条耗时',r.items>1&&r.mean_ms!=null?r.mean_ms/r.items:null,' ms');
+ item('配置',settingText(r.settings));
+ // what the summary text above does not already cover, under its launch-option name
+ const covered=['mode','cpus','p','e','total','gpu_memory_utilization','tensor_parallel_size','data_parallel_size'];
+ for(const [key,value] of Object.entries(r.settings||{}))if(!covered.includes(key))item(key,typeof value==='boolean'?String(value):value);
+ item('记录编号',r.id.slice(0,6));
+ if(r.problem)item('错误',r.problem);
+ return grid;
+}
 function resultTable(){
  const model=$('#resultModel').value,shown=results.filter(r=>!model||r.model===model);
  const value=v=>v==null?'—':num(v);
@@ -956,8 +984,20 @@ function resultTable(){
    `${count(r.ok)} / ${count(r.failed)}`,value(r.p50_ms),value(r.p95_ms),value(r.rps),
    r.rate==null?'—':`${num(r.rate)} ${r.rate_unit}/s`,extra.join(' · ')||'—'])row.append(el('td',cell));
   if(r.failed>0||r.status!=='done')row.className='issue';
-  return row;
- }));
+  const detail=el('tr',''),cell=el('td','');
+  cell.colSpan=11;detail.className='resultDetail';detail.append(cell);
+  const show=()=>{
+   const open=openResults.has(r.id);
+   detail.hidden=!open;row.setAttribute('aria-expanded',open);
+   row.firstChild.dataset.mark=open?'▾':'▸';
+   if(open&&!cell.childElementCount)cell.append(resultDetail(r));
+  };
+  row.tabIndex=0;row.title='点击查看详情';
+  row.onclick=()=>{openResults.has(r.id)?openResults.delete(r.id):openResults.add(r.id);show()};
+  row.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();row.onclick()}};
+  show();
+  return [row,detail];
+ }).flat());
  if(!shown.length){const row=el('tr'),cell=el('td','暂无记录 / No results yet');cell.colSpan=11;row.append(cell);$('#resultRows').append(row)}
 }
 function historyList(id){

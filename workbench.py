@@ -58,7 +58,8 @@ def typed_metrics(key, measured, counts):
 # One line per finished single-model test; the columns of the CSV, in order.
 RESULT_FIELDS = ("time", "status", "test", "model", "precision", "engine", "device", "choice", "settings",
                  "parallel", "duration_s", "ok", "failed", "p50_ms", "p95_ms", "rps", "rate", "rate_unit",
-                 "ttft_ms", "tpot_ms", "rtf", "warm_ms", "mean_ms", "items", "role", "id", "problem")
+                 "ttft_ms", "tpot_ms", "rtf", "warm_ms", "mean_ms", "items", "min_ms", "p90_ms", "p99_ms", "max_ms",
+                 "internal_ms", "seconds", "tail_s", "spec", "params", "weight_gb", "role", "id", "problem")
 
 
 def result_record(job, status):
@@ -80,6 +81,15 @@ def result_record(job, status):
                   ttft_ms=summary.get("ttft"), rate_unit=summary.get("unit"), model=meta[0], precision=meta[1],
                   engine=meta[4], device=meta[5], choice=job.route.get(role), settings=settings,
                   problem=job.problem or next((r.get("error") for r in job.rows if r.get("error")), None))
+    measured = [r for r in view["rows"] if not r["warm"] and r["ok"]]
+    times = sorted(r["ms"]["total"] for r in measured if "total" in r["ms"])
+    internal = [r["internal_ms"][role] for r in measured if role in r["internal_ms"]]
+    rank = lambda p: times[math.ceil(len(times)*p/100)-1] if times else None
+    record.update(min_ms=times[0] if times else None, p90_ms=rank(90), p99_ms=rank(99),
+                  max_ms=times[-1] if times else None,
+                  internal_ms=round(sum(internal)/len(internal), 3) if internal else None,
+                  seconds=summary.get("seconds"), tail_s=summary.get("tail_s"), spec=options.get("spec"),
+                  params=meta[2], weight_gb=meta[3])
     return record
 
 

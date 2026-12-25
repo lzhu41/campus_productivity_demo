@@ -14,6 +14,7 @@ from catalog import Catalog
 from operator_access import local_request
 from readiness import Service, Services
 from monitor import container_memory, process_memory
+from campus import Trace
 from web import Handler, same_instances
 from workbench import Job, load_results, results_csv
 from workbench import Workbench, profile
@@ -87,12 +88,17 @@ class ResultTests(unittest.TestCase):
                 job.profile = dict(rerank=["BAAI/bge-reranker-base", "INT8", "1", .28, "OVMS", "CPU"])
                 job.route = dict(rerank="CPU")
                 job.deployment = {"x": dict(settings=dict(mode="auto"), cpus=[])}
+                for ms in (30, 10, 20):
+                    trace = Trace(job.cancel)
+                    trace["total"] = trace["rerank"] = ms
+                    job.rows.append(dict(trace=trace, warm=False, finished=True, ok=True))
                 desk.keep(job, "done")
             desk.results.write_text(desk.results.read_text("utf-8")+"{cut short", "utf-8")
             rows = load_results(desk.results)
             self.assertEqual([r["parallel"] for r in rows], [4, 1])
             self.assertEqual((rows[0]["model"], rows[0]["test"], rows[0]["status"]),
                              ("BAAI/bge-reranker-base", "throughput", "done"))
+            self.assertEqual((rows[0]["min_ms"], rows[0]["p99_ms"], rows[0]["max_ms"]), (10, 30, 30))
             text = results_csv(rows).decode("utf-8-sig").splitlines()
             self.assertEqual(len(text), 3)
             self.assertIn("bge-reranker-base", text[1])
