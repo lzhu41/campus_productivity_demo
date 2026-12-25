@@ -178,7 +178,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/library":
             srv = self.server
             return self.respond(200, folders=library.folders(srv.datasets), datasets=str(srv.datasets),
-                                libraries=library.libraries(srv.libraries), job=srv.builder.view())
+                                libraries=library.libraries(srv.libraries), job=srv.builder.view(),
+                                runs=library.runs(srv.libraries.parent/"library-runs.jsonl"))
         if self.path == "/library/job":
             return self.respond(200, job=self.server.builder.view())
         if self.path.startswith("/library/thumb/"):
@@ -267,6 +268,10 @@ class Handler(BaseHTTPRequestHandler):
             raise InputError("无效请求 / Invalid request")
         incoming = self.headers.get("X-Workspace")
         token, session = desk.session(incoming, self.path == "/session")
+        if self.path in ("/session", "/refresh", "/preview", "/trial", "/prepare", "/start") \
+                and getattr(srv, "libraries", None):
+            with desk.lock:
+                library.publish(srv.libraries, session)
         if self.path in ("/session", "/refresh"):
             if self.path == "/refresh":
                 if data or not desk.slot.acquire(blocking=False):
@@ -565,6 +570,14 @@ class Handler(BaseHTTPRequestHandler):
         if action == "cancel":
             srv.builder.cancel.set()
             return self.respond(200, job=srv.builder.view())
+        if action == "clear":
+            if not desk.slot.acquire(blocking=False):
+                raise BlockingIOError
+            try:
+                removed = library.clear(srv.libraries)
+            finally:
+                desk.slot.release()
+            return self.respond(200, removed=removed)
         if action == "delete":
             if not desk.slot.acquire(blocking=False):
                 raise BlockingIOError
@@ -594,7 +607,11 @@ class Handler(BaseHTTPRequestHandler):
                 raise InputError("请先启动服务 / Start first: "+", ".join(offline))
             files, skipped = library.scan(srv.datasets, data.get("dirs"))
             signature = {key: " · ".join(metadata[key][:2]) for key in ids}
-            dirs = data["dirs"]
+            dirs, reuse = data["dirs"], data.get("reuse") is True
+            models = {key: " · ".join([*metadata[key][:2], metadata[key][-1]]) for key in ids}
+            models["doc_model"] = metadata["doc"][:2]
+            runs = srv.libraries.parent/"library-runs.jsonl"
+            srv.libraries.mkdir(parents=True, exist_ok=True)
             services.lease(tuple(instances))
 
             def work(progress, cancel):
@@ -606,7 +623,7 @@ class Handler(BaseHTTPRequestHandler):
                             raise InputError("服务退出或更换，建库中止 / A service changed")
 
                     return await target.build(files, skipped, dirs, signature, api, kind,
-                                              progress, cancel, healthy)
+                                              progress, cancel, healthy, reuse, models, runs)
                 return asyncio.run(office(srv.mode, config, operation))
 
             def finish():

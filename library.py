@@ -11,6 +11,7 @@ new or changed.
 import asyncio
 import base64
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -21,7 +22,7 @@ import time
 from datetime import date
 from pathlib import Path
 
-from campus import split_text
+from campus import Trace, matrix, split_text
 from ingest import InputError, poppler
 
 TYPES = {".txt": "text", ".md": "text", ".pdf": "pdf", ".png": "image", ".jpg": "image", ".jpeg": "image"}
@@ -31,6 +32,10 @@ MAX_FILES, MAX_BYTES, MAX_PAGES, MAX_CHUNKS = 5000, 50*1024**2, 500, 4000
 MIN_FIGURE, MAX_FIGURES = 100, 20  # pixels, per page; smaller pictures are logos and rules
 TOP_TEXT, TOP_IMAGES = 8, 12
 IMAGE_KINDS = ("siglip", "siglip_int8")
+WARMUP = "预热 warmup"
+# stage and the unit its count is in; ocr contains det and rec
+STAGES = (("warmup", "次"), ("parse", "文件"), ("ocr", "页图"), ("det", "次"), ("rec", "行"),
+          ("chunk", "块"), ("doc", "块"), ("image", "张"), ("save", "文件"))
 
 
 def walk(folder):
@@ -132,7 +137,7 @@ def query_picture(body):
     return base64.b64encode(encode(image, 448, 95)).decode()
 
 
-def read_text(image, work, config):
+def read_text(image, work, config, trace=None):
     """OCR of one picture; large ones are reduced first, the detector works at 960 anyway."""
     import cv2
     from ocr import recognize
@@ -141,7 +146,7 @@ def read_text(image, work, config):
         image = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
     path = work / "ocr.png"
     cv2.imwrite(str(path), image)
-    return recognize(path, config)
+    return recognize(path, config, trace)
 
 
 def figures(path, page, work):
@@ -162,16 +167,21 @@ def figures(path, page, work):
     return [found[n] for n in wanted[:MAX_FIGURES] if n in found]
 
 
-def extract(path, work, ocr_config, check, warn):
+def extract(path, work, ocr_config, check, warn, trace=None):
     """One file -> ([(page, text)], [(page, origin, picture as BGR array)])."""
     texts, pictures = [], []
+    trace = Trace() if trace is None else trace
 
     def recognise(page, image):
+        start = time.perf_counter()
         try:
-            text = read_text(image, work, ocr_config).strip()
+            text = read_text(image, work, ocr_config, trace).strip()
         except (ValueError, RuntimeError, OSError) as exc:
             warn(f"第 {page} 页 OCR 失败 / OCR failed: {exc}")
             return
+        finally:
+            trace["ocr"] = trace.get("ocr", 0)+(time.perf_counter()-start)*1000
+        trace.counts["ocr"] = trace.counts.get("ocr", 0)+1
         # a photo without writing still yields stray marks such as "T" or "-"
         text = "\n".join(line for line in text.splitlines() if sum(c.isalnum() for c in line) >= 2)
         if text:
@@ -249,23 +259,66 @@ class Library:
         complete = (self.path/"cache"/f"{ident}.npz").is_file()
         return entry if complete and entry["key"] == key and entry["signature"] == signature else None
 
-    async def build(self, files, skipped, dirs, signature, api, image_kind, progress, cancel, healthy):
-        """signature names the models; a change redoes every file. progress is a shared dict."""
+    async def build(self, files, skipped, dirs, signature, api, image_kind, progress, cancel, healthy,
+                    reuse=False, models=None, runs=None):
+        """signature names the models; a change redoes every file. progress is a shared dict.
+
+        Without reuse every file runs through the whole chain, which is what a performance
+        measurement wants. The stage times of a build are kept in the runs file.
+        """
         import numpy as np
         for sub in ("cache", "thumbs"):
             (self.path/sub).mkdir(parents=True, exist_ok=True)
         ocr_config = api.config.get("ocr", {})
         done, failed, today = {}, [], date.today().isoformat()
         progress.update(total=len(files), done=0, reused=0, chunks=0, images=0, failed=failed,
-                        skipped=skipped[:200], skipped_count=len(skipped), warnings=[])
+                        skipped=skipped[:200], skipped_count=len(skipped), warnings=[], stages=[])
+        trace, clock = Trace(), {}  # det/rec/ocr land in trace, the other stages in clock
+
+        def add(key, start, count):
+            row = clock.setdefault(key, [0, 0.0])
+            row[0] += count
+            row[1] += (time.perf_counter()-start)*1000
+
+        def table():
+            rows = []
+            for key, unit in STAGES:
+                if key in ("ocr", "det", "rec"):
+                    count, ms = trace.counts.get(key, 0), trace.get(key, 0)
+                else:
+                    count, ms = clock.get(key, (0, 0))
+                    if key == "parse":
+                        ms -= trace.get("ocr", 0)  # OCR happens inside extraction
+                if count:
+                    rows.append(dict(key=key, unit=unit, count=count, ms=round(max(ms, 0), 1)))
+            return rows
 
         def check():
             if cancel.is_set():
                 raise Stopped
 
+        async def warm(work):
+            """First calls are slower; keep them out of the stage times."""
+            start = time.perf_counter()
+            try:
+                await api.embed("doc", [WARMUP])
+                import cv2
+                import numpy as np
+                image = np.full((96, 320, 3), 255, np.uint8)
+                cv2.putText(image, "warmup 123", (12, 60), cv2.FONT_HERSHEY_SIMPLEX, 1.4, (0, 0, 0), 2)
+                await asyncio.to_thread(read_text, image, work, ocr_config)
+                await api.native[image_kind].infer([], [base64.b64encode(encode(image, 224)).decode()])
+            except Exception:
+                pass  # a broken service shows up, with its message, on the first file
+            add("warmup", start, 1)
+
         async def one(shown, path, ident, key, work):
             warnings = []
-            texts, pictures = await asyncio.to_thread(extract, path, work, ocr_config, check, warnings.append)
+            start = time.perf_counter()
+            texts, pictures = await asyncio.to_thread(extract, path, work, ocr_config, check,
+                                                      warnings.append, trace)
+            add("parse", start, 1)
+            start = time.perf_counter()
             chunks = []
             for page, text in texts:
                 for row in split_text(text, shown, "library", today):
@@ -273,18 +326,24 @@ class Library:
             if len(chunks) > MAX_CHUNKS:
                 warnings.append(f"仅保留前 {MAX_CHUNKS:,} 块 / Chunk limit")
                 del chunks[MAX_CHUNKS:]
+            add("chunk", start, len(chunks))
             if not chunks and not pictures:
                 raise InputError("没有可索引的内容 / Nothing to index")
             text_rows, image_rows, images = [], [], []
-            for start in range(0, len(chunks), 8):
+            for first in range(0, len(chunks), 8):
                 check()
-                text_rows += await api.embed("doc", [c["text"] for c in chunks[start:start+8]])
-            for start in range(0, len(pictures), 8):
+                batch = [c["text"] for c in chunks[first:first+8]]
+                start = time.perf_counter()
+                text_rows += await api.embed("doc", batch)
+                add("doc", start, len(batch))
+            for first in range(0, len(pictures), 8):
                 check()
-                batch = pictures[start:start+8]
+                batch = pictures[first:first+8]
                 data = [base64.b64encode(encode(image, 448, 95)).decode() for _, _, image in batch]
+                start = time.perf_counter()
                 image_rows += (await api.native[image_kind].infer([], data))["image"]
-                for offset, (page, origin, image) in enumerate(batch, start):
+                add("image", start, len(batch))
+                for offset, (page, origin, image) in enumerate(batch, first):
                     thumb = f"{ident}-{offset}"
                     (self.path/"thumbs"/f"{thumb}.jpg").write_bytes(encode(image, 240, 80))
                     images.append(dict(page=page, origin=origin, thumb=thumb))
@@ -294,42 +353,85 @@ class Library:
             self.write(self.path/"cache"/f"{ident}.json", json.dumps(entry, ensure_ascii=False).encode())
             return entry
 
-        status = "done"
-        with tempfile.TemporaryDirectory() as tmp:
-            try:
-                for shown, path in files.items():
-                    check()
-                    progress["current"] = shown
-                    ident = hashlib.sha1(shown.encode()).hexdigest()[:16]
-                    try:
-                        info = path.stat()
-                        key = [info.st_size, info.st_mtime_ns]
-                        entry = self.cached(ident, key, signature)
-                        if entry:
-                            progress["reused"] += 1
+        status, started = "failed", time.monotonic()
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                try:
+                    await warm(Path(tmp))
+                    started = time.monotonic()
+                    for shown, path in files.items():
+                        check()
+                        progress["current"] = shown
+                        ident = hashlib.sha1(shown.encode()).hexdigest()[:16]
+                        try:
+                            info = path.stat()
+                            key = [info.st_size, info.st_mtime_ns]
+                            entry = self.cached(ident, key, signature) if reuse else None
+                            if entry:
+                                progress["reused"] += 1
+                            else:
+                                entry = await one(shown, path, ident, key, Path(tmp))
+                        except Stopped:
+                            raise
+                        except Exception as exc:  # one bad file must not end the batch
+                            await healthy()  # but a service that went away must
+                            failed.append(dict(file=shown, reason=str(exc)[:200] or type(exc).__name__))
                         else:
-                            entry = await one(shown, path, ident, key, Path(tmp))
-                    except Stopped:
-                        raise
-                    except Exception as exc:  # one bad file must not end the batch
-                        await healthy()  # but a service that went away must
-                        failed.append(dict(file=shown, reason=str(exc)[:200] or type(exc).__name__))
-                    else:
-                        done[ident] = shown
-                        progress["chunks"] += len(entry["chunks"])
-                        progress["images"] += len(entry["images"])
-                        progress["warnings"] += [dict(file=shown, reason=w) for w in entry["warnings"]][:20]
-                        del progress["warnings"][200:]
-                    progress["done"] += 1
-            except Stopped:
-                status = "stopped"
-        manifest = dict(name=self.name, dirs=dirs, signature=signature, files=done, total=len(files),
-                        chunks=progress["chunks"], images=progress["images"], failed=failed[:200],
-                        skipped_count=len(skipped), complete=status == "done", updated=int(time.time()*1000))
-        self.write(self.path/"manifest.json", json.dumps(manifest, ensure_ascii=False).encode())
-        if status == "done":
-            self.prune(done)
-        return status
+                            done[ident] = shown
+                            progress["chunks"] += len(entry["chunks"])
+                            progress["images"] += len(entry["images"])
+                            progress["warnings"] += [dict(file=shown, reason=w) for w in entry["warnings"]][:20]
+                            del progress["warnings"][200:]
+                        progress["done"] += 1
+                        progress["stages"] = table()
+                    status = "done"
+                except Stopped:
+                    status = "stopped"
+            manifest = dict(name=self.name, dirs=dirs, signature=signature, files=done, total=len(files),
+                            chunks=progress["chunks"], images=progress["images"], failed=failed[:200],
+                            skipped_count=len(skipped), complete=status == "done",
+                            updated=int(time.time()*1000), doc_model=list((models or {}).get("doc_model", [])))
+            start = time.perf_counter()
+            self.index(done, api.model if hasattr(api, "model") else "", today)
+            self.write(self.path/"manifest.json", json.dumps(manifest, ensure_ascii=False).encode())
+            if status == "done":
+                self.prune(done)
+            add("save", start, len(done))
+            progress["stages"] = table()
+            return status
+        finally:
+            if runs:
+                record = dict(ts=int(time.time()*1000), name=self.name, dirs=dirs, status=status,
+                              files=progress["done"], total=len(files), failed=len(failed),
+                              skipped=len(skipped), reused=progress["reused"], chunks=progress["chunks"],
+                              images=progress["images"], seconds=round(time.monotonic()-started, 3),
+                              models={k: v for k, v in (models or {}).items() if k != "doc_model"},
+                              stages=table())
+                with runs.open("a", encoding="utf-8") as out:
+                    out.write(json.dumps(record, ensure_ascii=False)+"\n")
+
+    def index(self, done, model, today):
+        """The text index in the form the online chain reads (campus.load)."""
+        import numpy as np
+        docs, matrices = [], []
+        for ident, shown in done.items():
+            entry = json.loads((self.path/"cache"/f"{ident}.json").read_text("utf-8"))
+            if entry["chunks"]:
+                docs += [dict(row, source=shown, category="library", date=today) for row in entry["chunks"]]
+                with np.load(self.path/"cache"/f"{ident}.npz") as vectors:
+                    matrices.append(vectors["text"])
+        target = self.path/"index"
+        shutil.rmtree(target, ignore_errors=True)
+        if not docs or not importlib.util.find_spec("faiss"):
+            return
+        import faiss
+        data = matrix(np.concatenate(matrices))
+        flat = faiss.IndexFlatIP(data.shape[1])
+        flat.add(data)
+        target.mkdir()
+        faiss.write_index(flat, str(target/"text.faiss"))
+        state = dict(model=model, docs=docs, index="text.faiss")
+        self.write(target/"manifest.json", json.dumps(state, ensure_ascii=False).encode())
 
     def prune(self, keep):
         """Drop what belongs to files that left the folders."""
@@ -426,6 +528,53 @@ def delete(base, name):
     if not library.manifest():
         raise InputError("资料库不存在 / Library not found")
     shutil.rmtree(library.path)
+
+
+def clear(base):
+    """Remove every library; the folders it was built from and the run records stay."""
+    removed = 0
+    for path in list(base.iterdir()) if base.is_dir() else []:
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+            removed += 1
+    return removed
+
+
+def runs(path, limit=50):
+    """The latest builds, newest first."""
+    try:
+        lines = path.read_text("utf-8").splitlines()[-limit:]
+    except OSError:
+        return []
+    rows = []
+    for line in reversed(lines):
+        try:
+            rows.append(json.loads(line))
+        except ValueError:
+            continue
+    return rows
+
+
+def publish(base, session):
+    """Offer each library's text index to this browser session, next to its own indexes."""
+    wanted = {}
+    for path in sorted(base.iterdir()) if base.is_dir() else []:
+        try:
+            manifest = Library(base, path.name).manifest()
+        except InputError:
+            continue
+        if manifest and manifest.get("doc_model") and (path/"index"/"manifest.json").is_file():
+            ident = "lib-"+hashlib.sha1(f"{path.name}:{manifest['updated']}".encode()).hexdigest()[:16]
+            wanted[ident] = (path, manifest)
+    for ident, (path, manifest) in wanted.items():
+        if ident not in session.indexes:
+            shutil.copytree(path/"index", session.root/ident, dirs_exist_ok=True)
+            session.index_specs[ident] = tuple(manifest["doc_model"])
+            session.indexes[ident] = f"资料库 · {path.name} · {manifest['chunks']:,} 块"
+    for ident in [i for i in session.indexes if i.startswith("lib-") and i not in wanted]:
+        session.indexes.pop(ident)
+        session.index_specs.pop(ident, None)
+        shutil.rmtree(session.root/ident, ignore_errors=True)
 
 
 def thumbnail(base, name, ident):

@@ -269,7 +269,7 @@ function indexes(items,preferred){
  s.value=matches.some(([id])=>id===preferred)?preferred:previous;
  if(s.selectedIndex<0)s.selectedIndex=0;
  $('#noIndex').hidden=!!matches.length;
- $('#noIndex').textContent=Object.keys(items).length?'索引不匹配：请调整查询向量模型或重新建库 / Rebuild':'先预热离线链路并执行建库 / Build an index';
+ $('#noIndex').textContent=Object.keys(items).length?'索引不匹配：请调整查询向量模型或重新建库 / Rebuild':'先建库 / Build a library first';
  syncSteps();
 }
 const serviceStates={online:'在线',stopped:'已停止',fault:'故障',loading:'加载中'};
@@ -628,11 +628,11 @@ function syncSteps(){
   const expired=step.prepared&&step.until<=Date.now();
   if(expired){step.prepared=null;$('#'+side+'Prep').textContent='准备已过期 / Warm-up expired'}
   const lock=working?pending:current?'先返回草稿 / Resume draft':blocked;
-  const invalid=plan.kind==='build'&&plan.modality!=='sample'&&(!$('#auth').checked||!$('#files').files.length)?'选择文件并确认授权 / Confirm upload':
-   plan.modality==='audio'&&!$('#wav').files.length?'选择录音 / Select WAV':
+  const invalid=plan.modality==='audio'&&!$('#wav').files.length?'选择录音 / Select WAV':
    side==='online'&&plan.modality==='text'&&!$('#q').value.trim()?'输入问题 / Enter question':'';
   const next=lock||(!step.prepared?'执行前请点击链路预热 · 自动只读预检 / Warm up before running':invalid);
   for(const id of ['Preview','Trial','Warm'])gate(side+id,lock);
+  if(side==='offline'){text($('#offlineNext'),lock||(step.prepared?'链路正常，可在下方建库 / Chain OK':''));continue}
   gate(side+'Run',next);
   text($('#'+side+'Next'),next||`已就绪，请执行 / Run · ${Math.ceil((step.until-Date.now())/1000)} s`);
  }
@@ -770,7 +770,7 @@ function details(list,row){
 function busy(active){
  working=active;
  for(const b of document.querySelectorAll('.run,#history'))b.disabled=active;
- for(const id of ['historyKind','offlineKind','onlineKind','onlineMode','index','files','wav','auth','q','parallel','total','draft','resumeDraft','copy']){
+ for(const id of ['historyKind','offlineKind','onlineKind','onlineMode','index','wav','q','parallel','total','draft','resumeDraft','copy']){
   $('#'+id).disabled=active;
  }
  gate('stop',active?'':'无运行任务 / No active job');
@@ -1118,7 +1118,7 @@ async function start(kind,role,timed=false,probe){
    if($('#serviceInput').value)data.input=$('#serviceInput').value;
   }
   if(kind!=='probe'){
-   const side=['sample','build'].includes(kind)?'offline':'online',step=steps[side];
+   const step=steps.online;
    if(!step.prepared||step.until<=Date.now())throw Error('准备已失效 / Prepare again');
    data.prepared=step.prepared;
   }
@@ -1130,26 +1130,19 @@ async function start(kind,role,timed=false,probe){
    data.parallel=data.mode==='latency'?1:probe?.n??+$('#workers').value;
   }
   if(kind==='probe')data.role=role;
-  else if(kind==='sample'){data.kind='build';data.sample=true}
-  else if(kind!=='build'){
+  else{
    const bench=kind==='bench',audio=$('#onlineMode').value==='audio',wav=audio&&$('#wav').files[0];
    if(audio&&!wav)throw Error('请选择录音 / Select WAV');
    Object.assign(data,{question:audio?'语音提问 / Audio':$('#q').value,index:$('#index').value,total:bench?+$('#total').value:1,
     parallel:bench?+$('#parallel').value:1,warm:0});
    if(wav){if(wav.size>1000000)throw Error('WAV 过大');data.wav=await encoded(wav)}
   }
-  if(kind==='build'){
-   const files=[...$('#files').files];
-   if(!$('#auth').checked||!files.length||files.length>4||files.reduce((a,f)=>a+f.size,0)>4194304)throw Error('请确认授权、文件数和大小');
-   if(files.some(f=>!/\.(txt|md)$/i.test(f.name))!==($('#offlineKind').value==='ocr'))throw Error('文件与预热类型不一致 / Check file type');
-   data.authorized=true;data.files=await Promise.all(files.map(async f=>({name:f.name,data:await encoded(f)})));
-  }
   const {id}=await post('start',data);
   if(kind!=='probe')$('#overview').scrollIntoView();
   await watch(id,probe?.s,true);
  }catch(e){
   if(probe)messages.set(probe.s.id,e.message);
-  if(e.message.includes('Prepare again'))steps[kind==='build'||kind==='sample'?'offline':'online'].prepared=null;
+  if(e.message.includes('Prepare again'))steps.online.prepared=null;
   busy(false);error(e)
  }
 }
@@ -1232,9 +1225,8 @@ async function init(){
   $('#'+side+'Trial').onclick=()=>prepare(side,'trial');
   $('#'+side+'Warm').onclick=()=>prepare(side,'prepare');
  }
- $('#offlineRun').onclick=()=>start($('#offlineKind').value==='sample'?'sample':'build');
  $('#onlineRun').onclick=()=>start($('#onlineKind').value);
- $('#offlineKind').onchange=()=>{$('#uploadOptions').hidden=$('#offlineKind').value==='sample';syncSteps()};
+ $('#offlineKind').onchange=syncSteps;
  $('#onlineKind').onchange=()=>{
   const bench=$('#onlineKind').value==='bench';$('#benchOptions').hidden=!bench;
   $('#onlineRun').textContent=bench?'执行基准 / Bench':'执行问答 / Ask';syncSteps();
@@ -1242,7 +1234,7 @@ async function init(){
  $('#onlineMode').onchange=()=>{
   $('#audioOptions').hidden=$('#onlineMode').value==='text';$('#q').hidden=!$('#audioOptions').hidden;syncSteps();
  };
- for(const id of ['index','files','wav','auth'])$('#'+id).onchange=syncSteps;
+ for(const id of ['index','wav'])$('#'+id).onchange=syncSteps;
  $('#q').oninput=syncSteps;
  // Sampling and status queries cost the machine CPU, so a measurement can pause both.
  $('#autoRefresh').onchange=async e=>{

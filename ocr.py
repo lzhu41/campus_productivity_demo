@@ -1,6 +1,7 @@
 """PP-OCRv5 single-page, horizontal text via OVMS KServe binary HTTP."""
 import json
 import time
+from functools import lru_cache
 from pathlib import Path
 
 import cv2
@@ -29,6 +30,12 @@ def infer(client, url, image, headers=None, trace=None, key=None):
     return np.frombuffer(response.content[n:], dtype="<f4").reshape(out["shape"])
 
 
+@lru_cache(maxsize=4)
+def characters(path, mtime_ns):
+    """Parsing the dictionary takes a quarter of a second; do it once, not for every page."""
+    return yaml.safe_load(Path(path).read_text("utf-8"))["PostProcess"]["character_dict"]
+
+
 def recognize(path, config, trace=None):
     try:
         image = cv2.imdecode(np.frombuffer(path.read_bytes(), np.uint8), cv2.IMREAD_COLOR)
@@ -36,7 +43,7 @@ def recognize(path, config, trace=None):
         raise ValueError("图像无效或超过限制") from exc
     if image is None:
         raise ValueError("图像无法解码")
-    chars = yaml.safe_load(Path(config["charset"]).read_text("utf-8"))["PostProcess"]["character_dict"]
+    chars = characters(config["charset"], Path(config["charset"]).stat().st_mtime_ns)
     alphabet = ["", *chars, " "]
     frame = cv2.resize(image, (736, 960))
     data = (frame / 255 - [0.485, 0.456, 0.406]) / [0.229, 0.224, 0.225]

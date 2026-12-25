@@ -37,6 +37,8 @@ class Api:
         self.embedded = 0
 
     async def embed(self, role, texts):
+        if texts == [library.WARMUP]:
+            return [vector(texts[0])]
         self.embedded += len(texts)
         return [vector(t) for t in texts]
 
@@ -78,7 +80,7 @@ class Folders(unittest.TestCase):
 
 @unittest.skipUnless(importlib.util.find_spec("numpy"), "numpy required")
 class Build(Folders):
-    def build(self, api, dirs=("datasets",), signature=SIGNATURE, cancel=None, progress=None):
+    def build(self, api, dirs=("datasets",), signature=SIGNATURE, cancel=None, progress=None, reuse=True):
         files, skipped = library.scan(self.data, list(dirs))
         target = library.Library(self.root/"libraries", "demo")
         progress = {} if progress is None else progress
@@ -86,7 +88,8 @@ class Build(Folders):
         async def healthy():
             pass
         status = asyncio.run(target.build(files, skipped, list(dirs), signature, api, "siglip",
-                                          progress, cancel or threading.Event(), healthy))
+                                          progress, cancel or threading.Event(), healthy, reuse,
+                                          dict(doc="e · INT8", doc_model=["e", "INT8"]), self.root/"runs.jsonl"))
         return status, target, progress
 
     def test_incremental_search_and_delete(self):
@@ -112,8 +115,41 @@ class Build(Folders):
         self.assertEqual(api.embedded, 2)
         rows = library.libraries(self.root/"libraries")
         self.assertEqual((rows[0]["name"], rows[0]["files"], rows[0]["complete"]), ("demo", 2, True))
+        api = Api()
+        _, _, progress = self.build(api, signature=dict(SIGNATURE, doc="other"), reuse=False)
+        self.assertEqual((progress["reused"], api.embedded), (0, 2), "a full build redoes everything")
+        stages = {row["key"]: row["count"] for row in progress["stages"]}
+        self.assertEqual((stages["parse"], stages["doc"], stages["save"]), (2, 2, 2))
+        records = library.runs(self.root/"runs.jsonl")
+        self.assertEqual((len(records), records[0]["status"], records[0]["models"]), (4, "done", {"doc": "e · INT8"}))
         library.delete(self.root/"libraries", "demo")
         self.assertEqual(library.libraries(self.root/"libraries"), [])
+
+    def test_clear_keeps_sources_and_records(self):
+        self.build(Api())
+        self.assertEqual(library.clear(self.root/"libraries"), 1)
+        self.assertEqual(library.libraries(self.root/"libraries"), [])
+        self.assertEqual(len(library.runs(self.root/"runs.jsonl")), 1)
+        self.assertTrue((self.data/"a"/"one.md").is_file())
+
+    @unittest.skipUnless(importlib.util.find_spec("faiss"), "faiss required")
+    def test_online_chain_can_search_a_library(self):
+        from campus import load
+        from types import SimpleNamespace
+        api = Api()
+        api.model = "e"
+        self.build(api)
+        session = SimpleNamespace(root=self.root/"session", indexes={"own": "kept"}, index_specs={})
+        session.root.mkdir()
+        library.publish(self.root/"libraries", session)
+        ident = next(i for i in session.indexes if i.startswith("lib-"))
+        self.assertEqual(session.index_specs[ident], ("e", "INT8"))
+        hit = load(session.root/ident, api)(vector("图书馆"))[0]
+        self.assertEqual((hit["source"], bool(hit["date"])), ("datasets/a/deep/two.txt", True))
+        library.clear(self.root/"libraries")
+        library.publish(self.root/"libraries", session)
+        self.assertEqual(session.indexes, {"own": "kept"})
+        self.assertFalse((session.root/ident).exists())
 
     def test_bad_file_is_listed_and_cancel_keeps_progress(self):
         (self.data/"a"/"bad.txt").write_bytes(b"\xff\xfe\x00")
@@ -125,7 +161,8 @@ class Build(Folders):
 
         class Stop(Api):
             async def embed(self, role, texts):
-                cancel.set()
+                if texts != [library.WARMUP]:
+                    cancel.set()
                 return await super().embed(role, texts)
         status, target, progress = self.build(Stop(), cancel=cancel)
         self.assertEqual(status, "stopped")
@@ -195,6 +232,7 @@ class Routes(unittest.TestCase):
                     self.assertEqual(call("/library/thumb/demo/0123456789abcdef-0")[0], 404)
                     self.assertEqual(call("/library", {"action": "cancel"}, page=False)[0], 403)
                     self.assertEqual(call("/library", {"action": "cancel"})[0], 200)
+                    self.assertEqual(json.loads(call("/library", {"action": "clear"})[1]), {"removed": 0})
                     self.assertEqual(call("/library", {"action": "delete", "name": "nothing"})[0], 400)
                     self.assertEqual(call("/library", {"action": "build", "name": "../x"})[0], 400)
                     self.assertTrue(server.desk.slot.acquire(blocking=False), "slot released after an error")

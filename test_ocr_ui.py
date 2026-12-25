@@ -211,20 +211,15 @@ class OcrUi(unittest.TestCase):
             self.assertTrue(page.is_visible("#noIndex"))
             page.click("#offlineTrial")
             page.wait_for_selector("#offlineWarm:enabled")
-            self.assertTrue(page.is_disabled("#offlineRun"))
             page.click("#offlineWarm")
-            page.wait_for_selector("#offlineRun:enabled")
+            page.wait_for_function("steps.offline.prepared === 'prepared'")
+            self.assertEqual(page.locator("#offlineRun, #files").count(), 0, "one place builds: the library card")
             self.assertEqual(calls, ["preview", "trial", "preview", "prepare"])
-            job = dict(id="built", kind="build", status="done", phase="done", options={"sample": True},
-                       rows=[], profile=profiles, route=page.evaluate("route()"), summary=dict(total_ms=22))
-            session.update(indexes={"built": "Sample"}, index_models={"built": profiles["query_embedding"][:2]},
-                           jobs=[dict(id="built", kind="build", status="done")])
-            page.route("**/start", lambda r: r.fulfill(json={"id": "built"}))
-            page.route("**/poll", lambda r: r.fulfill(json={"job": job}))
-            page.click("#offlineRun")
+            # a built library arrives as a session index
+            page.evaluate("""spec => {
+              info.index_models={built:spec};info.indexes={built:'Sample'};indexes(info.indexes,'built');
+            }""", profiles["query_embedding"][:2])
             page.wait_for_selector("#onlineWarm:enabled")
             self.assertEqual(page.input_value("#index"), "built")
             self.assertTrue(page.is_disabled("#onlineRun"))
-            self.assertTrue(page.is_enabled("#export"))
-            self.assertIn("22", page.inner_text("#summary"))
             browser.close()

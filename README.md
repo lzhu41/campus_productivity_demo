@@ -185,11 +185,11 @@ python web.py --mode external --port 8837 --report ../reports/report.html --samp
 
 Linux `/proc/stat` 差分计算逻辑线程占用，SMT 兄弟平均为物理核百分比，再按物理核计算 P/E 组均值。频率为 `scaling_cur_freq` 读数，不是标称频率。已用内存按 `MemTotal - MemAvailable`，IMC 由 perf 实际间隔换算，单位为十进制 GB、GB/s。重复 `--gpu` 可指定多个 XPU ID；每个设备通过 `xpu-smi stats -j` 约每秒独立采一次，保留工具观测窗口与采集间隔。未提供的计数器为 N/A，不用理论带宽替换。
 
-## 资料库（目录建库与图文检索）
+## 建库与检索（资料库）
 
 页面“资料库 / Dataset library”把测试机上的目录建成可检索的库。目录只能是 `<根目录>/datasets/` 下的子目录（用 scp/rsync 复制进去）或仓库自带的 `samples/library/`。一条流水线按内容分流：TXT/MD 和 PDF 文字页分块后做文本向量；图片、PDF 扫描页和插图同时做 OCR（进文本索引）和 SigLIP2 图像向量（进图像索引）。文字可同时检索两个索引，图片可检索图像索引。检测、识别、文档编码和查询编码沿用链路编排中选中的模型，需先启动。
 
-每个文件单独缓存在 `private/libraries/<名称>/`，取消或重建时只处理新增和改动的文件；更换模型会全部重做。当前为串行处理；不支持的格式（docx、pptx、xlsx 等）会跳过并列出。Qwen3-VL-Embedding 的视觉部分尚未接入。
+页面上只有这一处建库。建好的资料库可在“在线问答”的“兼容索引”中选择（只用文本索引）。默认每个文件都走完整流水线，勾选“沿用缓存”才只处理新增和改动的文件；各阶段耗时显示在卡片中，并追加到 `private/library-runs.jsonl`。“清库”删除全部资料库，原始文件和建库记录保留。当前为串行处理；不支持的格式（docx、pptx、xlsx 等）会跳过并列出。Qwen3-VL-Embedding 的视觉部分尚未接入。
 
 ## 独立模型服务
 

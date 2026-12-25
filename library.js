@@ -4,6 +4,10 @@
 (()=>{
 const imageRoles=['siglip','siglip_int8'],buildRoles=['det','rec','doc'];
 const types={text:'文本',pdf:'PDF',image:'图片',other:'不支持'};
+const stageNames={warmup:'预热（不计入吞吐）',parse:'文件解析',ocr:'OCR 合计',det:'↳ 文字检测',rec:'↳ 文字识别',
+ chunk:'分块',doc:'文本编码',image:'图像编码',save:'写索引与清单'};
+const stageModel={det:'det',rec:'rec',doc:'doc',image:'image'};
+const statuses={done:'完成',stopped:'已取消',failed:'失败',running:'进行中'};
 let data=null,job={status:'idle'},picked=new Set(JSON.parse(localStorage.libraryFolders||'[]')),models='';
 const fail=e=>{const node=$('#libError');node.textContent=e?e.message:'';if(e)node.scrollIntoView({block:'nearest'})};
 async function get(path){
@@ -30,6 +34,7 @@ function modelView(){
 }
 function gates(online){
  const running=job.status==='running';
+ gate('libClear',running?'正在建库':!data?.libraries.length?'没有资料库':'');
  gate('libBuild',running?'正在建库 / Building':!picked.size?'请勾选目录 / Pick a folder':!online?'请先在模型服务中启动未启动的模型 / Start the models first':'');
  $('#libCancel').hidden=!running;
  const none=!$('#libSelect').value;
@@ -68,22 +73,71 @@ function jobView(){
  $('#libState').textContent=states[job.status]?`${job.name} · ${states[job.status]}`:'';
  $('#libSummary').textContent=job.status==='idle'?'':
   `文件 ${count(job.done)} / ${count(job.total)}（沿用缓存 ${count(job.reused||0)}）· 文本 ${count(job.chunks||0)} 块 · 图片 ${count(job.images||0)} 张`
-  +(job.elapsed_s!=null?` · ${num(job.elapsed_s)} s`:'')+(running&&job.current?` · ${job.current}`:'')+(job.message?` · ${job.message}`:'');
+  +(running&&job.elapsed_s!=null?` · 已用 ${num(job.elapsed_s)} s`:'')+(running&&job.current?` · ${job.current}`:'')+(job.message?` · ${job.message}`:'');
  const rows=[...(job.failed||[]).map(r=>['失败',r]),...(job.warnings||[]).map(r=>['提示',r]),...(job.skipped||[]).map(r=>['跳过',r])];
  const box=$('#libProblems');box.hidden=!rows.length;
  box.querySelector('summary').textContent=`失败 ${count(job.failed?.length||0)} · 跳过 ${count(job.skipped_count||0)} · 提示 ${count(job.warnings?.length||0)}`;
  box.querySelector('ul').replaceChildren(...rows.map(([kind,r])=>el('li',`${kind}：${r.file} — ${r.reason}`)));
 }
-async function reload(){
+const rate=(stages,key)=>{const row=stages.find(r=>r.key===key);return row&&row.ms?num(row.count*1000/row.ms):'—'};
+// Stage times of the running build, else of the latest recorded one.
+function perfView(){
+ const last=data?.runs[0],live=job.status==='running';
+ const warm=(job.stages||[]).find(r=>r.key==='warmup')?.ms||0;
+ const run=live?{name:job.name,stages:job.stages||[],seconds:Math.max(0,(job.elapsed_s||0)-warm/1000),models:last?.name===job.name?last.models:{}}:last;
+ $('#libPerfBox').hidden=!run?.stages.length;
+ if(!run?.stages.length)return;
+ $('#libPerfOf').textContent=`${run.name} · 总耗时（不含预热）${num(run.seconds||0)} s${live?'（进行中）':` · ${count(run.files)} 个文件${run.reused?`，沿用缓存 ${count(run.reused)}`:''}`}`;
+ const total=(run.seconds||0)*1000;
+ const rows=[...run.stages],spent=rows.filter(r=>!['warmup','det','rec'].includes(r.key)).reduce((a,r)=>a+r.ms,0);
+ if(total>spent)rows.push({key:'other',ms:total-spent});
+ $('#libPerf').replaceChildren(...rows.map(r=>{
+  const line=el('tr',''),timed=r.key!=='warmup';
+  for(const cell of [r.key==='other'?'其他（缩略图、缓存读写等）':stageNames[r.key],run.models?.[stageModel[r.key]]||'',
+    r.count==null?'':`${count(r.count)} ${r.unit}`,num(r.ms/1000),r.count?num(r.ms/r.count):'',
+    r.count&&r.ms&&timed?num(r.count*1000/r.ms):'',total&&timed?`${num(r.ms*100/total)}%`:''])line.append(el('td',cell));
+  return line;
+ }));
+}
+function runsView(){
+ const box=$('#libRunsBox');box.hidden=!data.runs.length;
+ box.querySelector('summary').textContent=`建库记录 / Build history（${count(data.runs.length)}，清库后保留）`;
+ const device=v=>v?.split(' · ').pop()||'—';
+ $('#libRuns').replaceChildren(...data.runs.map(r=>{
+  const line=el('tr','');
+  for(const cell of [new Date(r.ts).toLocaleString(),r.name,statuses[r.status]||r.status,
+    `${count(r.files)} / ${count(r.failed)}`,count(r.chunks),count(r.images),num(r.seconds),
+    rate(r.stages,'ocr'),rate(r.stages,'doc'),rate(r.stages,'image'),`${device(r.models.doc)} / ${device(r.models.image)}`])line.append(el('td',cell));
+  return line;
+ }));
+}
+function csv(){
+ const keys=Object.keys(stageNames),quote=v=>`"${String(v??'').replaceAll('"','""')}"`;
+ const head=['time','name','status','dirs','files','failed','skipped','reused','chunks','images','seconds',
+  'det_model','rec_model','doc_model','image_model',...keys.flatMap(k=>[`${k}_count`,`${k}_ms`])];
+ const lines=data.runs.map(r=>[new Date(r.ts).toISOString(),r.name,r.status,r.dirs.join(' '),r.files,r.failed,r.skipped,r.reused,
+  r.chunks,r.images,r.seconds,r.models.det,r.models.rec,r.models.doc,r.models.image,
+  ...keys.flatMap(k=>{const s=r.stages.find(x=>x.key===k);return [s?.count,s?.ms]})]);
+ const a=el('a','');a.download='library-builds.csv';
+ a.href=URL.createObjectURL(new Blob(['\ufeff'+[head,...lines].map(l=>l.map(quote).join(',')).join('\r\n')],{type:'text/csv'}));
+ a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+}
+// The online chain offers each library as an index.
+async function syncIndexes(){
+ const session=await post('session');
+ info.indexes=session.indexes;info.index_models=session.index_models;indexes(info.indexes);
+}
+async function reload(changed=false){
  data=await get('/library');job=data.job;
- folderView();libraryList();jobView();modelView();
+ folderView();libraryList();jobView();runsView();perfView();modelView();
+ if(changed)await syncIndexes();
 }
 async function poll(){
  try{
   const before=job.status;
   job=(await get('/library/job')).job;
   jobView();
-  if(before==='running'&&job.status!=='running')await reload();else modelView();
+  if(before==='running'&&job.status!=='running')await reload(true);else{perfView();modelView()}
  }catch{}
  setTimeout(poll,job.status==='running'?1000:5000);
 }
@@ -116,8 +170,10 @@ $('#libSelect').onchange=()=>{libraryInfo();results({notes:[],ms:{},images:[],te
 $('#libBuild').onclick=async()=>{
  fail();gate('libBuild','启动中');
  try{
-  job=(await post('library',{action:'build',name:$('#libName').value.trim(),dirs:[...picked],route:route(),image:$('#libImage').value})).job;
-  jobView();
+  job=(await post('library',{action:'build',name:$('#libName').value.trim(),dirs:[...picked],route:route(),image:$('#libImage').value,
+   reuse:$('#libReuse').checked})).job;
+  // A short build may already be over before the first poll.
+  if(job.status==='running')jobView();else await reload(true);
  }catch(e){fail(e)}
  modelView();
 };
@@ -126,8 +182,14 @@ $('#libDelete').onclick=async()=>{
  const name=$('#libSelect').value;
  if(!confirm(`删除资料库 ${name}？原始文件不受影响。`))return;
  fail();
- try{await post('library',{action:'delete',name});results({notes:[],ms:{},images:[],text:[]});await reload()}catch(e){fail(e)}
+ try{await post('library',{action:'delete',name});results({notes:[],ms:{},images:[],text:[]});await reload(true)}catch(e){fail(e)}
 };
+$('#libClear').onclick=async()=>{
+ if(!confirm(`清库：删除全部 ${data.libraries.length} 个资料库？原始文件和建库记录保留。`))return;
+ fail();
+ try{await post('library',{action:'clear'});results({notes:[],ms:{},images:[],text:[]});await reload(true)}catch(e){fail(e)}
+};
+$('#libCsv').onclick=csv;
 const words=()=>{const query=$('#libQuery').value.trim();if(query&&$('#libSelect').value)search({query})};
 $('#libSearch').onclick=words;
 $('#libQuery').onkeydown=e=>{if(e.key==='Enter')words()};

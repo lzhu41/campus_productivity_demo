@@ -211,6 +211,7 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 #libImages{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-top:8px}
 #libImages figure{margin:0;border:1px solid var(--line);border-radius:8px;padding:6px;min-width:0}
 #libImages img{width:100%;height:120px;object-fit:contain}#libImages figcaption{font-size:11px;overflow-wrap:anywhere;color:var(--muted)}
+#libPerfBox td,#libPerfBox th{text-align:right;white-space:nowrap}#libPerfBox td:nth-child(-n+2),#libPerfBox th:nth-child(-n+2){text-align:left}
 #libTexts li{margin:6px 0}#libTexts div{white-space:pre-wrap;overflow-wrap:anywhere}
 </style>
 <main>
@@ -276,16 +277,12 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <div class="prepare-actions"><button id="offlinePreview">预览 / Preview</button><button id="offlineTrial" disabled>试跑 / Trial</button><button id="offlineWarm" disabled>链路预热 / Warmup</button></div>
 <small class="next" id="offlineNext"></small><div id="offlinePrep" role="status"></div><ul class="prepare-results" id="offlineSelection"></ul><div class="chainResult" id="offlineResult"></div>
 <div class="execute"><h2><i>04</i>执行建库 / Build</h2>
-<div id="uploadOptions" hidden>
-<small>仅授权非敏感资料 · TXT/MD/PDF/PNG/JPEG · 1–4 文件共 ≤4 MiB、12 页 · 会话闲置 2 小时过期</small><br>
-<input id="files" aria-label="授权文件" type="file" multiple accept=".txt,.md,.pdf,.png,.jpg,.jpeg">
-<label><input type="checkbox" id="auth">已获授权</label></div>
-<button class="primary" id="offlineRun" disabled>执行建库 / Build</button></div></div>
+<a href="#library">在下方“建库与检索”卡片执行；建好的资料库可在右侧“兼容索引”中选择</a></div></div>
 <div><h3>在线问答 / Online</h3>
 <label>任务 <select id="onlineKind"><option value="ask">问答 / Ask</option><option value="bench">并发基准 / Bench</option></select>
 <select id="onlineMode" aria-label="在线输入"><option value="text">文本 / Text</option><option value="audio">语音 / ASR</option></select></label>
 <label>兼容索引 / Index <select id="index"></select></label>
-<a href="#offlineTask" id="noIndex">先预热离线链路并执行建库 / Build an index</a>
+<a href="#library" id="noIndex">先建库 / Build a library first</a>
 <div class="prepare-actions"><button id="onlinePreview">预览 / Preview</button><button id="onlineTrial" disabled>试跑 / Trial</button><button id="onlineWarm" disabled>链路预热 / Warmup</button></div>
 <small class="next" id="onlineNext"></small><div id="onlinePrep" role="status"></div><ul class="prepare-results" id="onlineSelection"></ul><div class="chainResult" id="onlineResult"></div>
 <div class="execute"><h2><i>04</i>执行在线任务 / Run</h2>
@@ -294,7 +291,7 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <div id="benchOptions" hidden><label>并发 <select id="parallel"></select></label> <label>请求 <input type="number" id="total" value="4" min="1" max="24"></label></div>
 <button class="primary" id="onlineRun" disabled>执行问答 / Ask</button></div></div></div></section>
 <section id="library">
-<div class="toolbar"><h2>资料库 / Dataset library <small>目录建库 · 文搜文、文搜图、图搜图</small></h2><span id="libState" role="status"></span><button id="libReload" type="button">刷新目录 / Rescan</button></div>
+<div class="toolbar"><h2><i>04</i>建库与检索 / Build &amp; search <small>目录建库 · 文搜文、文搜图、图搜图</small></h2><span id="libState" role="status"></span><button id="libReload" type="button">刷新目录 / Rescan</button></div>
 <small>勾选测试机上的目录（可多选，含子目录）；自有数据请复制到 <code id="libRoot"></code>。系统按内容分流：TXT/MD 和 PDF 文字页进文本索引；图片、PDF 扫描页和插图既做 OCR，也做图像向量。</small>
 <div id="libError" role="alert"></div>
 <div class="lib-grid">
@@ -302,7 +299,8 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <div class="lib-models" id="libModels"></div>
 <small>检测、识别、文档编码用链路编排中当前选中的模型</small>
 <div class="toolbar"><label>名称 <input id="libName" maxlength="40" value="dataset1"></label><label>图像向量 <select id="libImage"></select></label></div>
-<div class="toolbar"><button class="primary" id="libBuild" type="button" disabled>建库 / Build</button><button id="libCancel" type="button" hidden>取消 / Cancel</button></div>
+<label title="默认每个文件都走完整流水线，用于测性能"><input type="checkbox" id="libReuse"> 沿用缓存（只处理新增或改动的文件）</label>
+<div class="toolbar"><button class="primary" id="libBuild" type="button" disabled>执行建库 / Build</button><button id="libCancel" type="button" hidden>取消 / Cancel</button><button id="libClear" type="button" disabled title="删除全部资料库；原始文件和建库记录保留">清库 / Clear all</button></div>
 <progress id="libProgress" aria-label="建库进度" hidden></progress><div id="libSummary" role="status"></div>
 <details id="libProblems" hidden><summary></summary><ul></ul></details></div>
 <div><h3>检索 / Search</h3>
@@ -310,9 +308,14 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <small id="libInfo"></small>
 <div class="toolbar"><input id="libQuery" maxlength="200" aria-label="检索内容" placeholder="输入文字，同时搜文本和图片"><button class="primary" id="libSearch" type="button" disabled>搜索 / Search</button><button id="libPictureButton" type="button" disabled>以图搜图 / By picture</button><input id="libPicture" type="file" accept=".png,.jpg,.jpeg" hidden></div>
 <small id="libNote" role="status"></small><div id="libImages"></div><ol id="libTexts"></ol></div>
-</div></section>
+</div>
+<div id="libPerfBox" hidden><h3>流水线性能 / Pipeline performance <small id="libPerfOf"></small></h3>
+<div class="scroll"><table><thead><tr><th>阶段</th><th>模型 · 精度 · 设备</th><th>数量</th><th>耗时 s</th><th>单项 ms</th><th>吞吐 /s</th><th>占比</th></tr></thead><tbody id="libPerf"></tbody></table></div></div>
+<details id="libRunsBox" hidden><summary></summary><button id="libCsv" type="button">下载 CSV</button>
+<div class="scroll"><table><thead><tr><th>时间</th><th>名称</th><th>状态</th><th>文件 / 失败</th><th>文本块</th><th>图片</th><th>总耗时 s</th><th>OCR 页图/s</th><th>文本编码 块/s</th><th>图像编码 张/s</th><th>设备（文本 / 图像）</th></tr></thead><tbody id="libRuns"></tbody></table></div></details>
+</section>
 <section><h2>硬件拓扑 / Topology</h2><div id="topology"></div></section>
-<section style="grid-column:1/-1"><h2>任务记录 / History</h2><label>类型 <select id="historyKind"><option value="build">离线建库</option><option value="online">在线问答 / 基准测试</option><option value="probe">单模型测速</option></select></label>
+<section style="grid-column:1/-1"><h2>任务记录 / History</h2><label>类型 <select id="historyKind"><option value="online">在线问答 / 基准测试</option><option value="probe">单模型测速</option></select></label>
 <select id="history" aria-label="任务记录"></select>
 <button id="export" disabled>下载 JSON</button>
 <div id="summary" aria-live="polite"></div>
