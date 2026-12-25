@@ -433,7 +433,7 @@ function serviceView(){
    }
    text(row.firstChild.firstChild,first.model.replace('BAAI/',''));
    row.firstChild.style.setProperty('--model',modelColor(first.model));
-   text(row.firstChild.lastChild,`${first.precision.replace(' mixed IR','')} · ${first.framework.replace('OpenVINO ','').replace(/\.0$/,'')}`);
+   text(row.firstChild.lastChild,`${first.precision.replace(' mixed IR','')} · ${first.framework.replace('OpenVINO ','').replace(/\.0$/,'')} · ${weightText(first)}`);
    deviceColumns.forEach((device,i)=>{
     const cell=row.children[i+1],s=cells[device];
     if(!s){cell.replaceChildren();return}
@@ -444,9 +444,10 @@ function serviceView(){
       endpointId=pick.dataset.endpoint;serviceView();
       serviceAction(act.dataset.action);
      };
-     cell.append(pick,act);
+     cell.append(pick,act,el('small','','svcMem'));
     }
-    const [pick,act]=cell.children,blocked=actionBlock(s);
+    const [pick,act,held]=cell.children,blocked=actionBlock(s);
+    text(held,memoryText(s));held.hidden=!held.textContent;
     pick.dataset.endpoint=s.id;pick.dataset.state=s.state;
     pick.setAttribute('aria-pressed',s.id===endpointId);
     pick.setAttribute('aria-label',`${s.model} ${device} ${serviceStates[s.state]}`);
@@ -766,6 +767,14 @@ function allocation(s){
  const share=s.memory_share??(s.framework.includes('vLLM')?s.settings?.gpu_memory_utilization:null);
  return share==null?'':`GPU_mem_util ${num(share*100)}%`;
 }
+// Weight files of a model, and what its running service holds. N/A rather than a guess.
+function weightText(s){return s.size_gb==null?'权重 N/A':`权重 ${num(s.size_gb)}\u00a0GB`}
+function memoryText(s){
+ if(!['online','loading'].includes(s.state)||(s.id==='B70/vLLM'&&site.llm_remote))return '';
+ const gb=v=>v==null?'N/A':`${num(v)}\u00a0GB`,m=s.memory||{};
+ const card=m.vram_gb>0||(s.device==='B70'&&!site.llm_local);
+ return (card?`显存 ${gb(m.vram_gb)} · `:'')+`内存 ${gb(m.host_gb)}`+(m.swap_gb>=.05?` · 换出 ${gb(m.swap_gb)}`:'');
+}
 function deployedView(){
  const root=$('#deployed');
  root.replaceChildren(...hardwareBlocks().map(block=>{
@@ -780,6 +789,9 @@ function deployedView(){
      +(s.state==='online'?'':` · ${serviceStates[s.state]}`)));
    const given=allocation(s);
    if(given)chip.append(el('small',given));
+   chip.append(el('small',weightText(s)));
+   const held=memoryText(s);
+   if(held)chip.append(el('small',held));
    chips.append(chip);
   }
   if(block.remote)box.dataset.remote='';

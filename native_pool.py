@@ -133,7 +133,9 @@ class Pool:
         with self._lock:
             child = self._children.get(id)
             online = self._online(child)
+            proc = getattr(child, "proc", None)
             return dict(state=child.status if child else "stopped",
+                        pid=proc.pid if proc and proc.poll() is None else None,
                         url=child.url if online else "",
                         instance=child.instance if online else None,
                         load_ms=child.load_ms if online else None,

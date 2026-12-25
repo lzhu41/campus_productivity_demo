@@ -7,6 +7,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from campus import Trace, stage
 import extra_models
+from monitor import process_memory
 import ovms_extra
 import vllm_pooling
 from catalog import LLM
@@ -173,11 +174,16 @@ class Services:
         state, instance = observation
         item = self.items[ident]
         result = item.public(state)
+        weight = item.profile[3]
+        result["size_gb"] = weight if isinstance(weight, (int, float)) and weight > 0 else None
+        result["memory"] = None
         native = ident in self.catalog.native
         managed, reason, info, choice = native, "", {}, item.device
         if native:
             choice = ident
             info = self.pool.state(ident)
+            if info.get("pid"):
+                result["memory"] = process_memory([info["pid"]])
             for key in ("url", "start_ms", "load_ms", "error"):
                 result[key] = info.get(key)
             if info["state"] != "online" or (state != "fault" and instance != info["instance"]):
@@ -192,7 +198,7 @@ class Services:
             if ident in self.catalog.extra or ident in self.catalog.ovms:
                 choice = ident
             reason = info.get("reason") or ("" if info else "代理不可用，无法启停 / Broker unavailable")
-            result.update(start_ms=info.get("start_ms"))
+            result.update(start_ms=info.get("start_ms"), memory=info.get("memory"))
             if result["state"] == "fault" and info.get("reason"):
                 result["error"] = info["reason"]
         else:

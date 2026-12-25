@@ -165,6 +165,65 @@ def shared_gb(pci, root=Path("/proc")):
     return round(total/1e9, 4) if clients else None
 
 
+def process_memory(pids, group=None, root=Path("/proc")):
+    """System and video memory held by these processes in GB; None for what cannot be read.
+
+    `group` is (anonymous, shared, swapped) bytes counted once for the whole group.
+    Reclaimable file cache is left out; swapped pages are reported on their own.
+    """
+    unit = dict(KiB=1024, MiB=1048576, GiB=1073741824)
+    size = lambda text: int(text.split()[0])*unit.get((text.split()+[""])[1], 1)
+    anon = shared = swapped = 0
+    clients, seen, complete = {}, False, True
+    for pid in pids:
+        folder = root/str(pid)
+        try:
+            status = dict(line.split(":", 1) for line in (folder/"status").read_text().splitlines())
+            anon += size(status.get("RssAnon", "0 KiB").replace("kB", "KiB"))
+            shared += size(status.get("RssShmem", "0 KiB").replace("kB", "KiB"))
+            swapped += size(status.get("VmSwap", "0 KiB").replace("kB", "KiB"))
+            seen = True
+            entries = list((folder/"fdinfo").iterdir())
+        except (OSError, ValueError):
+            complete = False
+            continue
+        for path in entries:
+            try:
+                text = path.read_text()
+            except OSError:
+                continue  # closed since it was listed
+            if "drm-pdev" in text:
+                rows = dict(line.split(":", 1) for line in text.splitlines() if line.startswith("drm-"))
+                clients[rows["drm-pdev"].strip(), rows.get("drm-client-id", str(path)).strip()] = rows
+    total = lambda *prefixes: sum(size(value) for rows in clients.values()
+                                  for key, value in rows.items() if key.startswith(prefixes))
+    if group:
+        anon, shared, swapped = group
+    elif not seen:
+        return dict(host_gb=None, vram_gb=None, swap_gb=None)
+    # An integrated GPU's buffers are system memory. i915 charges them to the group's shared
+    # pages; xe charges them to no group, so only the driver's own count has them.
+    host = anon+max(shared, total("drm-total-system", "drm-total-gtt", "drm-total-stolen"))
+    return dict(host_gb=round(host/1e9, 3), swap_gb=round(swapped/1e9, 3),
+                vram_gb=round(total("drm-total-vram")/1e9, 3) if complete else None)
+
+
+def container_memory(pid, proc=Path("/proc"), sysfs=Path("/sys/fs/cgroup")):
+    """The same for a container, found through the cgroup of its first process."""
+    try:
+        line = next(x for x in (proc/str(int(pid))/"cgroup").read_text().splitlines() if x.startswith("0::"))
+        if line == "0::/":
+            return None
+        group = sysfs/line[4:]
+        stat = dict(x.split() for x in (group/"memory.stat").read_text().splitlines())
+        swap = group/"memory.swap.current"  # absent where swap accounting is off
+        swapped = int(swap.read_text()) if swap.exists() else 0
+        return process_memory((group/"cgroup.procs").read_text().split(),
+                              (int(stat["anon"]), int(stat["shmem"]), swapped), proc)
+    except (OSError, ValueError, KeyError, StopIteration):
+        return None
+
+
 def engine_cycles(pci, root=Path("/proc")):
     """Busy and elapsed counts by (client, engine): xe counts cycles, i915 nanoseconds."""
     result = {}

@@ -23,6 +23,7 @@ import threading
 import time
 
 import affinity
+import monitor
 import ovms_extra
 import vllm_pooling
 from deployment_config import defaults, validate_settings
@@ -486,7 +487,7 @@ class Broker:
     def status(self, unit, snapshot=None):
         """`snapshot` is (time taken, {name: info}) shared by a listing; see list_units."""
         item = dict(state="loading", enabled=False, foreign=False, reason="", settings=None, cpus=[],
-                    verified=False, instance=None, start_ms=None)
+                    verified=False, instance=None, start_ms=None, memory=None)
         lock = self.locks[unit]
         if not lock.acquire(False):
             return item
@@ -515,6 +516,7 @@ class Broker:
             cpus = cpulist(info["HostConfig"]["CpusetCpus"]) if info["HostConfig"]["CpusetCpus"] else []
             verify(info, cpus)
             item["cpus"] = cpus
+            item["memory"] = monitor.container_memory(info["State"]["Pid"])
             if ready(unit):
                 cid = info["Id"]
                 if not snapshot:  # a listing checks all of them together afterwards

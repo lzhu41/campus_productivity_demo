@@ -13,6 +13,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 from catalog import Catalog
 from operator_access import local_request
 from readiness import Service, Services
+from monitor import container_memory, process_memory
 from web import Handler, same_instances
 from workbench import Workbench, profile
 
@@ -53,6 +54,25 @@ class ObserveTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(same_instances({"doc": ready}, {"doc": "7"}))
         self.assertFalse(same_instances({"doc": ready}, {"doc": "8"}))
         self.assertFalse(same_instances({"doc": ("online", None)}, {"doc": None}))
+
+
+class MemoryTests(unittest.TestCase):
+    def test_container_memory_counts_shared_once_and_video_memory_apart(self):
+        with tempfile.TemporaryDirectory() as root:
+            proc, sysfs = Path(root)/"proc", Path(root)/"sys"
+            (proc/"7"/"fdinfo").mkdir(parents=True)
+            (sysfs/"docker").mkdir(parents=True)
+            (proc/"7"/"cgroup").write_text("0::/docker\n")
+            (proc/"7"/"status").write_text("RssAnon:\t1 kB\n")
+            (sysfs/"docker"/"cgroup.procs").write_text("7\n")
+            (sysfs/"docker"/"memory.stat").write_text("anon 2000000000\nshmem 500000000\nfile 9\n")
+            (sysfs/"docker"/"memory.swap.current").write_text("300000000\n")
+            client = "drm-pdev:\t0000:03:00.0\ndrm-client-id:\t4\ndrm-total-vram0:\t1000000 KiB\n"
+            for name in ("1", "2"):  # one client, open twice
+                (proc/"7"/"fdinfo"/name).write_text(client)
+            self.assertEqual(container_memory(7, proc, sysfs), dict(host_gb=2.5, vram_gb=1.024, swap_gb=.3))
+            self.assertIsNone(container_memory(8, proc, sysfs))
+        self.assertEqual(process_memory([9], root=Path(root)), dict(host_gb=None, vram_gb=None, swap_gb=None))
 
 
 class HttpWorkflowTests(unittest.TestCase):
