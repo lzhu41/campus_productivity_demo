@@ -605,6 +605,10 @@ class Handler(BaseHTTPRequestHandler):
             offline = sorted({ident for ident in ids.values() if ident not in instances})
             if offline:
                 raise InputError("请先启动服务 / Start first: "+", ".join(offline))
+            workers = data.get("workers")
+            if workers is not None and not (isinstance(workers, dict) and set(workers) == {"ocr", "doc", "image"}
+                                            and all(type(n) is int and n in (1, 2, 4) for n in workers.values())):
+                raise InputError("并发须为 1、2 或 4 / Invalid concurrency")
             files, skipped = library.scan(srv.datasets, data.get("dirs"))
             signature = {key: " · ".join(metadata[key][:2]) for key in ids}
             dirs, reuse = data["dirs"], data.get("reuse") is True
@@ -623,7 +627,8 @@ class Handler(BaseHTTPRequestHandler):
                             raise InputError("服务退出或更换，建库中止 / A service changed")
 
                     return await target.build(files, skipped, dirs, signature, api, kind,
-                                              progress, cancel, healthy, reuse, models, runs)
+                                              progress, cancel, healthy, reuse, models, runs,
+                                              workers)
                 return asyncio.run(office(srv.mode, config, operation))
 
             def finish():
@@ -632,7 +637,8 @@ class Handler(BaseHTTPRequestHandler):
                     srv.health = None
                 desk.slot.release()
 
-            srv.builder.start(target.name, work, finish)
+            srv.builder.start(target.name, work, finish,
+                              mode="parallel" if workers else "serial", workers=workers)
             transferred = True
         finally:
             if not transferred:

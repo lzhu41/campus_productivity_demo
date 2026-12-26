@@ -20,9 +20,10 @@ function modelView(){
  const list=imageServices(),select=$('#libImage'),signature=JSON.stringify(list.map(s=>[s.id,s.state]));
  if(signature!==models){
   models=signature;
-  const chosen=select.value||localStorage.libraryImage;
+  // only an explicit pick sticks; otherwise a started service wins, then anything but the CPU
+  const chosen=localStorage.libraryImage;
   select.replaceChildren(...list.map(s=>new Option(`${s.model} · ${s.precision} · ${s.device}${s.state==='online'?'':'（未启动）'}`,s.id)));
-  select.value=list.some(s=>s.id===chosen)?chosen:(list.find(s=>s.state==='online')||list[0])?.id||'';
+  select.value=list.some(s=>s.id===chosen)?chosen:(list.find(s=>s.state==='online')||list.find(s=>s.device!=='CPU')||list[0])?.id||'';
  }
  if(!info)return;
  const used=buildRoles.map(k=>[labels[k].replace('↳ ',''),endpointFor(k,draftRoute[k])]);
@@ -79,23 +80,27 @@ function jobView(){
  box.querySelector('summary').textContent=`失败 ${count(job.failed?.length||0)} · 跳过 ${count(job.skipped_count||0)} · 提示 ${count(job.warnings?.length||0)}`;
  box.querySelector('ul').replaceChildren(...rows.map(([kind,r])=>el('li',`${kind}：${r.file} — ${r.reason}`)));
 }
-const rate=(stages,key)=>{const row=stages.find(r=>r.key===key);return row&&row.ms?num(row.count*1000/row.ms):'—'};
+const active=r=>r.busy_ms??r.ms;
+const rate=(stages,key)=>{const row=stages.find(r=>r.key===key);return row&&active(row)?num(row.count*1000/active(row)):'—'};
+const modeName=r=>r.mode==='parallel'?`并行（OCR ${r.workers.ocr} · 文本 ${r.workers.doc} · 图像 ${r.workers.image}）`:'串行';
+const workers=()=>$('#libMode').value==='serial'?null:Object.fromEntries([...document.querySelectorAll('[data-stage-workers]')].map(s=>[s.dataset.stageWorkers,+s.value]));
 // Stage times of the running build, else of the latest recorded one.
 function perfView(){
  const last=data?.runs[0],live=job.status==='running';
  const warm=(job.stages||[]).find(r=>r.key==='warmup')?.ms||0;
- const run=live?{name:job.name,stages:job.stages||[],seconds:Math.max(0,(job.elapsed_s||0)-warm/1000),models:last?.name===job.name?last.models:{}}:last;
+ const run=live?{name:job.name,stages:job.stages||[],mode:job.mode,workers:job.workers,seconds:Math.max(0,(job.elapsed_s||0)-warm/1000),models:last?.name===job.name?last.models:{}}:last;
  $('#libPerfBox').hidden=!run?.stages.length;
  if(!run?.stages.length)return;
- $('#libPerfOf').textContent=`${run.name} · 总耗时（不含预热）${num(run.seconds||0)} s${live?'（进行中）':` · ${count(run.files)} 个文件${run.reused?`，沿用缓存 ${count(run.reused)}`:''}`}`;
+ $('#libPerfOf').textContent=`${run.name} · ${modeName(run)} · 总耗时（不含预热）${num(run.seconds||0)} s${live?'（进行中）':` · ${count(run.files)} 个文件${run.reused?`，沿用缓存 ${count(run.reused)}`:''}`}`;
  const total=(run.seconds||0)*1000;
- const rows=[...run.stages],spent=rows.filter(r=>!['warmup','det','rec'].includes(r.key)).reduce((a,r)=>a+r.ms,0);
- if(total>spent)rows.push({key:'other',ms:total-spent});
+ const rows=[...run.stages],spent=rows.filter(r=>!['warmup','det','rec'].includes(r.key)).reduce((a,r)=>a+active(r),0);
+ // Stages overlap in a parallel build, so only a serial one has a remainder.
+ if(run.mode!=='parallel'&&total>spent)rows.push({key:'other',ms:total-spent});
  $('#libPerf').replaceChildren(...rows.map(r=>{
   const line=el('tr',''),timed=r.key!=='warmup';
   for(const cell of [r.key==='other'?'其他（缩略图、缓存读写等）':stageNames[r.key],run.models?.[stageModel[r.key]]||'',
-    r.count==null?'':`${count(r.count)} ${r.unit}`,num(r.ms/1000),r.count?num(r.ms/r.count):'',
-    r.count&&r.ms&&timed?num(r.count*1000/r.ms):'',total&&timed?`${num(r.ms*100/total)}%`:''])line.append(el('td',cell));
+    r.count==null?'':`${count(r.count)} ${r.unit}`,num(r.ms/1000),num(active(r)/1000),r.count?num(r.ms/r.count):'',
+    r.count&&active(r)&&timed?num(r.count*1000/active(r)):'',total&&timed?`${num(active(r)*100/total)}%`:''])line.append(el('td',cell));
   return line;
  }));
 }
@@ -105,7 +110,7 @@ function runsView(){
  const device=v=>v?.split(' · ').pop()||'—';
  $('#libRuns').replaceChildren(...data.runs.map(r=>{
   const line=el('tr','');
-  for(const cell of [new Date(r.ts).toLocaleString(),r.name,statuses[r.status]||r.status,
+  for(const cell of [new Date(r.ts).toLocaleString(),r.name,modeName(r),statuses[r.status]||r.status,
     `${count(r.files)} / ${count(r.failed)}`,count(r.chunks),count(r.images),num(r.seconds),
     rate(r.stages,'ocr'),rate(r.stages,'doc'),rate(r.stages,'image'),`${device(r.models.doc)} / ${device(r.models.image)}`])line.append(el('td',cell));
   return line;
@@ -113,11 +118,11 @@ function runsView(){
 }
 function csv(){
  const keys=Object.keys(stageNames),quote=v=>`"${String(v??'').replaceAll('"','""')}"`;
- const head=['time','name','status','dirs','files','failed','skipped','reused','chunks','images','seconds',
-  'det_model','rec_model','doc_model','image_model',...keys.flatMap(k=>[`${k}_count`,`${k}_ms`])];
- const lines=data.runs.map(r=>[new Date(r.ts).toISOString(),r.name,r.status,r.dirs.join(' '),r.files,r.failed,r.skipped,r.reused,
+ const head=['time','name','mode','ocr_workers','doc_workers','image_workers','status','dirs','files','failed','skipped','reused','chunks','images','seconds',
+  'det_model','rec_model','doc_model','image_model',...keys.flatMap(k=>[`${k}_count`,`${k}_ms`,`${k}_busy_ms`])];
+ const lines=data.runs.map(r=>[new Date(r.ts).toISOString(),r.name,r.mode||'serial',r.workers?.ocr,r.workers?.doc,r.workers?.image,r.status,r.dirs.join(' '),r.files,r.failed,r.skipped,r.reused,
   r.chunks,r.images,r.seconds,r.models.det,r.models.rec,r.models.doc,r.models.image,
-  ...keys.flatMap(k=>{const s=r.stages.find(x=>x.key===k);return [s?.count,s?.ms]})]);
+  ...keys.flatMap(k=>{const s=r.stages.find(x=>x.key===k);return [s?.count,s?.ms,s&&active(s)]})]);
  const a=el('a','');a.download='library-builds.csv';
  a.href=URL.createObjectURL(new Blob(['\ufeff'+[head,...lines].map(l=>l.map(quote).join(',')).join('\r\n')],{type:'text/csv'}));
  a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
@@ -164,6 +169,7 @@ async function search(extra){
   results(await post('library',{action:'search',name:$('#libSelect').value,route:route(),image:$('#libImage').value,...extra}));
  }catch(e){$('#libNote').textContent='';fail(e)}
 }
+$('#libMode').onchange=()=>{$('#libWorkers').hidden=$('#libMode').value==='serial'};
 $('#libReload').onclick=()=>reload().catch(fail);
 $('#libImage').onchange=()=>{localStorage.libraryImage=$('#libImage').value;modelView()};
 $('#libSelect').onchange=()=>{libraryInfo();results({notes:[],ms:{},images:[],text:[]});modelView()};
@@ -171,7 +177,7 @@ $('#libBuild').onclick=async()=>{
  fail();gate('libBuild','启动中');
  try{
   job=(await post('library',{action:'build',name:$('#libName').value.trim(),dirs:[...picked],route:route(),image:$('#libImage').value,
-   reuse:$('#libReuse').checked})).job;
+   reuse:$('#libReuse').checked,workers:workers()})).job;
   // A short build may already be over before the first poll.
   if(job.status==='running')jobView();else await reload(true);
  }catch(e){fail(e)}

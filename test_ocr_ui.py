@@ -207,6 +207,7 @@ class OcrUi(unittest.TestCase):
             for path in ("preview", "trial", "prepare"):
                 page.route("**/" + path, preflight)
             page.reload()
+            page.click("#offlineCheck summary")
             page.wait_for_selector("#offlineTrial:enabled")
             self.assertTrue(page.is_visible("#noIndex"))
             page.click("#offlineTrial")

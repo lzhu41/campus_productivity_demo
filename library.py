@@ -228,6 +228,39 @@ def extract(path, work, ocr_config, check, warn, trace=None):
     return texts, pictures
 
 
+class Timed(Trace):
+    """Trace that also remembers when each piece of OCR time was spent."""
+
+    def __init__(self):
+        self.spans = {}
+        super().__init__()
+
+    def __setitem__(self, key, value):
+        if key in ("ocr", "det", "rec"):
+            end = time.perf_counter()
+            self.spans.setdefault(key, []).append((end-(value-self.get(key, 0))/1000, end))
+        super().__setitem__(key, value)
+
+
+def busy(spans):
+    """Seconds during which at least one of the intervals was running."""
+    total, until = 0.0, float("-inf")
+    for start, end in sorted(spans):
+        total += max(0.0, end-max(start, until))
+        until = max(until, end)
+    return total
+
+
+def outside(start, end, holes):
+    """The parts of start..end that no hole covers."""
+    for low, high in sorted(holes):
+        if low > start:
+            yield start, min(low, end)
+        start = max(start, high)
+    if start < end:
+        yield start, end
+
+
 class Stopped(Exception):
     pass
 
@@ -260,9 +293,12 @@ class Library:
         return entry if complete and entry["key"] == key and entry["signature"] == signature else None
 
     async def build(self, files, skipped, dirs, signature, api, image_kind, progress, cancel, healthy,
-                    reuse=False, models=None, runs=None):
+                    reuse=False, models=None, runs=None, workers=None):
         """signature names the models; a change redoes every file. progress is a shared dict.
 
+        Without workers the files go through the chain one at a time. With workers =
+        dict(ocr=, doc=, image=) several files are in flight, each stage takes at most that
+        many calls, and a file's text and pictures are embedded side by side.
         Without reuse every file runs through the whole chain, which is what a performance
         measurement wants. The stage times of a build are kept in the runs file.
         """
@@ -270,31 +306,29 @@ class Library:
         for sub in ("cache", "thumbs"):
             (self.path/sub).mkdir(parents=True, exist_ok=True)
         ocr_config = api.config.get("ocr", {})
-        done, failed, today = {}, [], date.today().isoformat()
+        done, failed, today, broken = {}, [], date.today().isoformat(), []
         progress.update(total=len(files), done=0, reused=0, chunks=0, images=0, failed=failed,
                         skipped=skipped[:200], skipped_count=len(skipped), warnings=[], stages=[])
-        trace, clock = Trace(), {}  # det/rec/ocr land in trace, the other stages in clock
+        counts, spans = {}, {}
+        limits = {key: asyncio.Semaphore((workers or {}).get(key, 1)) for key in ("ocr", "doc", "image")}
+        inflight = workers["ocr"]+max(workers["doc"], workers["image"]) if workers else 1
 
-        def add(key, start, count):
-            row = clock.setdefault(key, [0, 0.0])
-            row[0] += count
-            row[1] += (time.perf_counter()-start)*1000
+        def add(key, start, count, pieces=None):
+            counts[key] = counts.get(key, 0)+count
+            spans.setdefault(key, []).extend([(start, time.perf_counter())] if pieces is None else pieces)
 
         def table():
             rows = []
             for key, unit in STAGES:
-                if key in ("ocr", "det", "rec"):
-                    count, ms = trace.counts.get(key, 0), trace.get(key, 0)
-                else:
-                    count, ms = clock.get(key, (0, 0))
-                    if key == "parse":
-                        ms -= trace.get("ocr", 0)  # OCR happens inside extraction
-                if count:
-                    rows.append(dict(key=key, unit=unit, count=count, ms=round(max(ms, 0), 1)))
+                if counts.get(key):
+                    pieces = spans.get(key, [])
+                    rows.append(dict(key=key, unit=unit, count=counts[key],
+                                     ms=round(sum(max(0, b-a) for a, b in pieces)*1000, 1),
+                                     busy_ms=round(busy(pieces)*1000, 1)))
             return rows
 
         def check():
-            if cancel.is_set():
+            if cancel.is_set() or broken:
                 raise Stopped
 
         async def warm(work):
@@ -313,11 +347,18 @@ class Library:
             add("warmup", start, 1)
 
         async def one(shown, path, ident, key, work):
-            warnings = []
-            start = time.perf_counter()
-            texts, pictures = await asyncio.to_thread(extract, path, work, ocr_config, check,
-                                                      warnings.append, trace)
-            add("parse", start, 1)
+            warnings, trace = [], Timed()
+            async with limits["ocr"]:
+                check()
+                start = time.perf_counter()
+                try:
+                    texts, pictures = await asyncio.to_thread(extract, path, work, ocr_config, check,
+                                                              warnings.append, trace)
+                finally:
+                    end = time.perf_counter()
+                    add("parse", start, 1, outside(start, end, trace.spans.get("ocr", [])))
+                    for stage in ("ocr", "det", "rec"):
+                        add(stage, start, trace.counts.get(stage, 0), trace.spans.get(stage, []))
             start = time.perf_counter()
             chunks = []
             for page, text in texts:
@@ -330,63 +371,91 @@ class Library:
             if not chunks and not pictures:
                 raise InputError("没有可索引的内容 / Nothing to index")
             text_rows, image_rows, images = [], [], []
-            for first in range(0, len(chunks), 8):
-                check()
-                batch = [c["text"] for c in chunks[first:first+8]]
-                start = time.perf_counter()
-                text_rows += await api.embed("doc", batch)
-                add("doc", start, len(batch))
-            for first in range(0, len(pictures), 8):
-                check()
-                batch = pictures[first:first+8]
-                data = [base64.b64encode(encode(image, 448, 95)).decode() for _, _, image in batch]
-                start = time.perf_counter()
-                image_rows += (await api.native[image_kind].infer([], data))["image"]
-                add("image", start, len(batch))
-                for offset, (page, origin, image) in enumerate(batch, first):
-                    thumb = f"{ident}-{offset}"
-                    (self.path/"thumbs"/f"{thumb}.jpg").write_bytes(encode(image, 240, 80))
-                    images.append(dict(page=page, origin=origin, thumb=thumb))
+
+            async def embed_text():
+                for first in range(0, len(chunks), 8):
+                    batch = [c["text"] for c in chunks[first:first+8]]
+                    async with limits["doc"]:
+                        check()
+                        start = time.perf_counter()
+                        text_rows.extend(await api.embed("doc", batch))
+                        add("doc", start, len(batch))
+
+            async def embed_pictures():
+                for first in range(0, len(pictures), 8):
+                    batch = pictures[first:first+8]
+                    data = [base64.b64encode(encode(image, 448, 95)).decode() for _, _, image in batch]
+                    async with limits["image"]:
+                        check()
+                        start = time.perf_counter()
+                        image_rows.extend((await api.native[image_kind].infer([], data))["image"])
+                        add("image", start, len(batch))
+                    for offset, (page, origin, image) in enumerate(batch, first):
+                        thumb = f"{ident}-{offset}"
+                        (self.path/"thumbs"/f"{thumb}.jpg").write_bytes(encode(image, 240, 80))
+                        images.append(dict(page=page, origin=origin, thumb=thumb))
+
+            if workers:
+                for outcome in await asyncio.gather(embed_text(), embed_pictures(), return_exceptions=True):
+                    if isinstance(outcome, BaseException):
+                        raise outcome
+            else:
+                await embed_text()
+                await embed_pictures()
             np.savez(self.path/"cache"/f"{ident}.npz",
                      text=np.asarray(text_rows, dtype="float32"), image=np.asarray(image_rows, dtype="float32"))
             entry = dict(file=shown, key=key, signature=signature, chunks=chunks, images=images, warnings=warnings)
             self.write(self.path/"cache"/f"{ident}.json", json.dumps(entry, ensure_ascii=False).encode())
             return entry
 
+        async def worker(queue, tmp):
+            for shown, path in queue:
+                if cancel.is_set() or broken:
+                    return
+                progress["current"] = shown
+                ident = hashlib.sha1(shown.encode()).hexdigest()[:16]
+                try:
+                    info = path.stat()
+                    key = [info.st_size, info.st_mtime_ns]
+                    entry = self.cached(ident, key, signature) if reuse else None
+                    if entry:
+                        progress["reused"] += 1
+                    else:
+                        work = Path(tmp)/ident  # files in flight must not share scratch names
+                        work.mkdir()
+                        try:
+                            entry = await one(shown, path, ident, key, work)
+                        finally:
+                            shutil.rmtree(work, ignore_errors=True)
+                except Stopped:
+                    return
+                except Exception as exc:  # one bad file must not end the batch
+                    try:
+                        await healthy()  # but a service that went away must
+                    except Exception as gone:
+                        broken.append(gone)
+                        return
+                    failed.append(dict(file=shown, reason=str(exc)[:200] or type(exc).__name__))
+                else:
+                    done[ident] = shown
+                    progress["chunks"] += len(entry["chunks"])
+                    progress["images"] += len(entry["images"])
+                    progress["warnings"] += [dict(file=shown, reason=w) for w in entry["warnings"]][:20]
+                    del progress["warnings"][200:]
+                progress["done"] += 1
+                progress["stages"] = table()
+
         status, started = "failed", time.monotonic()
         try:
             with tempfile.TemporaryDirectory() as tmp:
-                try:
-                    await warm(Path(tmp))
-                    started = time.monotonic()
-                    for shown, path in files.items():
-                        check()
-                        progress["current"] = shown
-                        ident = hashlib.sha1(shown.encode()).hexdigest()[:16]
-                        try:
-                            info = path.stat()
-                            key = [info.st_size, info.st_mtime_ns]
-                            entry = self.cached(ident, key, signature) if reuse else None
-                            if entry:
-                                progress["reused"] += 1
-                            else:
-                                entry = await one(shown, path, ident, key, Path(tmp))
-                        except Stopped:
-                            raise
-                        except Exception as exc:  # one bad file must not end the batch
-                            await healthy()  # but a service that went away must
-                            failed.append(dict(file=shown, reason=str(exc)[:200] or type(exc).__name__))
-                        else:
-                            done[ident] = shown
-                            progress["chunks"] += len(entry["chunks"])
-                            progress["images"] += len(entry["images"])
-                            progress["warnings"] += [dict(file=shown, reason=w) for w in entry["warnings"]][:20]
-                            del progress["warnings"][200:]
-                        progress["done"] += 1
-                        progress["stages"] = table()
-                    status = "done"
-                except Stopped:
-                    status = "stopped"
+                await warm(Path(tmp))
+                started = time.monotonic()
+                queue = iter(files.items())  # shared: each worker takes the next file
+                await asyncio.gather(*(worker(queue, tmp) for _ in range(inflight)))
+                if broken:
+                    raise broken[0]
+                status = "done" if progress["done"] == len(files) else "stopped"
+            done = dict(sorted(done.items(), key=lambda item: item[1]))
             manifest = dict(name=self.name, dirs=dirs, signature=signature, files=done, total=len(files),
                             chunks=progress["chunks"], images=progress["images"], failed=failed[:200],
                             skipped_count=len(skipped), complete=status == "done",
@@ -405,6 +474,7 @@ class Library:
                               files=progress["done"], total=len(files), failed=len(failed),
                               skipped=len(skipped), reused=progress["reused"], chunks=progress["chunks"],
                               images=progress["images"], seconds=round(time.monotonic()-started, 3),
+                              mode="parallel" if workers else "serial", workers=workers,
                               models={k: v for k, v in (models or {}).items() if k != "doc_model"},
                               stages=table())
                 with runs.open("a", encoding="utf-8") as out:
@@ -489,10 +559,10 @@ class Builder:
         state.pop("started", None)
         return state
 
-    def start(self, name, work, finish):
+    def start(self, name, work, finish, **shown):
         """work(progress, cancel) runs in its own thread and returns the final status."""
         self.cancel.clear()
-        progress = dict(status="running", name=name, started=time.monotonic(), total=0, done=0)
+        progress = dict(shown, status="running", name=name, started=time.monotonic(), total=0, done=0)
         with self.lock:
             self.state = progress
 

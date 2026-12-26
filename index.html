@@ -212,6 +212,7 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 #libImages figure{margin:0;border:1px solid var(--line);border-radius:8px;padding:6px;min-width:0}
 #libImages img{width:100%;height:120px;object-fit:contain}#libImages figcaption{font-size:11px;overflow-wrap:anywhere;color:var(--muted)}
 #libPerfBox td,#libPerfBox th{text-align:right;white-space:nowrap}#libPerfBox td:nth-child(-n+2),#libPerfBox th:nth-child(-n+2){text-align:left}
+.tasks.single{grid-template-columns:minmax(0,1fr)}
 #libTexts li{margin:6px 0}#libTexts div{white-space:pre-wrap;overflow-wrap:anywhere}
 </style>
 <main>
@@ -269,29 +270,8 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <div><h2>离线建库 / Offline <small id="offProgress"></small></h2><div class="chain" id="offline"></div></div>
 <div><h2>在线问答 / Online <small id="onProgress"></small></h2><div class="chain" id="online"></div></div>
 </section>
-<section><h2><i>03</i>链路试跑与预热 / Trial &amp; warmup</h2>
-<button id="resumeDraft" hidden>返回草稿以配置或执行 / Resume draft</button>
-<small>合成输入 · 离线使用临时索引，在线读取所选索引 · 试跑可选，执行前须预热 / Synthetic inputs only</small>
-<div class="tasks"><div id="offlineTask" tabindex="-1"><h3>离线建库 / Offline</h3>
-<label>输入 <select id="offlineKind"><option value="sample">公开合成样例 / Sample</option><option value="text">文本 / TXT · MD</option><option value="ocr">图文 / PDF · OCR</option></select></label>
-<div class="prepare-actions"><button id="offlinePreview">预览 / Preview</button><button id="offlineTrial" disabled>试跑 / Trial</button><button id="offlineWarm" disabled>链路预热 / Warmup</button></div>
-<small class="next" id="offlineNext"></small><div id="offlinePrep" role="status"></div><ul class="prepare-results" id="offlineSelection"></ul><div class="chainResult" id="offlineResult"></div>
-<div class="execute"><h2><i>04</i>执行建库 / Build</h2>
-<a href="#library">在下方“建库与检索”卡片执行；建好的资料库可在右侧“兼容索引”中选择</a></div></div>
-<div><h3>在线问答 / Online</h3>
-<label>任务 <select id="onlineKind"><option value="ask">问答 / Ask</option><option value="bench">并发基准 / Bench</option></select>
-<select id="onlineMode" aria-label="在线输入"><option value="text">文本 / Text</option><option value="audio">语音 / ASR</option></select></label>
-<label>兼容索引 / Index <select id="index"></select></label>
-<a href="#library" id="noIndex">先建库 / Build a library first</a>
-<div class="prepare-actions"><button id="onlinePreview">预览 / Preview</button><button id="onlineTrial" disabled>试跑 / Trial</button><button id="onlineWarm" disabled>链路预热 / Warmup</button></div>
-<small class="next" id="onlineNext"></small><div id="onlinePrep" role="status"></div><ul class="prepare-results" id="onlineSelection"></ul><div class="chainResult" id="onlineResult"></div>
-<div class="execute"><h2><i>04</i>执行在线任务 / Run</h2>
-<input id="q" aria-label="会议问题" maxlength="200" required value="2030-04-08 的项目评审会议几点开始，需要准备什么？">
-<div id="audioOptions" hidden><label>语音 <input id="wav" type="file" accept=".wav"></label><small>16 kHz PCM16 · 单声道 ≤30 s</small></div>
-<div id="benchOptions" hidden><label>并发 <select id="parallel"></select></label> <label>请求 <input type="number" id="total" value="4" min="1" max="24"></label></div>
-<button class="primary" id="onlineRun" disabled>执行问答 / Ask</button></div></div></div></section>
 <section id="library">
-<div class="toolbar"><h2><i>04</i>建库与检索 / Build &amp; search <small>目录建库 · 文搜文、文搜图、图搜图</small></h2><span id="libState" role="status"></span><button id="libReload" type="button">刷新目录 / Rescan</button></div>
+<div class="toolbar"><h2><i>03</i>建库与检索 / Build &amp; search <small>目录建库 · 文搜文、文搜图、图搜图</small></h2><span id="libState" role="status"></span><button id="libReload" type="button">刷新目录 / Rescan</button></div>
 <small>勾选测试机上的目录（可多选，含子目录）；自有数据请复制到 <code id="libRoot"></code>。系统按内容分流：TXT/MD 和 PDF 文字页进文本索引；图片、PDF 扫描页和插图既做 OCR，也做图像向量。</small>
 <div id="libError" role="alert"></div>
 <div class="lib-grid">
@@ -299,6 +279,8 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <div class="lib-models" id="libModels"></div>
 <small>检测、识别、文档编码用链路编排中当前选中的模型</small>
 <div class="toolbar"><label>名称 <input id="libName" maxlength="40" value="dataset1"></label><label>图像向量 <select id="libImage"></select></label></div>
+<div class="toolbar"><label>流水线 <select id="libMode"><option value="serial">串行 / Serial</option><option value="parallel">并行 / Parallel</option></select></label>
+<span id="libWorkers" hidden><label>解析+OCR 并发 <select data-stage-workers="ocr"><option>1</option><option>2</option><option selected>4</option></select></label> <label>文本编码并发 <select data-stage-workers="doc"><option>1</option><option selected>2</option><option>4</option></select></label> <label>图像编码并发 <select data-stage-workers="image"><option>1</option><option selected>2</option><option>4</option></select></label></span></div>
 <label title="默认每个文件都走完整流水线，用于测性能"><input type="checkbox" id="libReuse"> 沿用缓存（只处理新增或改动的文件）</label>
 <div class="toolbar"><button class="primary" id="libBuild" type="button" disabled>执行建库 / Build</button><button id="libCancel" type="button" hidden>取消 / Cancel</button><button id="libClear" type="button" disabled title="删除全部资料库；原始文件和建库记录保留">清库 / Clear all</button></div>
 <progress id="libProgress" aria-label="建库进度" hidden></progress><div id="libSummary" role="status"></div>
@@ -310,10 +292,31 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <small id="libNote" role="status"></small><div id="libImages"></div><ol id="libTexts"></ol></div>
 </div>
 <div id="libPerfBox" hidden><h3>流水线性能 / Pipeline performance <small id="libPerfOf"></small></h3>
-<div class="scroll"><table><thead><tr><th>阶段</th><th>模型 · 精度 · 设备</th><th>数量</th><th>耗时 s</th><th>单项 ms</th><th>吞吐 /s</th><th>占比</th></tr></thead><tbody id="libPerf"></tbody></table></div></div>
+<div class="scroll"><table><thead><tr><th>阶段</th><th>模型 · 精度 · 设备</th><th>数量</th><th title="各次调用耗时之和，并行时相互重叠">累计耗时 s</th><th title="该阶段至少有一个调用在进行的时间">活跃时长 s</th><th title="累计耗时 ÷ 数量">单项 ms</th><th>吞吐 /s</th><th>占比</th></tr></thead><tbody id="libPerf"></tbody></table></div></div>
 <details id="libRunsBox" hidden><summary></summary><button id="libCsv" type="button">下载 CSV</button>
-<div class="scroll"><table><thead><tr><th>时间</th><th>名称</th><th>状态</th><th>文件 / 失败</th><th>文本块</th><th>图片</th><th>总耗时 s</th><th>OCR 页图/s</th><th>文本编码 块/s</th><th>图像编码 张/s</th><th>设备（文本 / 图像）</th></tr></thead><tbody id="libRuns"></tbody></table></div></details>
+<div class="scroll"><table><thead><tr><th>时间</th><th>名称</th><th>模式</th><th>状态</th><th>文件 / 失败</th><th>文本块</th><th>图片</th><th>总耗时 s</th><th>OCR 页图/s</th><th>文本编码 块/s</th><th>图像编码 张/s</th><th>设备（文本 / 图像）</th></tr></thead><tbody id="libRuns"></tbody></table></div></details>
+<details id="offlineCheck"><summary>链路自检（合成样例，可选）：不读目录，只检查文档编码和 OCR 能否调用</summary>
+<div id="offlineTask" tabindex="-1">
+<label>输入 <select id="offlineKind"><option value="sample">公开合成样例 / Sample</option><option value="text">文本 / TXT · MD</option><option value="ocr">图文 / PDF · OCR</option></select></label>
+<div class="prepare-actions"><button id="offlinePreview">预览 / Preview</button><button id="offlineTrial" disabled>试跑 / Trial</button><button id="offlineWarm" disabled>链路预热 / Warmup</button></div>
+<small class="next" id="offlineNext"></small><div id="offlinePrep" role="status"></div><ul class="prepare-results" id="offlineSelection"></ul><div class="chainResult" id="offlineResult"></div></div>
+</details>
 </section>
+<section><h2><i>04</i>在线问答 / Online Q&amp;A</h2>
+<button id="resumeDraft" hidden>返回草稿以配置或执行 / Resume draft</button>
+<small>选择 03 建好的资料库 · 预览和试跑可选，执行前须预热 · 预热和试跑用合成问题</small>
+<div class="tasks single"><div>
+<label>任务 <select id="onlineKind"><option value="ask">问答 / Ask</option><option value="bench">并发基准 / Bench</option></select>
+<select id="onlineMode" aria-label="在线输入"><option value="text">文本 / Text</option><option value="audio">语音 / ASR</option></select></label>
+<label>兼容索引 / Index <select id="index"></select></label>
+<a href="#library" id="noIndex">先建库 / Build a library first</a>
+<div class="prepare-actions"><button id="onlinePreview">预览 / Preview</button><button id="onlineTrial" disabled>试跑 / Trial</button><button id="onlineWarm" disabled>链路预热 / Warmup</button></div>
+<small class="next" id="onlineNext"></small><div id="onlinePrep" role="status"></div><ul class="prepare-results" id="onlineSelection"></ul><div class="chainResult" id="onlineResult"></div>
+<div class="execute"><h3>执行 / Run</h3>
+<input id="q" aria-label="会议问题" maxlength="200" required value="2030-04-08 的项目评审会议几点开始，需要准备什么？">
+<div id="audioOptions" hidden><label>语音 <input id="wav" type="file" accept=".wav"></label><small>16 kHz PCM16 · 单声道 ≤30 s</small></div>
+<div id="benchOptions" hidden><label>并发 <select id="parallel"></select></label> <label>请求 <input type="number" id="total" value="4" min="1" max="24"></label></div>
+<button class="primary" id="onlineRun" disabled>执行问答 / Ask</button></div></div></div></section>
 <section><h2>硬件拓扑 / Topology</h2><div id="topology"></div></section>
 <section style="grid-column:1/-1"><h2>任务记录 / History</h2><label>类型 <select id="historyKind"><option value="online">在线问答 / 基准测试</option><option value="probe">单模型测速</option></select></label>
 <select id="history" aria-label="任务记录"></select>

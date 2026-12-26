@@ -80,7 +80,8 @@ class Folders(unittest.TestCase):
 
 @unittest.skipUnless(importlib.util.find_spec("numpy"), "numpy required")
 class Build(Folders):
-    def build(self, api, dirs=("datasets",), signature=SIGNATURE, cancel=None, progress=None, reuse=True):
+    def build(self, api, dirs=("datasets",), signature=SIGNATURE, cancel=None, progress=None, reuse=True,
+              workers=None):
         files, skipped = library.scan(self.data, list(dirs))
         target = library.Library(self.root/"libraries", "demo")
         progress = {} if progress is None else progress
@@ -89,7 +90,8 @@ class Build(Folders):
             pass
         status = asyncio.run(target.build(files, skipped, list(dirs), signature, api, "siglip",
                                           progress, cancel or threading.Event(), healthy, reuse,
-                                          dict(doc="e · INT8", doc_model=["e", "INT8"]), self.root/"runs.jsonl"))
+                                          dict(doc="e · INT8", doc_model=["e", "INT8"]), self.root/"runs.jsonl",
+                                          workers))
         return status, target, progress
 
     def test_incremental_search_and_delete(self):
@@ -124,6 +126,34 @@ class Build(Folders):
         self.assertEqual((len(records), records[0]["status"], records[0]["models"]), (4, "done", {"doc": "e · INT8"}))
         library.delete(self.root/"libraries", "demo")
         self.assertEqual(library.libraries(self.root/"libraries"), [])
+
+    def test_parallel_runs_stages_side_by_side_with_the_same_result(self):
+        for n in range(8):
+            (self.data/"b"/f"more{n}.md").write_text(f"图书馆 {n}", "utf-8")
+
+        class Slow(Api):
+            running = peak = 0
+
+            async def embed(self, role, texts):
+                Slow.running += 1
+                Slow.peak = max(Slow.peak, Slow.running)
+                await asyncio.sleep(0.02)
+                Slow.running -= 1
+                return await super().embed(role, texts)
+        workers = dict(ocr=4, doc=2, image=2)
+        status, target, progress = self.build(Slow(), workers=workers)
+        self.assertEqual((status, progress["done"], Slow.peak), ("done", 11, 2), "the doc stage is bounded")
+        parallel = target.load()[0]
+        doc = next(row for row in progress["stages"] if row["key"] == "doc")
+        self.assertGreater(doc["ms"], doc["busy_ms"]*1.5, "cumulative time overlaps, busy time does not")
+        self.build(Api(), reuse=False)
+        self.assertEqual(target.load()[0], parallel, "serial and parallel build the same library")
+        newest, older = library.runs(self.root/"runs.jsonl")[:2]
+        self.assertEqual((newest["mode"], older["mode"], older["workers"]), ("serial", "parallel", workers))
+
+    def test_busy_time_counts_overlaps_once(self):
+        self.assertEqual(library.busy([(0, 2), (1, 3), (5, 6)]), 4)
+        self.assertEqual(list(library.outside(0, 10, [(2, 3), (5, 7)])), [(0, 2), (3, 5), (7, 10)])
 
     def test_clear_keeps_sources_and_records(self):
         self.build(Api())
