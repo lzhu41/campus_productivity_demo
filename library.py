@@ -293,7 +293,7 @@ class Library:
         return entry if complete and entry["key"] == key and entry["signature"] == signature else None
 
     async def build(self, files, skipped, dirs, signature, api, image_kind, progress, cancel, healthy,
-                    reuse=False, models=None, runs=None, workers=None):
+                    reuse=False, models=None, runs=None, workers=None, config=None):
         """signature names the models; a change redoes every file. progress is a shared dict.
 
         Without workers the files go through the chain one at a time. With workers =
@@ -474,7 +474,7 @@ class Library:
                               files=progress["done"], total=len(files), failed=len(failed),
                               skipped=len(skipped), reused=progress["reused"], chunks=progress["chunks"],
                               images=progress["images"], seconds=round(time.monotonic()-started, 3),
-                              mode="parallel" if workers else "serial", workers=workers,
+                              mode="parallel" if workers else "serial", workers=workers, config=config,
                               models={k: v for k, v in (models or {}).items() if k != "doc_model"},
                               stages=table())
                 with runs.open("a", encoding="utf-8") as out:
@@ -623,6 +623,42 @@ def runs(path, limit=50):
         except ValueError:
             continue
     return rows
+
+
+def presets(path):
+    try:
+        return json.loads(path.read_text("utf-8"))
+    except (OSError, ValueError):
+        return []
+
+
+def save_preset(path, name, config):
+    """A named pipeline configuration shared by everyone who opens this machine's page."""
+    if not isinstance(name, str) or not 0 < len(name.strip()) <= 60:
+        raise InputError("配置名称限 1–60 字 / Invalid name")
+    name = name.strip()
+    if config is not None:
+        route = config.get("route") if isinstance(config, dict) else None
+        workers = config.get("workers") if isinstance(config, dict) else None
+        if (not isinstance(route, dict) or set(config) != {"route", "image", "workers"} or len(route) > 20
+                or not all(isinstance(v, str) and len(v) <= 100 for v in [*route, *route.values(), config["image"]])
+                or workers is not None and not valid_workers(workers)):
+            raise InputError("配置无效 / Invalid configuration")
+    rows = presets(path)
+    at = next((i for i, row in enumerate(rows) if row["name"] == name), len(rows))
+    rows[at:at+1] = [] if config is None else [dict(name=name, **config)]
+    if len(rows) > 30:
+        raise InputError("最多保存 30 个配置 / Too many presets")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name+".tmp")
+    tmp.write_text(json.dumps(rows, ensure_ascii=False), "utf-8")
+    tmp.replace(path)
+    return rows
+
+
+def valid_workers(workers):
+    return (isinstance(workers, dict) and set(workers) == {"ocr", "doc", "image"}
+            and all(type(n) is int and n in (1, 2, 4) for n in workers.values()))
 
 
 def publish(base, session):

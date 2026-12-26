@@ -179,7 +179,8 @@ class Handler(BaseHTTPRequestHandler):
             srv = self.server
             return self.respond(200, folders=library.folders(srv.datasets), datasets=str(srv.datasets),
                                 libraries=library.libraries(srv.libraries), job=srv.builder.view(),
-                                runs=library.runs(srv.libraries.parent/"library-runs.jsonl"))
+                                runs=library.runs(srv.libraries.parent/"library-runs.jsonl"),
+                                presets=library.presets(srv.libraries.parent/"library-presets.json"))
         if self.path == "/library/job":
             return self.respond(200, job=self.server.builder.view())
         if self.path.startswith("/library/thumb/"):
@@ -586,6 +587,12 @@ class Handler(BaseHTTPRequestHandler):
             finally:
                 desk.slot.release()
             return self.respond(200, removed=data["name"])
+        if action == "preset":
+            # no config removes the named one
+            with desk.lock:
+                rows = library.save_preset(srv.libraries.parent/"library-presets.json",
+                                           data.get("name"), data.get("config"))
+            return self.respond(200, presets=rows)
         if action == "build":
             return self.library_build(data)
         if action == "search":
@@ -606,12 +613,13 @@ class Handler(BaseHTTPRequestHandler):
             if offline:
                 raise InputError("请先启动服务 / Start first: "+", ".join(offline))
             workers = data.get("workers")
-            if workers is not None and not (isinstance(workers, dict) and set(workers) == {"ocr", "doc", "image"}
-                                            and all(type(n) is int and n in (1, 2, 4) for n in workers.values())):
+            if workers is not None and not library.valid_workers(workers):
                 raise InputError("并发须为 1、2 或 4 / Invalid concurrency")
             files, skipped = library.scan(srv.datasets, data.get("dirs"))
             signature = {key: " · ".join(metadata[key][:2]) for key in ids}
             dirs, reuse = data["dirs"], data.get("reuse") is True
+            # what a saved configuration holds, so the page can match it to measured times
+            used = dict(route=data["route"], image=data["image"], workers=workers)
             models = {key: " · ".join([*metadata[key][:2], metadata[key][-1]]) for key in ids}
             models["doc_model"] = metadata["doc"][:2]
             runs = srv.libraries.parent/"library-runs.jsonl"
@@ -628,7 +636,7 @@ class Handler(BaseHTTPRequestHandler):
 
                     return await target.build(files, skipped, dirs, signature, api, kind,
                                               progress, cancel, healthy, reuse, models, runs,
-                                              workers)
+                                              workers, used)
                 return asyncio.run(office(srv.mode, config, operation))
 
             def finish():

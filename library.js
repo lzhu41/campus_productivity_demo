@@ -127,6 +127,42 @@ function csv(){
  a.href=URL.createObjectURL(new Blob(['\ufeff'+[head,...lines].map(l=>l.map(quote).join(',')).join('\r\n')],{type:'text/csv'}));
  a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
 }
+// A configuration is what decides how a build runs: models, devices and concurrency.
+const currentConfig=()=>({route:route(),image:$('#libImage').value,workers:workers()});
+const configKey=c=>JSON.stringify([c.route.det,c.route.rec,c.route.doc,c.image,
+ c.workers&&[c.workers.ocr,c.workers.doc,c.workers.image]]);
+function chipView(){
+ if(!data||!info)return;
+ const now=configKey(currentConfig());
+ $('#libChips').replaceChildren(...data.presets.map(p=>{
+  const chip=el('span','','lib-chip'),use=el('button',p.name),drop=el('button','×');
+  const run=data.runs.find(r=>r.status==='done'&&!r.reused&&r.config&&configKey(r.config)===configKey(p));
+  use.type=drop.type='button';use.setAttribute('aria-pressed',configKey(p)===now);
+  use.append(el('small',run?`${num(run.seconds)} s / ${count(run.files)} 文件`:'未实测'));
+  use.title=run?`最近实测 ${new Date(run.ts).toLocaleString()} · ${run.dirs.join('、')}`:'用此配置建库后显示耗时';
+  use.onclick=()=>applyPreset(p);
+  drop.title='删除此配置';drop.onclick=()=>{if(confirm(`删除配置 ${p.name}？`))storePreset(p.name,null)};
+  chip.append(use,drop);return chip;
+ }));
+}
+function applyPreset(p){
+ fail();
+ if(!preset({...p.route}))return;
+ localStorage.libraryImage=p.image;models='';
+ $('#libMode').value=p.workers?'parallel':'serial';$('#libWorkers').hidden=!p.workers;
+ if(p.workers)for(const s of document.querySelectorAll('[data-stage-workers]'))s.value=p.workers[s.dataset.stageWorkers];
+ modelView();chipView();
+}
+async function storePreset(name,config){
+ fail();
+ try{data.presets=(await post('library',{action:'preset',name,config})).presets;chipView()}catch(e){fail(e)}
+}
+function savePreset(){
+ const config=currentConfig(),w=config.workers;
+ const used=buildRoles.map(k=>endpointFor(k,draftRoute[k])).concat(imageServices().find(s=>s.id===config.image));
+ const name=prompt('配置名称',`${w?`并行 ${w.ocr}/${w.doc}/${w.image}`:'串行'} · ${[...new Set(used.map(s=>s?.device).filter(Boolean))].join('+')}`);
+ if(name?.trim())storePreset(name.trim(),config);
+}
 // The online chain offers each library as an index.
 async function syncIndexes(){
  const session=await post('session');
@@ -134,7 +170,7 @@ async function syncIndexes(){
 }
 async function reload(changed=false){
  data=await get('/library');job=data.job;
- folderView();libraryList();jobView();runsView();perfView();modelView();
+ folderView();libraryList();jobView();runsView();perfView();modelView();chipView();
  if(changed)await syncIndexes();
 }
 async function poll(){
@@ -169,9 +205,11 @@ async function search(extra){
   results(await post('library',{action:'search',name:$('#libSelect').value,route:route(),image:$('#libImage').value,...extra}));
  }catch(e){$('#libNote').textContent='';fail(e)}
 }
-$('#libMode').onchange=()=>{$('#libWorkers').hidden=$('#libMode').value==='serial'};
+$('#libMode').onchange=()=>{$('#libWorkers').hidden=$('#libMode').value==='serial';chipView()};
+for(const s of document.querySelectorAll('[data-stage-workers]'))s.onchange=chipView;
+$('#libSavePreset').onclick=savePreset;
 $('#libReload').onclick=()=>reload().catch(fail);
-$('#libImage').onchange=()=>{localStorage.libraryImage=$('#libImage').value;modelView()};
+$('#libImage').onchange=()=>{localStorage.libraryImage=$('#libImage').value;modelView();chipView()};
 $('#libSelect').onchange=()=>{libraryInfo();results({notes:[],ms:{},images:[],text:[]});modelView()};
 $('#libBuild').onclick=async()=>{
  fail();gate('libBuild','启动中');
@@ -207,5 +245,5 @@ $('#libPicture').onchange=async e=>{
  search({picture:await encoded(file)});
 };
 reload().catch(fail);
-setTimeout(poll,1000);setInterval(modelView,2000);
+setTimeout(poll,1000);setInterval(()=>{modelView();chipView()},2000);
 })();
