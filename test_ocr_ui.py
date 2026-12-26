@@ -127,7 +127,7 @@ class OcrUi(unittest.TestCase):
             self.assertEqual(page.locator("#offline article").count(), 6)
             self.assertEqual(page.locator("#offline svg").count(), 5)
             self.assertEqual(page.locator("#online article").count(), 8)
-            for width, columns in ((1440, 6), (1024, 3), (375, 1)):
+            for width, columns in ((1440, 6), (1024, 3), (375, 1)):  # without the library card's PDF tools
                 page.set_viewport_size(dict(width=width, height=900))
                 xs = page.locator("#offline article").evaluate_all("a=>a.map(n=>n.offsetLeft)")
                 self.assertEqual(len(set(xs)), columns)

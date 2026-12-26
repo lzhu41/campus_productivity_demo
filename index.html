@@ -44,12 +44,12 @@ td:last-child,td:nth-last-child(2){text-align:right}td,th{border-color:var(--lin
 @media(min-width:1900px){#config{align-self:start}.chip{display:grid;grid-template-columns:1fr 1fr;align-content:start}.chip h3{grid-column:1/-1}}
 #flows{grid-column:1/-1;display:grid;gap:18px}
 .chain{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:18px;position:relative}
-@media(min-width:1201px){#offline{grid-template-columns:1fr 1.65fr repeat(4,minmax(0,1fr))}#offline.seven{grid-template-columns:1fr 1.65fr repeat(5,minmax(0,1fr))}}
+#offline{grid-template-columns:repeat(5,minmax(0,1fr))}#offline:not(:has([data-stage=pdftext])){grid-template-columns:1fr 1.65fr repeat(4,minmax(0,1fr))}
+@media(min-width:1201px){.chain article{grid-row:var(--wide-row);grid-column:var(--wide-column)}.chain article[data-wide=down] svg{transform:rotate(90deg);left:calc(50% - 10px);top:calc(100% + 4px)}.chain article[data-wide=left] svg{transform:rotate(180deg);left:-20px}}
 @media(min-width:601px) and (max-width:1200px){
- #offline:not(.seven){grid-template-columns:repeat(3,minmax(0,1fr))}
- #offline:not(.seven) article:nth-child(3) svg{transform:rotate(90deg);left:calc(50% - 10px);top:calc(100% + 4px)}
- #offline:not(.seven) article:nth-child(n+4){grid-row:2;grid-column:var(--reverse)}
- #offline:not(.seven) article:nth-child(n+4) svg{transform:rotate(180deg);left:-20px;top:calc(50% - 6px)}
+ #offline{grid-template-columns:repeat(4,minmax(0,1fr))}#offline:not(:has([data-stage=pdftext])){grid-template-columns:repeat(3,minmax(0,1fr))}
+ .chain article{grid-row:var(--narrow-row);grid-column:var(--narrow-column)}
+ .chain article[data-narrow=down] svg{transform:rotate(90deg);left:calc(50% - 10px);top:calc(100% + 4px)}.chain article[data-narrow=left] svg{transform:rotate(180deg);left:-20px}
 }
 .chain article{display:flex;flex-direction:column;justify-content:center;position:relative;min-width:0;border:1px solid var(--line);border-radius:9px;background:var(--paper);padding:8px 3px;text-align:center;line-height:1.35}
 .lamp{position:absolute;top:5px;right:5px;width:9px;height:9px;border-radius:50%;background:#a3adba}
@@ -68,9 +68,9 @@ aside details{margin-top:10px;border-top:1px solid #476074;padding-top:8px;white
 aside summary{color:#e6f2ff}aside h2{margin:0}#metricsExport{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:8px 0;font-size:13px}#metricsExport input{width:5em}#plots figure{margin:6px 0}#plots figcaption{display:flex;justify-content:space-between;align-items:baseline}
 #plots strong{font-size:19px}#plots canvas{height:68px;display:block;background:transparent;cursor:crosshair}
 #cursor{display:block;min-height:24px;font-size:12px;color:#fff}#band{display:block;height:21px;background:transparent}
-@media(max-width:1200px){.chain{grid-template-columns:repeat(4,minmax(0,1fr))}.chain article:nth-child(4) svg{transform:rotate(90deg);left:calc(50% - 10px);top:calc(100% + 4px)}.chain article:nth-child(n+5){grid-row:2;grid-column:var(--reverse)}.chain article:nth-child(n+5) svg{transform:rotate(180deg);left:-20px}.task{grid-template-columns:1fr 1fr}.task .actions{grid-area:1/2;justify-self:end}}
+@media(max-width:1200px){.chain{grid-template-columns:repeat(4,minmax(0,1fr))}.task{grid-template-columns:1fr 1fr}.task .actions{grid-area:1/2;justify-self:end}}
 @media(max-width:980px){aside{position:relative;max-height:none;top:auto}main{display:flex;flex-direction:column}main>div{display:contents}header{order:-4}#overview{order:-3}aside{order:-2;width:100%}#flows{order:-1}#plots .charts{gap:8px}}
-@media(max-width:600px){#plots figcaption,#plots strong{font-size:13px}.chain{grid-template-columns:1fr;gap:16px}.chain article:nth-child(n){grid-row:auto;grid-column:auto;display:grid;grid-template-columns:1fr 1fr 1.1fr;align-items:center;min-height:45px;padding:5px}.chain article:nth-child(n) svg{transform:rotate(90deg);left:calc(50% - 10px);top:calc(100% + 3px)}.chain em{margin:0}#memory strong{font-size:14px}#flows h2{flex-wrap:wrap}}
+@media(max-width:600px){#plots figcaption,#plots strong{font-size:13px}.chain,#offline:nth-child(n),#offline:not(:has([data-stage=pdftext])){grid-template-columns:1fr;gap:16px}.chain article:nth-child(n){grid-row:auto;grid-column:auto;display:grid;grid-template-columns:1fr 1fr 1.1fr;align-items:center;min-height:45px;padding:5px}.chain article:nth-child(n) svg{transform:rotate(90deg);left:calc(50% - 10px);top:calc(100% + 3px)}.chain em{margin:0}#memory strong{font-size:14px}#flows h2{flex-wrap:wrap}}
 .chain article{justify-content:flex-start;overflow-wrap:anywhere}
 .stageMeta{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:12px;margin:7px 0;padding:7px 0;border-block:1px solid var(--line);width:100%;text-wrap:balance}
 .stageMeta span:first-child{font-weight:550}.stageMeta b,#flowMode{color:var(--accent);font-weight:600}
@@ -217,7 +217,7 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 #libImages img{width:100%;height:120px;object-fit:contain}#libImages figcaption{font-size:11px;overflow-wrap:anywhere;color:var(--muted)}
 .libNumbers td,.libNumbers th{text-align:right;white-space:nowrap}.libNumbers td:first-child,.libNumbers th:first-child{text-align:left}#libCompare .best{font-weight:700;color:var(--accent)}#libCompare .group{font-weight:600;background:var(--tint)}
 #libPerfBox td,#libPerfBox th{text-align:right;white-space:nowrap}#libPerfBox td:nth-child(-n+2),#libPerfBox th:nth-child(-n+2){text-align:left}
-#libChips{display:flex;flex-wrap:wrap;gap:6px}.lib-chip{display:inline-flex}.lib-chip button{border-radius:14px 0 0 14px;padding:5px 10px}.lib-chip button+button{border-radius:0 14px 14px 0;border-left:0;color:var(--muted)}.lib-chip button[aria-pressed="true"]{border-color:var(--accent);color:var(--accent);font-weight:600}.lib-chip small{margin-left:6px}
+#libChips{display:flex;flex-wrap:wrap;gap:6px}.lib-chip{display:inline-flex}.lib-chip button{border-radius:14px 0 0 14px;padding:5px 10px}.lib-chip button+button{border-radius:0;border-left:0;color:var(--muted);padding:5px 8px;font-size:12px}.lib-chip button:last-child{border-radius:0 14px 14px 0}.lib-chip button[aria-pressed="true"]{border-color:var(--accent);color:var(--accent);font-weight:600}.lib-chip small{margin-left:6px}
 #libHistory:not([hidden]){color:#b45309;font-size:12px;margin:4px 0}
 .tasks.single{grid-template-columns:minmax(0,1fr)}
 #libTexts li{margin:6px 0}#libTexts div{white-space:pre-wrap;overflow-wrap:anywhere}
@@ -269,7 +269,8 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <div class="presets">
 <h2><i>02</i>链路编排 / Pipeline <small>仅在线服务 · 规划、检索词与回答共享 LLM</small></h2>
 <div class="toolbar"><button id="base">外围模型用 CPU</button><button id="mix">外围模型用 <span data-site="igpu">UHD 770</span></button><span id="variant"></span>
-<button id="save">保存 / Save</button><button id="restore">恢复 / Restore</button><button class="run" id="refresh">刷新模型 / Discover</button></div>
+<button id="save" title="只存在本浏览器，只含模型与设备">暂存草稿 / Stash</button><button id="restore">取回草稿 / Restore</button><button class="run" id="refresh">刷新模型 / Discover</button></div>
+<div class="toolbar" id="libPresets"><b>已存配置 / Saved</b><span id="libChips"></span><button id="libSavePreset" type="button" title="保存 02 的模型与设备，以及 03 的流水线、PDF 读法和并发；所有访问者共用">＋ 保存当前配置</button></div>
 <small id="policy"></small>
 <div id="migration" role="status"></div>
 <details><summary id="preset"></summary><div id="inventory"></div></details></div>
@@ -283,11 +284,11 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <div class="toolbar"><h2><i>03</i>建库与检索 / Build &amp; search <small>目录建库 · 文搜文、文搜图、图搜图</small></h2><span id="libState" role="status"></span><button id="libReload" type="button">刷新目录 / Rescan</button></div>
 <small>勾选测试机上的目录（可多选，含子目录）；自有数据请复制到 <code id="libRoot"></code>。系统按内容分流：TXT/MD 和 PDF 文字页直接分块；图片、PDF 扫描页和插图做 OCR；轻量多模态流水线还给图片做图像向量。</small>
 <div id="libError" role="alert"></div>
-<div class="toolbar" id="libPresets"><b>配置 / Presets</b><span id="libChips"></span><button id="libSavePreset" type="button" title="保存当前选中的模型、设备和流水线设置；所有访问者共用">＋ 保存当前配置</button></div>
 <div class="lib-grid">
 <div><h3>建库 / Build</h3>
 <label>流水线 <select id="libPipeline"><option value="text">文本型 · OCR + 文本向量 + 重排</option><option value="light" selected>轻量多模态 · 文本向量 + SigLIP2 图像向量</option></select></label>
-<label title="用于比较两种读法：直接读 PDF 文字层，或把每页渲染成图做 OCR">PDF 处理 <select id="libPdf"><option value="text">优先读文字层，扫描页和插图做 OCR</option><option value="ocr">全部页面做 OCR（不读文字层）</option></select></label>
+<label title="用于比较两种读法：直接读 PDF 文字层，或把每页渲染成图做 OCR">PDF 处理 <select id="libPdf"><option value="text">读文字层（pdftotext），扫描页和插图做 OCR</option><option value="ocr">全部页面做 OCR（pdftoppm 渲染 + PP-OCRv5）</option></select></label>
+<small id="libPdfNote"></small>
 <div id="libFolders"></div>
 <div id="libHistory" class="lib-note" hidden>02 现在显示的是一条历史任务的配置；这里按当前编排草稿执行。<button id="libDraft" type="button">02 返回当前草稿</button></div>
 <div class="lib-models" id="libModels"></div>
@@ -308,7 +309,7 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <div id="libPerfBox" hidden><h3>流水线性能 / Pipeline performance <small id="libPerfOf"></small></h3>
 <div class="scroll"><table><thead><tr><th>阶段 / Stage</th><th>模型 · 精度 · 设备</th><th>数量</th><th title="各次调用耗时之和，并行时相互重叠">累计耗时 s</th><th title="该阶段至少有一个调用在进行的时间">活跃时长 s</th><th title="累计耗时 ÷ 数量">单项 ms</th><th>吞吐 /s</th><th>占比</th></tr></thead><tbody id="libPerf"></tbody></table></div>
 <div id="libKindBox"><h3>按文件类型 / By file type <small>时间是各文件自身耗时之和，不含沿用缓存的文件；并行时含排队等待</small></h3>
-<div class="scroll"><table class="libNumbers"><thead><tr><th>类型 / Type</th><th>文件</th><th>页数</th><th>整页 OCR</th><th>OCR 张图</th><th>文本块</th><th>块均字数</th><th>图片向量</th><th>文件解析 s</th><th>图文识别 s</th><th>文本向量 s</th><th>图像向量 s</th><th>合计 s</th><th>每文件 ms</th><th>每页 ms</th></tr></thead><tbody id="libKinds"></tbody></table></div></div>
+<div class="scroll"><table class="libNumbers"><thead><tr><th>类型 / Type</th><th>文件</th><th>页数</th><th>整页 OCR</th><th>OCR 张图</th><th>文本块</th><th>块均字数</th><th>图片向量</th><th>文件解析 s</th><th>文字层抽取 s</th><th>页面渲染 s</th><th>插图提取 s</th><th>图文识别 s</th><th>文本向量 s</th><th>图像向量 s</th><th>合计 s</th><th>每文件 ms</th><th>每页 ms</th></tr></thead><tbody id="libKinds"></tbody></table></div></div>
 <div id="libLoadBox"><h3>资源占用 / Resources <small>整机，建库期间；空闲值取预热前 15 s（紧接着上一个任务时会偏高）</small></h3>
 <div class="scroll"><table class="libNumbers"><thead><tr><th>指标</th><th>空闲</th><th>平均</th><th>峰值</th></tr></thead><tbody id="libLoad"></tbody></table></div></div></div>
 <details id="libRunsBox" hidden><summary></summary><button id="libCsv" type="button">下载 CSV</button>

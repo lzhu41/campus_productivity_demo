@@ -596,7 +596,7 @@ class Handler(BaseHTTPRequestHandler):
             # no config removes the named one
             with desk.lock:
                 rows = library.save_preset(srv.libraries.parent/"library-presets.json",
-                                           data.get("name"), data.get("config"))
+                                           data.get("name"), data.get("config"), data.get("rename"))
             return self.respond(200, presets=rows)
         if action == "build":
             return self.library_build(data)

@@ -335,6 +335,7 @@ class PdfModes(unittest.TestCase):
         self.assertEqual(texts, [(1, "recognised words"), (2, "recognised words")])
         self.assertNotIn("pdftotext", calls)
         self.assertEqual((trace.counts["pages"], trace.counts["page_ocr"], pictures), (2, 2, []))
+        self.assertEqual({k: len(v) for k, v in trace.spans.items() if k not in ("det", "rec")}, {"render": 2, "ocr": 2, "figures": 2})
 
 
 class LongLines(unittest.TestCase):
@@ -349,6 +350,20 @@ class LongLines(unittest.TestCase):
         self.assertTrue(all(p.shape[1] <= 320 for p in parts))
         self.assertEqual(sum(p.shape[1] for p in parts), 1000)
         self.assertEqual(len(pieces(line[:, :300])), 1)
+
+
+class Presets(unittest.TestCase):
+    def test_rename_keeps_place_and_settings(self):
+        config = dict(route=dict(doc="CPU"), image="", workers=None, pipeline="text", pdf="ocr")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"presets.json"
+            library.save_preset(path, "a", config)
+            library.save_preset(path, "b", dict(config, pdf="text"))
+            rows = library.save_preset(path, "a", None, "c")
+            self.assertEqual([(r["name"], r["pdf"]) for r in rows], [("c", "ocr"), ("b", "text")])
+            with self.assertRaises(InputError):
+                library.save_preset(path, "c", None, "b")
+            self.assertEqual([r["name"] for r in library.save_preset(path, "c", None)], ["b"])
 
 
 class Routes(unittest.TestCase):

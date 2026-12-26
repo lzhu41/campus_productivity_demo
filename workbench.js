@@ -46,7 +46,7 @@ function setPaused(value){
 let draftRoute={},panelKey=null,working=false;
 // What library.js knows about a build: the stages at work and broken, and the picture model
 // of a multimodal pipeline (undefined when the pipeline has no picture stage).
-const buildState={active:[],errors:[],image:undefined};
+const buildState={active:[],errors:[],image:undefined,pdf:undefined};
 const lampNames={green:'运行中',yellow:'待命',grey:'模型未载入',red:'错误'};
 const steps={offline:{},online:{}};
 let services=[],serviceTime=null,operator=false,fresh=false,endpointId,revision=0,jobs=[];
@@ -135,7 +135,7 @@ function topology(job){
 function describe(){
  $('#migration').textContent='';
  indexes(info.indexes);
- $('#save').textContent='保存 / Save';
+ $('#save').textContent='暂存草稿 / Stash';
  if(current?.status==='running'){topology(current);return}
  $('#runPanel').hidden=true;
  retained=null;$('#summary').textContent='';$('#rows').replaceChildren();$('output').textContent='';
@@ -157,7 +157,7 @@ function routes(saved){
  $('#base').onclick=()=>preset();$('#mix').onclick=()=>preset(null,true);
  $('#save').onclick=()=>{
   localStorage.caseRoute=JSON.stringify({version:3,route:route()});
-  gate('restore','');$('#save').textContent='已保存 / Saved';
+  gate('restore','');$('#save').textContent='已暂存 / Stashed';
  };
  $('#restore').onclick=()=>{
   try{
@@ -778,6 +778,22 @@ function lamps(){
   lamp.dataset.lamp=state;lamp.title=lampNames[state];lamp.setAttribute('aria-label',lampNames[state]);
  }
 }
+// The PDF tools a build runs, as cards of their own: [stage, name, English, what runs, whether it does].
+function pdfCards(){
+ const ocr=buildState.pdf==='ocr',light=buildState.image!==undefined;
+ return [['pdftext','文字层抽取','PDF text layer','pdftotext · CPU',!ocr,ocr?'全部 OCR 时不执行':'有文字层的页'],
+  ['render','页面渲染','Render page','pdftoppm · CPU',true,ocr?'每一页':'仅无文字层的页'],
+  ['figures','插图提取','PDF figures','pdfimages · CPU',!ocr||light,!ocr?'页内插图 → OCR':light?'页内插图 → 图像向量':'本次不执行']]
+  .map(([stage,cn,en,tool,runs,when])=>{
+   const node=el('article','',runs?'waiting':'skipped'),meta=el('div','','stageMeta');
+   meta.append(el('span',tool),el('span',when));
+   node.dataset.stage=stage;node.tabIndex=0;node.setAttribute('role','button');
+   node.onclick=()=>{$('#libPdf').scrollIntoView({block:'center'});$('#libPdf').focus({preventScroll:true})};
+   node.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();node.onclick()}};
+   node.append(el('strong',cn),el('small',en),meta,el('em',runs?'建库时执行':'跳过 skipped'),el('span','✎ 在 03 选择','nodeAction'));
+   return node;
+  });
+}
 // The picture encoder only takes part in building, so its card exists only for such a pipeline.
 function imageCard(){
  const s=buildState.image,node=el('article','','waiting');
@@ -820,25 +836,36 @@ function flow(list,nodes={},reuse=false){
   node.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openNode(k)}};
   const single=k==='ocr'&&probe;
   const caption=single?`${probe} 单测 · ${states[state]}`:text?'文本 · Text':`${states[state]} ${state}`;
-  node.append(el('strong',cn),el('small',en),stageMeta(k,profile,nodes,reuse,probe),el('em',caption));
+  let meta=stageMeta(k,profile,nodes,reuse,probe);
+  // With the PDF tools on cards of their own, parsing is what is left of it.
+  if(k==='parse'&&!net&&buildState.pdf!==undefined){
+   meta=el('div','','stageMeta');
+   meta.append(el('span','读文件、按类型分流'),el('span','TXT / MD 直读 · pdfinfo 读页数'),el('b','CPU'));
+  }
+  node.append(el('strong',cn),el('small',en),meta,el('em',caption));
   if(!single&&!reuse&&n?.ms!=null)node.lastChild.append(el('br',''),`${num(n.ms)} ms`);
   const editable=k==='ocr'?ocrRoles.some(isModel):isModel(k);
   node.append(el('span',!editable?'ⓘ 说明':current?'查看 / View':'✎ 配置','nodeAction'));
   return node;
  });
  if(!net&&buildState.image!==undefined)cards.splice(offlineSteps.indexOf('doc')+1,0,imageCard());
+ if(!net&&buildState.pdf!==undefined)cards.splice(offlineSteps.indexOf('parse')+1,0,...pdfCards());
  const root=$(net?'#online':'#offline'),focused=document.activeElement.dataset.stage;
- root.classList.toggle('seven',!net&&cards.length===7);
  cards.forEach((node,i)=>{
-  // column of a card in the second row of a narrow screen, which reads right to left
-  node.style.setProperty('--reverse',(cards.length===7?8:cards.length)-i);
+  // Longer chains run in rows that turn back, so that each arrow points at the next card.
+  for(const [size,columns] of [['wide',net?8:cards.length>6?5:6],['narrow',net?4:cards.length>6?4:3]]){
+   const row=Math.floor(i/columns),across=i%columns;
+   node.style.setProperty(`--${size}-row`,row+1);
+   node.style.setProperty(`--${size}-column`,row%2?columns-across:across+1);
+   if(i<cards.length-1)node.dataset[size]=across===columns-1?'down':row%2?'left':'right';
+  }
   node.append(el('i','','lamp'));
   if(i<cards.length-1)node.append(arrow());
  });
  root.replaceChildren(...cards);
  lamps();
  if(focused)root.querySelector(`[data-stage="${focused}"]`)?.focus({preventScroll:true});
- $(net?'#onProgress':'#offProgress').textContent=reuse?'复用索引 / Reused':!net&&probe?`${labels[probe]} · 单模型测试`:(!net&&!current&&buildState.image!==undefined?'':`${done} 完成 · ${skip} 跳过 / ${steps.length}`)+
+ $(net?'#onProgress':'#offProgress').textContent=reuse?'复用索引 / Reused':!net&&probe?`${labels[probe]} · 单模型测试`:(!net&&!current&&buildState.pdf!==undefined?'':`${done} 完成 · ${skip} 跳过 / ${steps.length}`)+
   (net&&nodes.ttft?.ms!=null?` · TTFT ${nodes.ttft.ms} ms`:'');
 }
 function details(list,row){

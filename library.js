@@ -8,11 +8,12 @@ const pipeline=()=>$('#libPipeline').value;
 const pdfMode=()=>$('#libPdf').value;
 const pdfName=r=>r.pdf==='ocr'?'全部 OCR':'优先文字层';
 const types={text:'文本',pdf:'PDF',image:'图片',other:'不支持'};
-const stageNames={warmup:'预热（不计入吞吐）/ Warm-up',parse:'文件解析 / Parse',ocr:'图文识别合计 / OCR total',det:'↳ 文字检测 / Detection',rec:'↳ 文字识别 / Recognition',
+const stageNames={warmup:'预热（不计入吞吐）/ Warm-up',parse:'文件解析 / Parse',pdftext:'文字层抽取 / pdftotext',render:'页面渲染 / pdftoppm',figures:'插图提取 / pdfimages',ocr:'图文识别合计 / OCR total',det:'↳ 文字检测 / Detection',rec:'↳ 文字识别 / Recognition',
  chunk:'分块 / Chunk',doc:'文本向量 / Doc embedding',image:'图像向量 / Image embedding',save:'写索引与清单 / Index & manifest'};
 const stageModel={det:'det',rec:'rec',doc:'doc',image:'image'};
 // Stages that run no model: say what does the work instead.
-const stageTool={parse:'Poppler / Python · CPU（不用模型）',ocr:'只处理扫描页和 PDF 内嵌图片；有文字层的页不做 OCR',
+const stageTool={parse:'读文件、按类型分流 · Python / pdfinfo · CPU',pdftext:'读取 PDF 文字层 · CPU（不用模型）',
+ render:'PDF 页渲染成图，长边 2,000 像素 · CPU',figures:'取出 PDF 内嵌图片 · CPU',ocr:'只处理扫描页和 PDF 内嵌图片；有文字层的页不做 OCR',
  chunk:'按字符切分 ≤400 字，重叠 40 字 · CPU（不用模型）',save:'FAISS + JSON · CPU'};
 const statuses={done:'完成',stopped:'已取消',failed:'失败',running:'进行中'};
 let data=null,job={status:'idle'},picked=new Set(JSON.parse(localStorage.libraryFolders||'[]')),models='';
@@ -38,6 +39,9 @@ function modelView(){
  if(light)used.push(['图像向量',list.find(s=>s.id===select.value)]);
  $('#libHistory').hidden=!current||current.status==='running';
  $('#libImageBox').hidden=$('#libImageWorkers').hidden=!light;
+ $('#libPdfNote').textContent=pdfMode()==='ocr'
+  ?'不使用 pdftotext：pdftoppm 把每一页渲染成长边 2,000 像素的图 → PP-OCRv5 检测（整页缩到 736×960，保持比例）→ 从原图裁出文字行，长行在空白处切段 → 逐行识别 → 按空行和 400 字分块。'
+  :'pdftotext 抽取文字层；没有文字层的页才用 pdftoppm 渲染后做 OCR；页内插图用 pdfimages 取出后做 OCR。OCR 为 PP-OCRv5 检测 + 识别。';
  const shown=light?used:[...used,['重排（检索用）',endpointFor('rerank',draftRoute.rerank)]];
  $('#libModels').replaceChildren(...shown.map(([name,s])=>
   el('span',`${name}：${s?`${s.model} · ${s.precision} · ${s.device}`:'无'}${s?.state==='online'?'':'（未启动）'}`,
@@ -52,8 +56,10 @@ function pipelineView(picture){
  buildState.active=job.active||[];
  buildState.errors=job.errors||[];
  for(const e of job.error_log||[])noteError(`build|${e.ts}|${e.stage}`,e.ts,`建库 · ${stageNames[e.stage]||e.stage}`,e.message);
+// 02 lists what the build will really do: which of the PDF tools run depends on 03's choices.
+ buildState.pdf=running?job.pdf||'text':pdfMode();
  buildState.image=light?picture||null:undefined;
- const signature=JSON.stringify([light,picture?.id,picture?.state,buildState.active.includes('image')]);
+ const signature=JSON.stringify([buildState.pdf,light,picture?.id,picture?.state]);
  if(signature!==shown02){
   shown02=signature;
   const build=current&&(current.kind==='build'||offline.includes(current.options.role));
@@ -152,7 +158,7 @@ function reportView(run){
  $('#libKinds').replaceChildren(...kinds.map(([kind,r])=>{
   const pages=r.pages||0;
   return row([kindNames[kind],count(r.files),pages?count(pages):'—',pages?count(r.page_ocr??r.scan_pages??0):'—',count(r.ocr_images||0),
-   count(r.chunks||0),r.chunks?num(r.chars/r.chunks):'—',count(r.images||0),seconds(r.parse_ms),seconds(r.ocr_ms),seconds(r.doc_ms),
+   count(r.chunks||0),r.chunks?num(r.chars/r.chunks):'—',count(r.images||0),seconds(r.parse_ms),seconds(r.pdftext_ms),seconds(r.render_ms),seconds(r.figures_ms),seconds(r.ocr_ms),seconds(r.doc_ms),
    seconds(r.image_ms),seconds(r.total_ms),r.files?num(r.total_ms/r.files):'—',pages?num(r.total_ms/pages):'—']);
  }));
  const value=v=>v==null?'—':num(v);
@@ -220,7 +226,7 @@ function csv(){
  const keys=Object.keys(stageNames),quote=v=>`"${String(v??'').replaceAll('"','""')}"`;
  const head=['time','name','pipeline','pdf','mode','ocr_workers','doc_workers','image_workers','status','dirs','files','failed','skipped','reused','chunks','images','seconds',
   'det_model','rec_model','doc_model','image_model',...keys.flatMap(k=>[`${k}_count`,`${k}_ms`,`${k}_busy_ms`])];
- const fields=['files','pages','page_ocr','ocr_images','chunks','images','parse_ms','ocr_ms','doc_ms','image_ms','total_ms'];
+ const fields=['files','pages','page_ocr','ocr_images','chunks','images','parse_ms','pdftext_ms','render_ms','figures_ms','ocr_ms','doc_ms','image_ms','total_ms'];
  const kinds=['pdf','image','text'],measures=[...new Set(data.runs.flatMap(r=>(r.resources||[]).map(x=>x.name)))];
  head.push(...kinds.flatMap(k=>fields.map(f=>`${k}_${f}`)),...measures.flatMap(m=>[`${m} idle`,`${m} mean`,`${m} peak`]));
  const lines=data.runs.map(r=>[new Date(r.ts).toISOString(),r.name,r.pipeline||'light',r.pdf||'text',r.mode||'serial',r.workers?.ocr,r.workers?.doc,r.workers?.image,r.status,r.dirs.join(' '),r.files,r.failed,r.skipped,r.reused,
@@ -244,13 +250,19 @@ function chipView(){
  const now=configKey(currentConfig());
  $('#libChips').replaceChildren(...data.presets.map(p=>{
   const chip=el('span','','lib-chip'),use=el('button',p.name),drop=el('button','×');
+  const over=el('button','覆盖'),rename=el('button','改名');over.type=rename.type='button';
   const run=data.runs.find(r=>r.status==='done'&&!r.reused&&r.config&&configKey(r.config)===configKey(p));
-  use.type=drop.type='button';use.setAttribute('aria-pressed',configKey(p)===now);
+  const same=configKey(p)===now&&Object.entries(p.route).every(([k,v])=>draftRoute[k]===v);
+  use.type=drop.type='button';use.setAttribute('aria-pressed',same);
   use.append(el('small',run?`${num(run.seconds)} s / ${count(run.files)} 文件`:'未实测'));
   use.title=run?`最近实测 ${new Date(run.ts).toLocaleString()} · ${run.dirs.join('、')}`:'用此配置建库后显示耗时';
   use.onclick=()=>applyPreset(p);
   drop.title='删除此配置';drop.onclick=()=>{if(confirm(`删除配置 ${p.name}？`))storePreset(p.name,null)};
-  chip.append(use,drop);return chip;
+  over.title='用当前 02 和 03 的设置覆盖此配置';
+  over.onclick=()=>{if(confirm(`用当前设置覆盖配置 ${p.name}？`))storePreset(p.name,currentConfig())};
+  rename.title='改名';
+  rename.onclick=()=>{const to=prompt('新名称',p.name);if(to?.trim()&&to.trim()!==p.name)storePreset(p.name,null,to.trim())};
+  chip.append(use,over,rename,drop);return chip;
  }));
 }
 function applyPreset(p){
@@ -264,9 +276,9 @@ function applyPreset(p){
  if(p.workers)for(const s of document.querySelectorAll('[data-stage-workers]'))s.value=p.workers[s.dataset.stageWorkers];
  modelView();chipView();
 }
-async function storePreset(name,config){
+async function storePreset(name,config,rename){
  fail();
- try{data.presets=(await post('library',{action:'preset',name,config})).presets;chipView()}catch(e){fail(e)}
+ try{data.presets=(await post('library',{action:'preset',name,config,rename})).presets;chipView()}catch(e){fail(e)}
 }
 function savePreset(){
  const config=currentConfig(),w=config.workers;
@@ -322,7 +334,7 @@ async function search(extra){
 }
 $('#libPipeline').value=localStorage.libraryPipeline==='text'?'text':'light';
 $('#libPdf').value=localStorage.libraryPdf==='ocr'?'ocr':'text';
-$('#libPdf').onchange=()=>{localStorage.libraryPdf=pdfMode();chipView()};
+$('#libPdf').onchange=()=>{localStorage.libraryPdf=pdfMode();modelView();chipView()};
 $('#libPipeline').onchange=()=>{localStorage.libraryPipeline=pipeline();modelView();chipView()};
 $('#libMode').onchange=()=>{$('#libWorkers').hidden=$('#libMode').value==='serial';chipView()};
 for(const s of document.querySelectorAll('[data-stage-workers]'))s.onchange=chipView;

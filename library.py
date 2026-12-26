@@ -44,13 +44,13 @@ PIPELINES = {
 }
 # stage and the unit its count is in; ocr contains det and rec
 PDF_MODES = ("text", "ocr")
-STAGES = (("warmup", "次"), ("parse", "文件"), ("ocr", "张图"), ("det", "次"), ("rec", "行"),
+STAGES = (("warmup", "次"), ("parse", "文件"), ("pdftext", "页"), ("render", "页"), ("figures", "页"), ("ocr", "张图"), ("det", "次"), ("rec", "行"),
           ("chunk", "块"), ("doc", "块"), ("image", "张"), ("save", "文件"))
 
 
 # What a page can light up while a build runs; a stage stays lit this long after its last call,
 # so that calls shorter than the page's polling interval are still seen.
-LAMPS = ("parse", "ocr", "chunk", "doc", "image", "index", "save")
+LAMPS = ("parse", "pdftext", "render", "figures", "ocr", "chunk", "doc", "image", "index", "save")
 LAMP_HOLD = 1.5
 
 
@@ -207,11 +207,13 @@ def figures(path, page, work):
     return [found[n] for n in wanted[:MAX_FIGURES] if n in found]
 
 
-def extract(path, work, ocr_config, check, warn, trace=None, reading=nullcontext, pdf="text"):
+def extract(path, work, ocr_config, check, warn, trace=None, lit=lambda key: nullcontext(), pdf="text",
+            illustrations=True):
     """One file -> ([(page, text)], [(page, origin, picture as BGR array)]).
 
     pdf="text" reads a page's text layer and runs OCR only on scanned pages and pictures;
-    pdf="ocr" never reads the text layer: every page is rendered and recognised.
+    pdf="ocr" never reads the text layer: every page is rendered and recognised. Without
+    illustrations the pictures inside PDF pages are not fetched. lit(stage) marks a stage at work.
     """
     texts, pictures = [], []
     trace = Trace() if trace is None else trace
@@ -219,7 +221,7 @@ def extract(path, work, ocr_config, check, warn, trace=None, reading=nullcontext
     def recognise(page, image):
         start = time.perf_counter()
         try:
-            with reading():
+            with lit("ocr"):
                 text = read_text(image, work, ocr_config, trace).strip()
         except (ValueError, RuntimeError, OSError) as exc:
             warn(f"第 {page} 页 OCR 失败 / OCR failed: {exc}")
@@ -231,6 +233,18 @@ def extract(path, work, ocr_config, check, warn, trace=None, reading=nullcontext
         text = "\n".join(line for line in text.splitlines() if sum(c.isalnum() for c in line) >= 2)
         if text:
             texts.append((page, text))
+
+    @contextmanager
+    def step(key):
+        """One external PDF tool, timed per page as a stage of its own."""
+        start = time.perf_counter()
+        try:
+            with lit(key):
+                yield
+        finally:
+            if isinstance(trace, Timed):
+                trace.spans.setdefault(key, []).append((start, time.perf_counter()))
+            trace.counts[key] = trace.counts.get(key, 0)+1
 
     kind = TYPES[path.suffix.lower()]
     if kind == "text":
@@ -258,23 +272,29 @@ def extract(path, work, ocr_config, check, warn, trace=None, reading=nullcontext
             bounds = ["-f", str(page), "-l", str(page)]
             def render():
                 trace.counts["page_ocr"] = trace.counts.get("page_ocr", 0)+1
-                poppler(work, "pdftoppm", *bounds, "-scale-to", "2000", "-singlefile", "-png", str(path), "scan")
-                return decode(work / "scan.png")
+                with step("render"):
+                    poppler(work, "pdftoppm", *bounds, "-scale-to", "2000", "-singlefile", "-png", str(path), "scan")
+                    return decode(work / "scan.png")
+
+            def embedded():
+                with step("figures"):
+                    return [decode(figure) for figure in figures(path, page, work)]
 
             if pdf == "ocr":
                 image = render()
                 recognise(page, image)  # its figures are part of the page that was just read
-                try:
-                    pictures += [(page, "figure", decode(figure)) for figure in figures(path, page, work)]
-                except InputError as exc:
-                    warn(f"第 {page} 页插图未提取 / Figures skipped: {exc}")
+                if illustrations:
+                    try:
+                        pictures += [(page, "figure", image) for image in embedded()]
+                    except InputError as exc:
+                        warn(f"第 {page} 页插图未提取 / Figures skipped: {exc}")
                 continue
-            text = poppler(work, "pdftotext", *bounds, "-enc", "UTF-8", str(path), "-").decode("utf-8", "replace").strip()
+            with step("pdftext"):
+                text = poppler(work, "pdftotext", *bounds, "-enc", "UTF-8", str(path), "-").decode("utf-8", "replace").strip()
             if text:
                 texts.append((page, text))
                 try:
-                    for figure in figures(path, page, work):
-                        image = decode(figure)
+                    for image in embedded():
                         pictures.append((page, "figure", image))
                         recognise(page, image)
                 except InputError as exc:
@@ -415,7 +435,9 @@ class Library:
 
         async def one(shown, path, ident, key, work):
             warnings, trace = [], Timed()
-            spent, begun = dict(ocr_ms=0.0, parse_ms=0.0, doc_ms=0.0, image_ms=0.0), time.perf_counter()
+            spent = dict(parse_ms=0.0, pdftext_ms=0.0, render_ms=0.0, figures_ms=0.0, ocr_ms=0.0, doc_ms=0.0,
+                         image_ms=0.0)
+            begun = time.perf_counter()
             async with limits["ocr"]:
                 check()
                 start = time.perf_counter()
@@ -423,13 +445,17 @@ class Library:
                     with lit("parse"):
                         texts, pictures = await asyncio.to_thread(extract, path, work, ocr_config, check,
                                                                   warnings.append, trace,
-                                                                  functools.partial(lit, "ocr"), pdf)
+                                                                  lit, pdf,
+                                                                  pdf != "ocr" or "image" in branches)
                 finally:
                     end = time.perf_counter()
-                    add("parse", start, 1, outside(start, end, trace.spans.get("ocr", [])))
-                    spent["ocr_ms"] = sum(b-a for a, b in trace.spans.get("ocr", []))*1000
-                    spent["parse_ms"] = max(0.0, (end-start)*1000-spent["ocr_ms"])
-                    for stage in ("ocr", "det", "rec"):
+                    tools = ("pdftext", "render", "figures", "ocr")
+                    holes = [span for tool in tools for span in trace.spans.get(tool, [])]
+                    add("parse", start, 1, outside(start, end, holes))
+                    for tool in tools:  # not "key": that names this file's cache entry
+                        spent[f"{tool}_ms"] = sum(b-a for a, b in trace.spans.get(tool, []))*1000
+                    spent["parse_ms"] = max(0.0, (end-start)*1000-sum(b-a for a, b in holes)*1000)
+                    for stage in (*tools, "det", "rec"):
                         add(stage, start, trace.counts.get(stage, 0), trace.spans.get(stage, []))
             start = time.perf_counter()
             chunks = []
@@ -747,7 +773,7 @@ def presets(path):
         return []
 
 
-def save_preset(path, name, config):
+def save_preset(path, name, config, rename=None):
     """A named pipeline configuration shared by everyone who opens this machine's page."""
     if not isinstance(name, str) or not 0 < len(name.strip()) <= 60:
         raise InputError("配置名称限 1–60 字 / Invalid name")
@@ -762,8 +788,16 @@ def save_preset(path, name, config):
                 or workers is not None and not valid_workers(workers)):
             raise InputError("配置无效 / Invalid configuration")
     rows = presets(path)
+    if rename is not None:
+        row = next((row for row in rows if row["name"] == name), None)
+        if row is None or not isinstance(rename, str) or not 0 < len(rename.strip()) <= 60:
+            raise InputError("配置不存在或名称无效 / Invalid rename")
+        if any(other["name"] == rename.strip() for other in rows if other is not row):
+            raise InputError("已有同名配置 / Name already used")
+        row["name"] = rename.strip()  # it keeps its place and settings
     at = next((i for i, row in enumerate(rows) if row["name"] == name), len(rows))
-    rows[at:at+1] = [] if config is None else [dict(name=name, **config)]
+    if rename is None:
+        rows[at:at+1] = [] if config is None else [dict(name=name, **config)]
     if len(rows) > 30:
         raise InputError("最多保存 30 个配置 / Too many presets")
     path.parent.mkdir(parents=True, exist_ok=True)
