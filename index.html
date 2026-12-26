@@ -287,10 +287,10 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <div id="libFolders"></div>
 <div id="libHistory" class="lib-note" hidden>02 现在显示的是一条历史任务的配置；这里按当前编排草稿执行。<button id="libDraft" type="button">02 返回当前草稿</button></div>
 <div class="lib-models" id="libModels"></div>
-<small>检测、识别、文档编码用链路编排中当前选中的模型</small>
+<small>检测、识别、文本向量用链路编排中当前选中的模型</small>
 <div class="toolbar"><label>名称 <input id="libName" maxlength="40" value="dataset1"></label><label id="libImageBox">图像向量 <select id="libImage"></select></label></div>
 <div class="toolbar"><label>执行方式 <select id="libMode"><option value="serial">串行 / Serial</option><option value="parallel">并行 / Parallel</option></select></label>
-<span id="libWorkers" hidden><label>解析+OCR 并发 <select data-stage-workers="ocr"><option>1</option><option>2</option><option selected>4</option></select></label> <label>文本编码并发 <select data-stage-workers="doc"><option>1</option><option selected>2</option><option>4</option></select></label> <label id="libImageWorkers">图像编码并发 <select data-stage-workers="image"><option>1</option><option selected>2</option><option>4</option></select></label></span></div>
+<span id="libWorkers" hidden><label>解析+OCR 并发 <select data-stage-workers="ocr"><option>1</option><option>2</option><option selected>4</option></select></label> <label>文本向量并发 <select data-stage-workers="doc"><option>1</option><option selected>2</option><option>4</option></select></label> <label id="libImageWorkers">图像向量并发 <select data-stage-workers="image"><option>1</option><option selected>2</option><option>4</option></select></label></span></div>
 <label title="默认每个文件都走完整流水线，用于测性能"><input type="checkbox" id="libReuse"> 沿用缓存（只处理新增或改动的文件）</label>
 <div class="toolbar"><button class="primary" id="libBuild" type="button" disabled>执行建库 / Build</button><button id="libCancel" type="button" hidden>取消 / Cancel</button><button id="libClear" type="button" disabled title="删除全部资料库；原始文件和建库记录保留">清库 / Clear all</button></div>
 <progress id="libProgress" aria-label="建库进度" hidden></progress><div id="libSummary" role="status"></div>
@@ -304,8 +304,8 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <div id="libPerfBox" hidden><h3>流水线性能 / Pipeline performance <small id="libPerfOf"></small></h3>
 <div class="scroll"><table><thead><tr><th>阶段 / Stage</th><th>模型 · 精度 · 设备</th><th>数量</th><th title="各次调用耗时之和，并行时相互重叠">累计耗时 s</th><th title="该阶段至少有一个调用在进行的时间">活跃时长 s</th><th title="累计耗时 ÷ 数量">单项 ms</th><th>吞吐 /s</th><th>占比</th></tr></thead><tbody id="libPerf"></tbody></table></div></div>
 <details id="libRunsBox" hidden><summary></summary><button id="libCsv" type="button">下载 CSV</button>
-<div class="scroll"><table><thead><tr><th>时间</th><th>名称</th><th>流水线</th><th>执行方式</th><th>状态</th><th>文件 / 失败</th><th>文本块</th><th>图片</th><th>总耗时 s</th><th>OCR 页图/s</th><th>文本编码 块/s</th><th>图像编码 张/s</th><th>设备（文本 / 图像）</th></tr></thead><tbody id="libRuns"></tbody></table></div></details>
-<details id="offlineCheck"><summary>链路自检（合成样例，可选）：不读目录，只检查文档编码和 OCR 能否调用</summary>
+<div class="scroll"><table><thead><tr><th>时间</th><th>名称</th><th>流水线</th><th>执行方式</th><th>状态</th><th>文件 / 失败</th><th>文本块</th><th>图片</th><th>总耗时 s</th><th>OCR 页图/s</th><th>文本向量 块/s</th><th>图像向量 张/s</th><th>设备（文本 / 图像）</th></tr></thead><tbody id="libRuns"></tbody></table></div></details>
+<details id="offlineCheck"><summary>链路自检（合成样例，可选）：不读目录，只检查文本向量和 OCR 能否调用</summary>
 <div id="offlineTask" tabindex="-1">
 <label>输入 <select id="offlineKind"><option value="sample">公开合成样例 / Sample</option><option value="text">文本 / TXT · MD</option><option value="ocr">图文 / PDF · OCR</option></select></label>
 <div class="prepare-actions"><button id="offlinePreview">预览 / Preview</button><button id="offlineTrial" disabled>试跑 / Trial</button><button id="offlineWarm" disabled>链路预热 / Warmup</button></div>

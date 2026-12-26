@@ -6,7 +6,7 @@
 | 目录 | 用于 | 格式 | 默认 |
 |---|---|---|---|
 | `llm/` | 日期解析、检索词、回答 | `{"question": "...", "evidence": "..."}` | `meeting_date.json` |
-| `embedding/` | 文档向量、查询向量、多模态向量 | `{"texts": ["...", ...]}`，1–32 条 | 文档 `docs_8.json`，其余 `query_1.json` |
+| `embedding/` | 文本向量、查询向量、多模态向量 | `{"texts": ["...", ...]}`，1–32 条 | 文档 `docs_8.json`，其余 `query_1.json` |
 | `rerank/` | 重排 | `{"query": "...", "documents": [...]}`，1–32 条 | `docs_10.json`；多模态与 vLLM 版 `docs_4.json` |
 | `asr/` | 语音识别 | WAV，16 kHz 单声道 PCM16，不超过 30 秒；同名 `.txt` 是原文 | `zh_10s.wav` |
 | `det/` | 文字检测 | PNG，缩放到 736×960 | `notice_page.png` |

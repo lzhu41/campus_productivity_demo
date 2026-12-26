@@ -1,9 +1,9 @@
 'use strict';
 const $=s=>document.querySelector(s);
 const labels={asr:'语音 ASR',plan:'日期解析 Plan',calendar:'日程查询 Calendar',terms:'检索词 Terms',
- query_embedding:'向量编码 Query embedding',recall:'召回 Recall',rerank:'重排 Rerank',answer:'回答与引用 Answer',ttft:'↳ 回答首字 TTFT',
- parse:'文件解析 Parse',ocr:'图文识别 OCR',det:'↳ 检测 Detection',rec:'↳ 识别 Recognition',chunk:'分块 Chunk',
- doc:'文档编码 Doc embedding',index:'向量索引 Index',save:'持久化 Persist'};
+ query_embedding:'查询向量 Query embedding',recall:'召回 Recall',rerank:'重排 Rerank',answer:'回答与引用 Answer',ttft:'↳ 回答首字 TTFT',
+ parse:'文件解析 Parse',ocr:'图文识别 OCR',det:'↳ 文字检测 Detection',rec:'↳ 文字识别 Recognition',chunk:'分块 Chunk',
+ doc:'文本向量 Doc embedding',index:'向量索引 Index',save:'持久化 Persist'};
 const states={waiting:'等待',running:'运行',done:'完成',skipped:'跳过',failed:'失败',stopped:'已停止',reuse:'复用'};
 const keys=Object.keys(labels),online=keys.slice(0,9),offline=keys.slice(9);
 const ocrRoles=['det','rec'],offlineSteps=offline.filter(k=>!ocrRoles.includes(k));
@@ -419,7 +419,7 @@ const testSpecs={
  plan:['日期解析','llm/ 文件里的问题和资料；系统指令“只输出问题中的日期”','1 条提示',llmOutput,llmMetrics],
  terms:['检索词','llm/ 文件里的问题和资料；系统指令“只输出一个检索词”','1 条提示',llmOutput,llmMetrics],
  answer:['回答','llm/ 文件里的问题和资料；系统指令“根据资料简答并标记[1]”','1 条提示',llmOutput,llmMetrics],
- doc:['文档向量','embedding/ 文件里的文本，一次请求全部发出（默认 docs_8.json）','文件中的条数','每条 1 个 1,024 维向量',batchMetrics('chunks')],
+ doc:['文本向量','embedding/ 文件里的文本，一次请求全部发出（默认 docs_8.json）','文件中的条数','每条 1 个 1,024 维向量',batchMetrics('chunks')],
  query_embedding:['查询向量','embedding/ 文件里的文本，前面加 BGE 检索指令（默认 query_1.json）','文件中的条数','每条 1 个 1,024 维向量','texts/s、QPS'],
  rerank:['重排','rerank/ 文件里的问题和候选文本（默认 docs_10.json：1 条相关、9 条无关）','文件中的对数','按相关度排序',batchMetrics('pairs')],
  asr:['语音识别','asr/ 里的中文合成语音（默认 zh_10s.wav，可选 20、30 秒），16 kHz 单声道 PCM16','1 段','非空转写文本',audioMetrics],
@@ -692,7 +692,7 @@ function stageMeta(k,profile,nodes,reuse,probe){
   const runtime=engine.replace(/ \d+\.\d+\.\d+(\.\d+)?$/,'');
   if(k==='ocr'){
    const n=nodes[key],state=reuse?'skipped':n?.state||(probe===key?current.status:null);
-   const part=el('div',`${key==='det'?'检测':'识别'} · ${name}`,'ocrPart');
+   const part=el('div',`${key==='det'?'文字检测':'文字识别'} · ${name}`,'ocrPart');
    part.append(el('br',''),`${precision} · ${runtime} · `,el('b',device));
    if(state){
     part.dataset.state=state;
@@ -767,7 +767,7 @@ function flow(list,nodes={},reuse=false){
  const probe=current?.kind==='probe'&&ocrRoles.includes(current.options.role)?current.options.role:null;
  const profile=visibleProfile();
  const titles=net?['文本 / 语音|Text / ASR','日期规划|Plan','日程工具|Calendar','检索词|Terms','查询向量|Embedding','召回|Recall','重排|Rerank','回答引用|Answer']:
-  ['文档解析|Parse','图文识别|OCR','切块|Chunk','文档向量|Embedding','索引|FAISS','持久化|Persist'];
+  ['文件解析|Parse','图文识别|OCR','分块|Chunk','文本向量|Doc embedding','向量索引|FAISS','持久化|Persist'];
  let done=0,skip=0;
  const cards=steps.map((k,i)=>{
   const n=k==='ocr'?ocrNode(nodes,probe):nodes[k];

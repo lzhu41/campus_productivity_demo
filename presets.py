@@ -10,7 +10,7 @@ from pathlib import Path
 DEVICES = ("CPU", "UHD770")
 LEVELS = (1, 2, 4)
 STAGES = dict(plan="日期规划", calendar="日程工具", terms="生成检索词",
-              query_embedding="查询编码", recall="FAISS 召回", rerank="重排",
+              query_embedding="查询向量", recall="FAISS 召回", rerank="重排",
               answer="回答与引用", ttft="↳ 回答首字")
 
 
@@ -122,7 +122,7 @@ def render(jobs):
 P95 相差 {tails['CPU',4]-tails['UHD770',4]:+.1f} ms。两图均从零起，各自以本图最大值为满幅。</p>
 <small>每组 8 个正式样本，最近秩 P95 即最大值。短批次只适合初筛，不代表长期尾延迟或容量上限。</small></section>
 <section><h2>01　建库 · 每端一次，无预热</h2>
-{table("外围 块数 解析 切块 文档编码 FAISS 保存 总计 编码块/s", builds)}
+{table("外围 块数 解析 分块 文本向量 FAISS 保存 总计 编码块/s", builds)}
 <small>合成 Markdown → 分块 → 向量 → FAISS 持久化及加载。单位 ms，块/s 仅除以编码时间；不是稳定态或冷启动结论。</small></section>
 <section><h2>02　在线问答 · 48/48 成功（100%）</h2>
 {table("并发与外围 成功 计时秒 req/s P50 P95 首字P50 首字P95 回答token范围", metrics)}
@@ -130,9 +130,9 @@ P95 相差 {tails['CPU',4]-tails['UHD770',4]:+.1f} ms。两图均从零起，各
 <small>输出长度来自模型 usage。成功意味着通过工作台引用格式及编号检查；并发导出不含回答正文和引用列表，无法确认逐字、语义或引用来源一致。</small></section>
 <section><h2>03　请求内各阶段 · P50 / P95（ms）</h2>
 {table("阶段 " + " ".join(f"{n}路·{d}" for d,n in groups), stages)}
-<p>四路 UHD 770 最慢的同一请求：查询编码 {tail['query_embedding']} ms，重排 {tail['rerank']} ms，
+<p>四路 UHD 770 最慢的同一请求：查询向量 {tail['query_embedding']} ms，重排 {tail['rerank']} ms，
 回答 {tail['answer']} ms。查询与重排取自整链路，不是隔离单模型测试。首字包含在回答内；各阶段分位数不可直接相加。</p>
-<p>建议先在图中选「外围模型用 {best[0]}」，保留 B70 负责生成。若 CPU 另有负载，可把后台文档编码移到核显作为待测方案；
+<p>建议先在图中选「外围模型用 {best[0]}」，保留 B70 负责生成。若 CPU 另有负载，可把后台文本向量计算移到核显作为待测方案；
 本批没有混合路由或资源竞争对照，不据此声称能加速。</p></section>
 <section><h2>04　复现与边界</h2>{models}
 <p>Core i7-13700 / UHD 770，Arc Pro B70 固定。按采集说明：两预设各建一次内置样例库，选择对应索引，

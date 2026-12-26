@@ -6,8 +6,8 @@ const imageRoles=['siglip','siglip_int8'],buildRoles=['det','rec','doc'];
 const pipelineNames={text:'文本型',light:'轻量多模态'};
 const pipeline=()=>$('#libPipeline').value;
 const types={text:'文本',pdf:'PDF',image:'图片',other:'不支持'};
-const stageNames={warmup:'预热（不计入吞吐）/ Warm-up',parse:'文件解析 / Parse',ocr:'OCR 合计 / OCR total',det:'↳ 文字检测 / Detection',rec:'↳ 文字识别 / Recognition',
- chunk:'分块 / Chunk',doc:'文本编码 / Doc embedding',image:'图像编码 / Image embedding',save:'写索引与清单 / Index & manifest'};
+const stageNames={warmup:'预热（不计入吞吐）/ Warm-up',parse:'文件解析 / Parse',ocr:'图文识别合计 / OCR total',det:'↳ 文字检测 / Detection',rec:'↳ 文字识别 / Recognition',
+ chunk:'分块 / Chunk',doc:'文本向量 / Doc embedding',image:'图像向量 / Image embedding',save:'写索引与清单 / Index & manifest'};
 const stageModel={det:'det',rec:'rec',doc:'doc',image:'image'};
 const statuses={done:'完成',stopped:'已取消',failed:'失败',running:'进行中'};
 let data=null,job={status:'idle'},picked=new Set(JSON.parse(localStorage.libraryFolders||'[]')),models='';
