@@ -14,7 +14,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 from catalog import Catalog
 from operator_access import local_request
 from readiness import Service, Services
-from monitor import container_memory, process_memory
+from monitor import container_memory, process_memory, usable_perf
 from campus import Trace
 from unittest.mock import patch
 import testdata
@@ -27,6 +27,18 @@ try:
     import httpx
 except ImportError:
     httpx = None
+
+
+class PerfTests(unittest.TestCase):
+    def test_falls_back_to_a_perf_that_runs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for version in ("6.8.0-1", "7.0.0-44"):
+                (Path(tmp)/"linux-tools"/version).mkdir(parents=True)
+                (Path(tmp)/"linux-tools"/version/"perf").write_text("")
+            works = lambda cmd, **kw: Namespace(returncode=0 if "7.0.0" in cmd[0] else 2)
+            with patch("monitor.subprocess.run", works):
+                found = usable_perf("/usr/bin/perf", Path(tmp))
+        self.assertEqual(Path(found).parent.name, "7.0.0-44")
 
 
 @unittest.skipUnless(httpx, "httpx is only needed for real-service modes")
@@ -51,6 +63,17 @@ class ObserveTests(unittest.IsolatedAsyncioTestCase):
                          ("fault", "7"))
         self.assertEqual(await fixture("/v2/health/ready", lambda _: httpx.Response(503)), ("fault", "7"))
         self.assertEqual(service.public("online")["url"], "http://127.0.0.1:39121/v3/embeddings")
+
+        def late(request):
+            raise httpx.ReadTimeout("fixture busy", request=request)
+
+        self.assertEqual(await fixture("/v3/models", late), ("busy", "7"))
+        services = Services.__new__(Services)
+        services.answered = {}
+        self.assertEqual(services.settle("doc", "busy", "7"), "fault", "never answered")
+        self.assertEqual(services.settle("doc", "online", "7"), "online")
+        self.assertEqual(services.settle("doc", "busy", "7"), "online")
+        self.assertEqual(services.settle("doc", "busy", "8"), "fault", "another process on the port")
 
         def unbound(request):
             raise httpx.ConnectError("fixture socket absent", request=request)

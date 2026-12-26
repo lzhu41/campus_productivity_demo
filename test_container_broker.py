@@ -185,8 +185,13 @@ class BrokerTests(unittest.TestCase):
         self.assertFalse(self.call()["ok"])
         self.ready.return_value = False
         self.assertEqual(self.broker.status(cb.UNITS["CPU/doc"])["state"], "loading")
+        self.ready.return_value = None  # no answer in time, and it has never answered
+        self.assertEqual(self.broker.status(cb.UNITS["CPU/doc"])["state"], "loading")
         self.ready.return_value = True
         self.assertEqual(self.broker.status(cb.UNITS["CPU/doc"])["state"], "online")
+        self.ready.return_value = None  # the same container, now too busy to answer
+        self.assertEqual(self.broker.status(cb.UNITS["CPU/doc"])["state"], "online")
+        self.ready.return_value = True
         self.containers["case1-doc-39121"]["State"]["Status"] = "exited"
         item = self.broker.status(cb.UNITS["CPU/doc"])
         self.assertEqual((item["state"], item["enabled"]), ("fault", True))

@@ -85,6 +85,19 @@ def cpu_sample(groups, old, now):
     return row
 
 
+def usable_perf(wanted, root=Path("/usr/lib")):
+    """The perf to run: a kernel upgrade leaves the configured one, or the system wrapper,
+    without tools for the running kernel, while the tools of another version still work."""
+    found = sorted(root.glob("linux-tools/*/perf"), reverse=True)
+    for path in [wanted, *map(str, found)]:
+        try:
+            if path and subprocess.run([path, "--version"], capture_output=True, timeout=5).returncode == 0:
+                return path
+        except (OSError, subprocess.SubprocessError):
+            continue
+    return wanted or "perf"
+
+
 def dram(out, perf, interval, stop):
     events = ",".join(f"uncore_imc_free_running_*/data_{name}/" for name in ("read", "write"))
     cmd = [perf, "stat", "-a", "-x,", "-I", str(interval), "-e", events]
@@ -92,6 +105,7 @@ def dram(out, perf, interval, stop):
         with subprocess.Popen(cmd, stderr=subprocess.PIPE, text=True, env={**os.environ, "LC_ALL": "C"}) as proc:
             last = 0.
             previous = {}
+            measured = False
             try:
                 for line in proc.stderr:
                     if stop.is_set():
@@ -111,8 +125,11 @@ def dram(out, perf, interval, stop):
                     if len(previous) == 2:
                         out.put(dict(source="dram", ts=time.time_ns()//1000000,
                                      interval_ms=round(delta*1000, 3), **previous))
+                        measured = True
             finally:
                 proc.terminate()
+        if not measured and not stop.is_set():  # perf ran and gave nothing: say so in the samples
+            out.put(dict(source="dram", error="perf/IMC unavailable", ts=time.time_ns()//1000000))
     except (OSError, ValueError):
         out.put(dict(source="dram", error="perf/IMC unavailable", ts=time.time_ns()//1000000))
 
@@ -391,6 +408,7 @@ def main():
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())
+    args.perf = usable_perf(args.perf)
     names = dict(gpu_devices())
     flag = pause_flag(args.output)
     supervise(flag, stop, lambda: collect(args, names, flag, stop))

@@ -337,6 +337,8 @@ def ready(unit):
                 conn.close()
         meta = json.loads(data)
         return meta["name"] == unit.model if ocr else any(r["id"] == unit.model for r in meta["data"])
+    except TimeoutError:
+        return None  # it took the connection and did not answer in time: a server at full load does
     except (OSError, http.client.HTTPException, ValueError, TypeError, KeyError):
         return False
 
@@ -370,6 +372,7 @@ class Broker:
         self.mutation = threading.Lock()
         self.locks = {unit: threading.Lock() for unit in self.units.values()}
         self.start_ms = {}
+        self.answered = {}  # container that last passed the probe, per unit
         self.changed = {}  # when the broker last started or stopped each unit
 
     def folder(self, unit):
@@ -517,8 +520,10 @@ class Broker:
             verify(info, cpus)
             item["cpus"] = cpus
             item["memory"] = monitor.container_memory(info["State"]["Pid"])
-            if ready(unit):
-                cid = info["Id"]
+            answer = ready(unit)
+            # A probe that times out says nothing new about a container that has answered before.
+            if answer or answer is None and self.answered.get(unit) == info["Id"]:
+                cid = self.answered[unit] = info["Id"]
                 if not snapshot:  # a listing checks all of them together afterwards
                     require(inspect(unit.name)["Id"] == cid, "Container replaced")
                 if age(info) < LOAD_LIMIT[unit.device]:

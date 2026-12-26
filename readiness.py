@@ -96,6 +96,8 @@ class Service:
             else:
                 valid = any(row["id"] == self.model for row in response["data"])
             return ("online" if valid else "fault", identity)
+        except httpx.ReadTimeout:
+            return ("busy", identity)  # Services decides, from what it saw before
         except httpx.ConnectError:
             return ("stopped" if listeners is not None and identity is None else "fault", identity)
         except (httpx.HTTPError, KeyError, TypeError, ValueError):
@@ -113,6 +115,7 @@ class Services:
         self.last_use = {}
         self.managed = {}
         self.broker_state = {}
+        self.answered = {}  # identity each service had when it last answered
         socket = getattr(catalog.args, "broker_socket", None)
         self.broker = Broker(socket) if socket else None
         if catalog.args.mode == "demo":
@@ -264,6 +267,15 @@ class Services:
             key = "doc"
         return "B70/vLLM" if key in LLM else f"{choice}/OVMS/{ROLES[key]}"
 
+    def settle(self, ident, state, identity):
+        """A service at full load answers its probe late. The same one that answered before is
+        still online; anything else that stays silent is a fault."""
+        if state == "online":
+            self.answered[ident] = identity
+        if state != "busy":
+            return state
+        return "online" if self.answered.get(ident) == identity else "fault"
+
     async def observe(self, chosen):
         if not chosen:
             return {}
@@ -283,11 +295,13 @@ class Services:
                 if managed.get("state") != "online":
                     return managed.get("state", "fault"), None
                 state, socket_id = await self.items[ident].observe(client, before)
+                state = self.settle(ident, state, (socket_id, managed.get("instance")))
                 if not socket_id or not managed.get("instance"):
                     return "fault", None
                 return state, (socket_id, managed["instance"])
             if ident not in self.catalog.native:
-                return await self.items[ident].observe(client, before)
+                state, socket_id = await self.items[ident].observe(client, before)
+                return self.settle(ident, state, socket_id), socket_id
             info = self.pool.state(ident)
             if info["state"] == "online" and not await asyncio.to_thread(self.pool.check, ident):
                 return "fault", None

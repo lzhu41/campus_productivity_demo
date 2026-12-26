@@ -154,7 +154,8 @@ function reportView(run){
    seconds(r.image_ms),seconds(r.total_ms),r.files?num(r.total_ms/r.files):'—',pages?num(r.total_ms/pages):'—']);
  }));
  const value=v=>v==null?'—':num(v);
- $('#libLoad').replaceChildren(...load.map(r=>row([r.name,value(r.idle),value(r.mean),value(r.peak)])));
+ $('#libLoad').replaceChildren(...load.map(r=>row([r.name,value(r.idle),value(r.mean),value(r.peak)])),
+  ...load.some(r=>r.name.startsWith('DRAM'))?[]:[row(['DRAM 带宽 GB/s','—','未采到','—'])]);
 }
 // Builds side by side: one column per chosen record, the best of each measure highlighted.
 const chosen=new Set();
