@@ -211,7 +211,7 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 #libFolders{max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:6px 8px;margin-bottom:8px}
 .lib-folder{display:flex;gap:6px;align-items:baseline;flex-wrap:wrap}
 .lib-models{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px}.lib-on:before{content:"● ";color:#22c55e}.lib-off{color:var(--muted)}.lib-off:before{content:"○ "}
-#libProgress{width:100%}#libQuery{flex:1;min-width:12em}#libError:not(:empty){color:#dc2626;margin:6px 0}
+#libProgress{width:100%}#libQuery{flex:1;min-width:12em}#libError:not(:empty),#libCutError:not(:empty){color:#dc2626;margin:6px 0}#libSize[aria-invalid=true],#libOverlap[aria-invalid=true]{border-color:#dc2626;outline:1px solid #dc2626}
 #libImages{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-top:8px}
 #libImages figure{margin:0;border:1px solid var(--line);border-radius:8px;padding:6px;min-width:0}
 #libImages img{width:100%;height:120px;object-fit:contain}#libImages figcaption{font-size:11px;overflow-wrap:anywhere;color:var(--muted)}
@@ -290,8 +290,9 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <label title="用于比较两种读法：直接读 PDF 文字层，或把每页渲染成图做 OCR">PDF 处理 <select id="libPdf"><option value="ocr" selected>全部页面做 OCR（pdftoppm 渲染 + PP-OCRv5）</option><option value="text">读文字层（pdftotext），扫描页和插图做 OCR</option></select></label>
 <small id="libPdfNote"></small>
 <label>分块 <select id="libChunk"><option value="paragraph" selected>按空行分段，不合并</option><option value="merge">同页短段落合并到一块</option></select></label>
-<div class="toolbar"><label>每块最多 <input id="libSize" type="number" min="100" max="500" step="10" value="400"> 字</label><label>相邻重叠 <input id="libOverlap" type="number" min="0" max="250" step="10" value="40"> 字</label></div>
-<small>按字符计。文本向量模型上限 512 token，约一个汉字一个 token，所以每块最多 500 字；超过每块字数的段落才会切开并重叠。</small>
+<div class="toolbar"><label>每块最多 <input id="libSize" type="number" min="100" max="500" value="400"> 字（100–500）</label><label>相邻重叠 <input id="libOverlap" type="number" min="0" max="250" value="40"> 字（<span id="libOverlapRange">0–200</span>）</label></div>
+<div id="libCutError" role="alert"></div>
+<small id="libCutNote"></small>
 <div id="libFolders"></div>
 <div id="libHistory" class="lib-note" hidden>02 现在显示的是一条历史任务的配置；这里按当前编排草稿执行。<button id="libDraft" type="button">02 返回当前草稿</button></div>
 <div class="lib-models" id="libModels"></div>

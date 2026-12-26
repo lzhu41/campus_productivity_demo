@@ -20,6 +20,21 @@ const stageModel={det:'det',rec:'rec',doc:'doc',image:'image'};
 const stageTool={parse:'读文件、按类型分流 · Python / pdfinfo · CPU',pdftext:'读取 PDF 文字层 · CPU（不用模型）',
  render:'PDF 页渲染成图，长边 2,000 像素 · CPU',figures:'取出 PDF 内嵌图片 · CPU',ocr:'只处理扫描页和 PDF 内嵌图片；有文字层的页不做 OCR',
  chunk:'按字符切分 ≤400 字，重叠 40 字 · CPU（不用模型）',save:'FAISS + JSON · CPU'};
+// input limits in tokens of the text models this demo deploys
+const tokenLimits={'bge-large-zh-v1.5':512,'bge-reranker-large':512,'bge-reranker-base':512};
+function cutView(doc,rank){
+ const {size,overlap}=cut(),sized=Number.isInteger(size)&&size>=100&&size<=500,half=sized?Math.floor(size/2):250;
+ const lapped=Number.isInteger(overlap)&&overlap>=0&&overlap<=half;
+ $('#libOverlap').max=half;$('#libOverlapRange').textContent=`0–${half}`;
+ $('#libSize').setAttribute('aria-invalid',!sized);$('#libOverlap').setAttribute('aria-invalid',!lapped);
+ $('#libCutError').textContent=[sized?'':'每块字数须为 100–500 的整数',lapped?'':`重叠字数须为 0–${half} 的整数（不超过每块字数的一半）`].filter(Boolean).join('；');
+ const limit=s=>tokenLimits[s?.model?.split('/').pop()],unknown=s=>`${s?.model||'未选择'}：上限未知`;
+ const lines=['按字符计；超过每块字数的段落才切开，相邻两块重叠。',
+  limit(doc)?`文本向量 ${doc.model}：单块上限 ${limit(doc)} token（汉字约一字一个 token，实测 500 字 = 502 token），超出会报错、建库失败。`:`文本向量 ${unknown(doc)}`,
+  limit(rank)?`重排 ${rank.model}（检索和问答时）：问题 + 文本块合计 ${limit(rank)} token，超出部分直接截掉、不报错。${sized?`当前每块 ${size} 字，问题超过约 ${Math.max(0,limit(rank)-size-4)} 字时块尾可能被截掉。`:''}`:`重排 ${unknown(rank)}`];
+ $('#libCutNote').replaceChildren(...lines.map(t=>el('div',t)));
+ return sized&&lapped;
+}
 const statuses={done:'完成',stopped:'已取消',failed:'失败',running:'进行中'};
 let data=null,job={status:'idle'},picked=new Set(JSON.parse(localStorage.libraryFolders||'[]')),models='';
 const fail=e=>{const node=$('#libError');node.textContent=e?e.message:'';if(e)node.scrollIntoView({block:'nearest'})};
@@ -45,13 +60,14 @@ function modelView(){
  $('#libHistory').hidden=!current||current.status==='running';
  $('#libImageBox').hidden=$('#libImageWorkers').hidden=!light;
  $('#libPdfNote').textContent=pdfMode()==='ocr'
-  ?'不使用 pdftotext：pdftoppm 把每一页渲染成长边 2,000 像素的图 → PP-OCRv5 检测（整页缩到 736×960，保持比例）→ 从原图裁出文字行，长行在空白处切段 → 逐行识别 → 按空行和 400 字分块。'
+  ?`不使用 pdftotext：pdftoppm 把每一页渲染成长边 2,000 像素的图 → PP-OCRv5 检测（整页缩到 736×960，保持比例）→ 从原图裁出文字行，长行在空白处切段 → 逐行识别 → 按空行和 ${cut().size} 字分块。`
   :'pdftotext 抽取文字层；没有文字层的页才用 pdftoppm 渲染后做 OCR；页内插图用 pdfimages 取出后做 OCR。OCR 为 PP-OCRv5 检测 + 识别。';
  const shown=light?used:[...used,['重排（检索用）',endpointFor('rerank',draftRoute.rerank)]];
  $('#libModels').replaceChildren(...shown.map(([name,s])=>
   el('span',`${name}：${s?`${s.model} · ${s.precision} · ${s.device}`:'无'}${s?.state==='online'?'':'（未启动）'}`,
      s?.state==='online'?'lib-on':'lib-off')));
- gates(used.every(([,s])=>s?.state==='online'));
+ const fits=cutView(endpointFor('doc',draftRoute.doc),endpointFor('rerank',draftRoute.rerank));
+ gates(used.every(([,s])=>s?.state==='online'),fits);
  pipelineView(list.find(s=>s.id===select.value));
 }
 // 02 shows what a build is doing: its stage lamps and, for a multimodal pipeline, the picture card.
@@ -73,10 +89,10 @@ function pipelineView(picture){
   flow(offline,current?(build?displayRow(current)?.nodes:current.offline?.nodes):{},current?.reused);
  }else lamps();
 }
-function gates(online){
+function gates(online,fits){
  const running=job.status==='running';
  gate('libClear',running?'正在建库':!data?.libraries.length?'没有资料库':'');
- gate('libBuild',running?'正在建库 / Building':!picked.size?'请勾选目录 / Pick a folder':!online?'请先在模型服务中启动未启动的模型 / Start the models first':'');
+ gate('libBuild',running?'正在建库 / Building':!picked.size?'请勾选目录 / Pick a folder':!fits?'分块参数超出范围 / Fix the chunk size':!online?'请先在模型服务中启动未启动的模型 / Start the models first':'');
  $('#libCancel').hidden=!running;
  const none=!$('#libSelect').value,found=data?.libraries.find(l=>l.name===$('#libSelect').value);
  gate('libSearch',none?'请先建库 / Build a library first':'');
@@ -346,7 +362,7 @@ $('#libPipeline').value=localStorage.libraryPipeline==='text'?'text':'light';
 $('#libPdf').value=localStorage.libraryPdf==='text'?'text':'ocr';
 $('#libChunk').value=localStorage.libraryChunk==='merge'?'merge':'paragraph';
 try{[$('#libSize').value,$('#libOverlap').value]=JSON.parse(localStorage.libraryCut)}catch{}
-$('#libSize').onchange=$('#libOverlap').onchange=()=>{localStorage.libraryCut=JSON.stringify([cut().size,cut().overlap]);modelView();chipView()};
+$('#libSize').oninput=$('#libOverlap').oninput=()=>{localStorage.libraryCut=JSON.stringify([cut().size,cut().overlap]);modelView();chipView()};
 $('#libChunk').onchange=()=>{localStorage.libraryChunk=chunking();modelView();chipView()};
 $('#libPdf').onchange=()=>{localStorage.libraryPdf=pdfMode();modelView();chipView()};
 $('#libPipeline').onchange=()=>{localStorage.libraryPipeline=pipeline();modelView();chipView()};
