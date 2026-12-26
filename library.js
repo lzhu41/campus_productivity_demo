@@ -38,6 +38,21 @@ function modelView(){
   el('span',`${name}：${s?`${s.model} · ${s.precision} · ${s.device}`:'无'}${s?.state==='online'?'':'（未启动）'}`,
      s?.state==='online'?'lib-on':'lib-off')));
  gates(used.every(([,s])=>s?.state==='online'));
+ pipelineView(list.find(s=>s.id===select.value));
+}
+// 02 shows what a build is doing: its stage lamps and, for a multimodal pipeline, the picture card.
+let shown02='';
+function pipelineView(picture){
+ const running=job.status==='running',light=(running?job.pipeline:pipeline())==='light';
+ buildState.active=job.active||[];
+ buildState.errors=job.errors||[];
+ buildState.image=light?picture||null:undefined;
+ const signature=JSON.stringify([light,picture?.id,picture?.state,buildState.active.includes('image')]);
+ if(signature!==shown02){
+  shown02=signature;
+  const build=current&&(current.kind==='build'||offline.includes(current.options.role));
+  flow(offline,current?(build?displayRow(current)?.nodes:current.offline?.nodes):{},current?.reused);
+ }else lamps();
 }
 function gates(online){
  const running=job.status==='running';
@@ -187,14 +202,16 @@ async function reload(changed=false){
  folderView();libraryList();jobView();runsView();perfView();modelView();chipView();
  if(changed)await syncIndexes();
 }
+let timer;
 async function poll(){
+ clearTimeout(timer);
  try{
   const before=job.status;
   job=(await get('/library/job')).job;
   jobView();
   if(before==='running'&&job.status!=='running')await reload(true);else{perfView();modelView()}
  }catch{}
- setTimeout(poll,job.status==='running'?1000:5000);
+ clearTimeout(timer);timer=setTimeout(poll,job.status==='running'||job.active?.length?1000:5000);
 }
 function results(found){
  const steps={text:'文本检索',rerank:'重排',image:'图像检索'};
@@ -235,7 +252,7 @@ $('#libBuild').onclick=async()=>{
   job=(await post('library',{action:'build',pipeline:pipeline(),name:$('#libName').value.trim(),dirs:[...picked],route:route(),image:$('#libImage').value,
    reuse:$('#libReuse').checked,workers:workers()})).job;
   // A short build may already be over before the first poll.
-  if(job.status==='running')jobView();else await reload(true);
+  if(job.status==='running'){jobView();poll()}else await reload(true);
  }catch(e){fail(e)}
  modelView();
 };
@@ -263,5 +280,5 @@ $('#libPicture').onchange=async e=>{
  search({picture:await encoded(file)});
 };
 reload().catch(fail);
-setTimeout(poll,1000);setInterval(()=>{modelView();chipView()},2000);
+timer=setTimeout(poll,1000);setInterval(()=>{modelView();chipView()},2000);
 })();

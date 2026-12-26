@@ -44,14 +44,17 @@ td:last-child,td:nth-last-child(2){text-align:right}td,th{border-color:var(--lin
 @media(min-width:1900px){#config{align-self:start}.chip{display:grid;grid-template-columns:1fr 1fr;align-content:start}.chip h3{grid-column:1/-1}}
 #flows{grid-column:1/-1;display:grid;gap:18px}
 .chain{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:18px;position:relative}
-@media(min-width:1201px){#offline{grid-template-columns:1fr 1.65fr repeat(4,minmax(0,1fr))}}
+@media(min-width:1201px){#offline{grid-template-columns:1fr 1.65fr repeat(4,minmax(0,1fr))}#offline.seven{grid-template-columns:1fr 1.65fr repeat(5,minmax(0,1fr))}}
 @media(min-width:601px) and (max-width:1200px){
- #offline{grid-template-columns:repeat(3,minmax(0,1fr))}
- #offline article:nth-child(3) svg{transform:rotate(90deg);left:calc(50% - 10px);top:calc(100% + 4px)}
- #offline article:nth-child(n+4){grid-row:2;grid-column:var(--reverse)}
- #offline article:nth-child(n+4) svg{transform:rotate(180deg);left:-20px;top:calc(50% - 6px)}
+ #offline:not(.seven){grid-template-columns:repeat(3,minmax(0,1fr))}
+ #offline:not(.seven) article:nth-child(3) svg{transform:rotate(90deg);left:calc(50% - 10px);top:calc(100% + 4px)}
+ #offline:not(.seven) article:nth-child(n+4){grid-row:2;grid-column:var(--reverse)}
+ #offline:not(.seven) article:nth-child(n+4) svg{transform:rotate(180deg);left:-20px;top:calc(50% - 6px)}
 }
 .chain article{display:flex;flex-direction:column;justify-content:center;position:relative;min-width:0;border:1px solid var(--line);border-radius:9px;background:var(--paper);padding:8px 3px;text-align:center;line-height:1.35}
+.lamp{position:absolute;top:5px;right:5px;width:9px;height:9px;border-radius:50%;background:#a3adba}
+.lamp[data-lamp=green]{background:#16a34a;box-shadow:0 0 7px 2px #16a34a99}.lamp[data-lamp=yellow]{background:#eab308}.lamp[data-lamp=red]{background:#dc2626}
+.legend{display:inline-flex;flex-wrap:wrap;gap:4px 12px;margin-left:auto;font-size:12px;color:var(--muted)}.legend span{display:inline-flex;align-items:center;gap:5px}.legend .lamp{position:static}
 .chain svg{position:absolute;left:100%;top:calc(50% - 6px);width:20px;height:12px;color:var(--muted)}
 .chain .done,.chain .reuse{border-color:var(--accent);background:var(--tint)}
 .chain .running,.chain .failed{outline:2px solid var(--alert);background:var(--warn);color:var(--alert)}
@@ -268,7 +271,8 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <small id="policy"></small>
 <div id="migration" role="status"></div>
 <details><summary id="preset"></summary><div id="inventory"></div></details></div>
-<div class="toolbar"><span id="flowMode"></span><button id="draft" hidden>返回草稿 / Draft</button><button id="copy" hidden>复制配置到草稿 / Copy</button></div>
+<div class="toolbar"><span id="flowMode"></span><button id="draft" hidden>返回草稿 / Draft</button><button id="copy" hidden>复制配置到草稿 / Copy</button>
+<span class="legend"><span><i class="lamp" data-lamp="green"></i>运行中</span><span><i class="lamp" data-lamp="yellow"></i>待命</span><span><i class="lamp" data-lamp="grey"></i>模型未载入</span><span><i class="lamp" data-lamp="red"></i>错误</span></span></div>
 <div><h2>离线建库 / Offline <small id="offProgress"></small></h2><div class="chain" id="offline"></div></div>
 <div><h2>在线问答 / Online <small id="onProgress"></small></h2><div class="chain" id="online"></div></div>
 </section>

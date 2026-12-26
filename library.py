@@ -10,6 +10,7 @@ new or changed.
 """
 import asyncio
 import base64
+import functools
 import hashlib
 import importlib.util
 import json
@@ -19,6 +20,7 @@ import shutil
 import tempfile
 import threading
 import time
+from contextlib import contextmanager, nullcontext
 from datetime import date
 from pathlib import Path
 
@@ -43,6 +45,32 @@ PIPELINES = {
 # stage and the unit its count is in; ocr contains det and rec
 STAGES = (("warmup", "次"), ("parse", "文件"), ("ocr", "页图"), ("det", "次"), ("rec", "行"),
           ("chunk", "块"), ("doc", "块"), ("image", "张"), ("save", "文件"))
+
+
+# What a page can light up while a build runs; a stage stays lit this long after its last call,
+# so that calls shorter than the page's polling interval are still seen.
+LAMPS = ("parse", "ocr", "chunk", "doc", "image", "index", "save")
+LAMP_HOLD = 1.5
+
+
+@contextmanager
+def lamp(progress, lock, key):
+    """Mark a stage as at work; a failing service or model call marks it as broken."""
+    entry = progress["activity"][key]
+    with lock:
+        entry[0] += 1
+    try:
+        yield
+    except (Stopped, InputError):  # a cancel or a bad input file is not the stage's fault
+        raise
+    except Exception:
+        if key not in progress["errors"]:
+            progress["errors"].append(key)
+        raise
+    finally:
+        with lock:
+            entry[0] -= 1
+            entry[1] = time.monotonic()
 
 
 def walk(folder):
@@ -174,7 +202,7 @@ def figures(path, page, work):
     return [found[n] for n in wanted[:MAX_FIGURES] if n in found]
 
 
-def extract(path, work, ocr_config, check, warn, trace=None):
+def extract(path, work, ocr_config, check, warn, trace=None, reading=nullcontext):
     """One file -> ([(page, text)], [(page, origin, picture as BGR array)])."""
     texts, pictures = [], []
     trace = Trace() if trace is None else trace
@@ -182,7 +210,8 @@ def extract(path, work, ocr_config, check, warn, trace=None):
     def recognise(page, image):
         start = time.perf_counter()
         try:
-            text = read_text(image, work, ocr_config, trace).strip()
+            with reading():
+                text = read_text(image, work, ocr_config, trace).strip()
         except (ValueError, RuntimeError, OSError) as exc:
             warn(f"第 {page} 页 OCR 失败 / OCR failed: {exc}")
             return
@@ -318,6 +347,9 @@ class Library:
         progress.update(total=len(files), done=0, reused=0, chunks=0, images=0, failed=failed,
                         skipped=skipped[:200], skipped_count=len(skipped), warnings=[], stages=[])
         counts, spans = {}, {}
+        lock = threading.Lock()
+        progress.update(activity={key: [0, float("-inf")] for key in LAMPS}, errors=[])
+        lit = functools.partial(lamp, progress, lock)
         limits = {key: asyncio.Semaphore((workers or {}).get(key, 1)) for key in ("ocr", "doc", "image")}
         inflight = workers["ocr"]+max(workers["doc"], workers["image"]) if workers else 1
 
@@ -343,14 +375,17 @@ class Library:
             """First calls are slower; keep them out of the stage times."""
             start = time.perf_counter()
             try:
-                await api.embed("doc", [WARMUP])
+                with lit("doc"):
+                    await api.embed("doc", [WARMUP])
                 import cv2
                 import numpy as np
                 image = np.full((96, 320, 3), 255, np.uint8)
                 cv2.putText(image, "warmup 123", (12, 60), cv2.FONT_HERSHEY_SIMPLEX, 1.4, (0, 0, 0), 2)
-                await asyncio.to_thread(read_text, image, work, ocr_config)
+                with lit("ocr"):
+                    await asyncio.to_thread(read_text, image, work, ocr_config)
                 if "image" in branches:
-                    await api.native[image_kind].infer([], [base64.b64encode(encode(image, 224)).decode()])
+                    with lit("image"):
+                        await api.native[image_kind].infer([], [base64.b64encode(encode(image, 224)).decode()])
             except Exception:
                 pass  # a broken service shows up, with its message, on the first file
             add("warmup", start, 1)
@@ -361,8 +396,10 @@ class Library:
                 check()
                 start = time.perf_counter()
                 try:
-                    texts, pictures = await asyncio.to_thread(extract, path, work, ocr_config, check,
-                                                              warnings.append, trace)
+                    with lit("parse"):
+                        texts, pictures = await asyncio.to_thread(extract, path, work, ocr_config, check,
+                                                                  warnings.append, trace,
+                                                                  functools.partial(lit, "ocr"))
                 finally:
                     end = time.perf_counter()
                     add("parse", start, 1, outside(start, end, trace.spans.get("ocr", [])))
@@ -370,9 +407,10 @@ class Library:
                         add(stage, start, trace.counts.get(stage, 0), trace.spans.get(stage, []))
             start = time.perf_counter()
             chunks = []
-            for page, text in texts:
-                for row in split_text(text, shown, "library", today):
-                    chunks.append(dict(page=page, chunk=len(chunks)+1, text=row["text"]))
+            with lit("chunk"):
+                for page, text in texts:
+                    for row in split_text(text, shown, "library", today):
+                        chunks.append(dict(page=page, chunk=len(chunks)+1, text=row["text"]))
             if len(chunks) > MAX_CHUNKS:
                 warnings.append(f"仅保留前 {MAX_CHUNKS:,} 块 / Chunk limit")
                 del chunks[MAX_CHUNKS:]
@@ -391,7 +429,8 @@ class Library:
                     async with limits["doc"]:
                         check()
                         start = time.perf_counter()
-                        text_rows.extend(await api.embed("doc", batch))
+                        with lit("doc"):
+                            text_rows.extend(await api.embed("doc", batch))
                         add("doc", start, len(batch))
 
             async def embed_pictures():
@@ -401,7 +440,8 @@ class Library:
                     async with limits["image"]:
                         check()
                         start = time.perf_counter()
-                        image_rows.extend((await api.native[image_kind].infer([], data))["image"])
+                        with lit("image"):
+                            image_rows.extend((await api.native[image_kind].infer([], data))["image"])
                         add("image", start, len(batch))
                     for offset, (page, origin, image) in enumerate(batch, first):
                         thumb = f"{ident}-{offset}"
@@ -417,10 +457,11 @@ class Library:
             else:
                 for branch in branches:
                     await steps[branch]()
-            np.savez(self.path/"cache"/f"{ident}.npz",
-                     text=np.asarray(text_rows, dtype="float32"), image=np.asarray(image_rows, dtype="float32"))
             entry = dict(file=shown, key=key, signature=signature, chunks=chunks, images=images, warnings=warnings)
-            self.write(self.path/"cache"/f"{ident}.json", json.dumps(entry, ensure_ascii=False).encode())
+            with lit("save"):
+                np.savez(self.path/"cache"/f"{ident}.npz", text=np.asarray(text_rows, dtype="float32"),
+                         image=np.asarray(image_rows, dtype="float32"))
+                self.write(self.path/"cache"/f"{ident}.json", json.dumps(entry, ensure_ascii=False).encode())
             return entry
 
         async def worker(queue, tmp):
@@ -477,8 +518,10 @@ class Library:
                             skipped_count=len(skipped), complete=status == "done",
                             updated=int(time.time()*1000), doc_model=list((models or {}).get("doc_model", [])))
             start = time.perf_counter()
-            self.index(done, api.model if hasattr(api, "model") else "", today)
-            self.write(self.path/"manifest.json", json.dumps(manifest, ensure_ascii=False).encode())
+            with lit("index"):
+                self.index(done, api.model if hasattr(api, "model") else "", today)
+            with lit("save"):
+                self.write(self.path/"manifest.json", json.dumps(manifest, ensure_ascii=False).encode())
             if status == "done":
                 self.prune(done)
             add("save", start, len(done))
@@ -571,8 +614,14 @@ class Builder:
         for key in ("failed", "skipped", "warnings"):
             if key in state:
                 state[key] = list(state[key])
-        if state["status"] == "running":
-            state["elapsed_s"] = round(time.monotonic()-state["started"], 1)
+        activity, running = state.pop("activity", {}), state["status"] == "running"
+        if "errors" in state:
+            state["errors"] = list(state["errors"])
+        now = time.monotonic()
+        if running:
+            state["elapsed_s"] = round(now-state["started"], 1)
+        # also just after the end: writing the index is the last and a very short step
+        state["active"] = [k for k, (calls, last) in activity.items() if calls or now-last < LAMP_HOLD]
         state.pop("started", None)
         return state
 

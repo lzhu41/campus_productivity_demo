@@ -260,6 +260,38 @@ class Build(Folders):
             self.assertEqual((texts, [origin for _, origin, _ in pictures]), ([], ["scan"]))
 
 
+class Lamps(unittest.TestCase):
+    def progress(self):
+        return dict(activity={key: [0, float("-inf")] for key in library.LAMPS}, errors=[])
+
+    def view(self, progress):
+        builder = library.Builder()
+        builder.state = dict(progress, status="running", started=0.0)
+        return builder.view()
+
+    def test_stage_is_lit_during_and_shortly_after_its_calls(self):
+        progress, lock = self.progress(), threading.Lock()
+        with mock.patch.object(library.time, "monotonic", return_value=100.0):
+            with library.lamp(progress, lock, "doc"):
+                self.assertEqual(self.view(progress)["active"], ["doc"])
+            self.assertEqual(self.view(progress)["active"], ["doc"])
+        with mock.patch.object(library.time, "monotonic", return_value=100.0+library.LAMP_HOLD+1):
+            view = self.view(progress)
+        self.assertEqual((view["active"], view["errors"]), ([], []))
+        self.assertNotIn("activity", view)
+
+    def test_only_a_failing_call_marks_the_stage_as_broken(self):
+        progress, lock = self.progress(), threading.Lock()
+        for error in (InputError("bad file"), library.Stopped()):
+            with self.assertRaises(type(error)), library.lamp(progress, lock, "parse"):
+                raise error
+        self.assertEqual(progress["errors"], [])
+        for _ in range(2):
+            with self.assertRaises(RuntimeError), library.lamp(progress, lock, "image"):
+                raise RuntimeError("service gone")
+        self.assertEqual(progress["errors"], ["image"])
+
+
 class Routes(unittest.TestCase):
     def test_get_and_post(self):
         import web

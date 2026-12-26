@@ -44,6 +44,10 @@ function setPaused(value){
  paused=value;serviceView();if(!value)refreshServices();
 }
 let draftRoute={},panelKey=null,working=false;
+// What library.js knows about a build: the stages at work and broken, and the picture model
+// of a multimodal pipeline (undefined when the pipeline has no picture stage).
+const buildState={active:[],errors:[],image:undefined};
+const lampNames={green:'运行中',yellow:'待命',grey:'模型未载入',red:'错误'};
 const steps={offline:{},online:{}};
 let services=[],serviceTime=null,operator=false,fresh=false,endpointId,revision=0,jobs=[];
 const llm=['plan','terms','answer'];
@@ -562,7 +566,7 @@ async function refreshServices(){
   services=data.services;serviceTime=data.observed_at;operator=data.operator;fresh=true;
  }catch{if(seq!==revision)return;fresh=false}
  const y=window.scrollY,focused=document.activeElement;
- serviceView();syncSteps();presetStatus(current?.route||draftRoute);
+ serviceView();syncSteps();presetStatus(current?.route||draftRoute);lamps();
  if(!current){
   for(const node of document.querySelectorAll('[data-ready-role]')){
    const k=node.dataset.readyRole;node.hidden=ready(k,draftRoute[k]);
@@ -714,6 +718,50 @@ function stageMeta(k,profile,nodes,reuse,probe){
  }
  return meta;
 }
+function lampState(node){
+ const k=node.dataset.stage,side=node.parentNode.id;
+ let used;
+ if(k==='image')used=[buildState.image];
+ else{
+  const chosen=current?.route||draftRoute;
+  used=(k==='ocr'?ocrRoles:[k]).filter(key=>info.options[key]?.[chosen[key]]?.model).map(key=>endpointFor(key,chosen[key]));
+ }
+ const build=side==='offline';
+ if(used.some(s=>s?.state==='fault')||build&&buildState.errors.includes(k)||node.classList.contains('failed'))return 'red';
+ if(build&&buildState.active.includes(k)||current?.status==='running'&&node.classList.contains('running'))return 'green';
+ return used.every(s=>fresh&&s?.state==='online')?'yellow':'grey';
+}
+// Updates the lamps in place, so that cards keep their focus and position.
+function lamps(){
+ if(!info)return;
+ for(const node of document.querySelectorAll('.chain article')){
+  const lamp=node.querySelector('.lamp'),state=lampState(node);
+  if(lamp.dataset.lamp===state)continue;
+  lamp.dataset.lamp=state;lamp.title=lampNames[state];lamp.setAttribute('aria-label',lampNames[state]);
+ }
+}
+// The picture encoder only takes part in building, so its card exists only for such a pipeline.
+function imageCard(){
+ const s=buildState.image,node=el('article','','waiting');
+ const meta=el('div','','stageMeta');
+ if(s)meta.append(el('span',s.model),el('span',s.precision),el('b',s.device));
+ else meta.append(el('span','无图像模型','issue'));
+ if(s&&s.state!=='online')meta.append(el('span',`${serviceStates[s.state]} / Not ready`,'issue'));
+ node.dataset.stage='image';node.tabIndex=0;node.setAttribute('role','button');
+ node.onclick=()=>{$('#libImage').scrollIntoView({block:'center'});$('#libImage').focus({preventScroll:true})};
+ node.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();node.onclick()}};
+ node.append(el('strong','图像向量'),el('small','Image embedding'),meta,
+  el('em',buildState.active.includes('image')?'运行 running':'建库时执行'),el('span','✎ 在 03 选择','nodeAction'));
+ return node;
+}
+function arrow(){
+ const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+ svg.setAttribute('viewBox','0 0 20 12');svg.setAttribute('aria-hidden','true');
+ const path=document.createElementNS(svg.namespaceURI,'path');
+ path.setAttribute('d','M0 6H18 M12 1L18 6L12 11');path.setAttribute('fill','none');
+ path.setAttribute('stroke','currentColor');path.setAttribute('stroke-width','1.7');svg.append(path);
+ return svg;
+}
 function flow(list,nodes={},reuse=false){
  const net=list===online,steps=net?online.slice(0,-1):offlineSteps;
  const probe=current?.kind==='probe'&&ocrRoles.includes(current.options.role)?current.options.role:null;
@@ -725,7 +773,6 @@ function flow(list,nodes={},reuse=false){
   const n=k==='ocr'?ocrNode(nodes,probe):nodes[k];
   const state=reuse?(k==='index'?'reuse':'skipped'):n?.state||'waiting';
   const node=el('article','',state),[cn,en]=titles[i].split('|');
-  node.style.setProperty('--reverse',steps.length-i);
   const text=k==='asr'&&state==='skipped'&&nodes.plan&&nodes.plan.ts;
   if(state==='done'||text)done++;
   else if(state==='skipped')skip++;
@@ -739,19 +786,21 @@ function flow(list,nodes={},reuse=false){
   if(!single&&!reuse&&n?.ms!=null)node.lastChild.append(el('br',''),`${num(n.ms)} ms`);
   const editable=k==='ocr'?ocrRoles.some(isModel):isModel(k);
   node.append(el('span',!editable?'ⓘ 说明':current?'查看 / View':'✎ 配置','nodeAction'));
-  if(i<steps.length-1){
-   const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
-   svg.setAttribute('viewBox','0 0 20 12');svg.setAttribute('aria-hidden','true');
-   const path=document.createElementNS(svg.namespaceURI,'path');
-   path.setAttribute('d','M0 6H18 M12 1L18 6L12 11');path.setAttribute('fill','none');
-   path.setAttribute('stroke','currentColor');path.setAttribute('stroke-width','1.7');svg.append(path);node.append(svg);
-  }
   return node;
  });
+ if(!net&&buildState.image!==undefined)cards.splice(offlineSteps.indexOf('doc')+1,0,imageCard());
  const root=$(net?'#online':'#offline'),focused=document.activeElement.dataset.stage;
+ root.classList.toggle('seven',!net&&cards.length===7);
+ cards.forEach((node,i)=>{
+  // column of a card in the second row of a narrow screen, which reads right to left
+  node.style.setProperty('--reverse',(cards.length===7?8:cards.length)-i);
+  node.append(el('i','','lamp'));
+  if(i<cards.length-1)node.append(arrow());
+ });
  root.replaceChildren(...cards);
+ lamps();
  if(focused)root.querySelector(`[data-stage="${focused}"]`)?.focus({preventScroll:true});
- $(net?'#onProgress':'#offProgress').textContent=reuse?'复用索引 / Reused':!net&&probe?`${labels[probe]} · 单模型测试`:`${done} 完成 · ${skip} 跳过 / ${steps.length}`+
+ $(net?'#onProgress':'#offProgress').textContent=reuse?'复用索引 / Reused':!net&&probe?`${labels[probe]} · 单模型测试`:(!net&&!current&&buildState.image!==undefined?'':`${done} 完成 · ${skip} 跳过 / ${steps.length}`)+
   (net&&nodes.ttft?.ms!=null?` · TTFT ${nodes.ttft.ms} ms`:'');
 }
 function details(list,row){
