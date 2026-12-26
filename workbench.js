@@ -46,7 +46,7 @@ function setPaused(value){
 let draftRoute={},panelKey=null,working=false;
 // What library.js knows about a build: the stages at work and broken, and the picture model
 // of a multimodal pipeline (undefined when the pipeline has no picture stage).
-const buildState={active:[],errors:[],image:undefined,pdf:undefined};
+const buildState={active:[],errors:[],image:undefined,pdf:undefined,chunk:undefined};
 const lampNames={green:'运行中',yellow:'待命',grey:'模型未载入',red:'错误'};
 const steps={offline:{},online:{}};
 let services=[],serviceTime=null,operator=false,fresh=false,endpointId,revision=0,jobs=[];
@@ -782,8 +782,8 @@ function lamps(){
 function pdfCards(){
  const ocr=buildState.pdf==='ocr',light=buildState.image!==undefined;
  return [['pdftext','文字层抽取','PDF text layer','pdftotext · CPU',!ocr,ocr?'全部 OCR 时不执行':'有文字层的页'],
-  ['render','页面渲染','Render page','pdftoppm · CPU',true,ocr?'每一页':'仅无文字层的页'],
-  ['figures','插图提取','PDF figures','pdfimages · CPU',!ocr||light,!ocr?'页内插图 → OCR':light?'页内插图 → 图像向量':'本次不执行']]
+  ['render','页面渲染','Render page','pdftoppm · CPU',true,`把页面变成图片给 OCR：${ocr?'每一页':'仅无文字层的页'}`],
+  ['figures','插图提取','PDF figures','pdfimages · CPU',!ocr||light,`取出 PDF 里嵌的图片：${!ocr?light?'给 OCR 和图像向量':'给 OCR':light?'给图像向量':'本次不需要'}`]]
   .map(([stage,cn,en,tool,runs,when])=>{
    const node=el('article','',runs?'waiting':'skipped'),meta=el('div','','stageMeta');
    meta.append(el('span',tool),el('span',when));
@@ -841,6 +841,10 @@ function flow(list,nodes={},reuse=false){
   if(k==='parse'&&!net&&buildState.pdf!==undefined){
    meta=el('div','','stageMeta');
    meta.append(el('span','读文件、按类型分流'),el('span','TXT / MD 直读 · pdfinfo 读页数'),el('b','CPU'));
+  }
+  if(k==='chunk'&&!net&&buildState.chunk!==undefined){
+   meta=el('div','','stageMeta');
+   meta.append(el('span','按空行分段，每块 ≤400 字'),el('span',buildState.chunk==='merge'?'同页短段落合并':'短段落不合并'),el('b','CPU'));
   }
   node.append(el('strong',cn),el('small',en),meta,el('em',caption));
   if(!single&&!reuse&&n?.ms!=null)node.lastChild.append(el('br',''),`${num(n.ms)} ms`);

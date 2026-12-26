@@ -366,6 +366,14 @@ class Presets(unittest.TestCase):
             self.assertEqual([r["name"] for r in library.save_preset(path, "c", None)], ["b"])
 
 
+class Chunking(unittest.TestCase):
+    def test_neighbouring_short_paragraphs_are_joined_up_to_one_chunk(self):
+        self.assertEqual(library.merge_short("36\n\n32\n\n工单总数"), "36\n32\n工单总数")
+        long = "字"*390
+        self.assertEqual(library.merge_short(f"标题\n\n{long}\n\n结尾很长的一段话超过剩余空间"),
+                         f"标题\n{long}\n\n结尾很长的一段话超过剩余空间")
+
+
 class Routes(unittest.TestCase):
     def test_get_and_post(self):
         import web

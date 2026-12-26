@@ -615,7 +615,9 @@ class Handler(BaseHTTPRequestHandler):
             pipeline = data.get("pipeline", "light")
             if pipeline not in library.PIPELINES:
                 raise InputError("无效流水线 / Unknown pipeline")
-            pdf = data.get("pdf", "text")
+            pdf, chunking = data.get("pdf", "ocr"), data.get("chunking", "paragraph")
+            if chunking not in library.CHUNK_MODES:
+                raise InputError("无效分块方式 / Unknown chunking")
             if pdf not in library.PDF_MODES:
                 raise InputError("无效 PDF 处理方式 / Unknown PDF mode")
             services, config, metadata, ids, instances, bound, kind = self.library_services(
@@ -631,7 +633,7 @@ class Handler(BaseHTTPRequestHandler):
             dirs, reuse = data["dirs"], data.get("reuse") is True
             # what a saved configuration holds, so the page can match it to measured times
             used = dict(route=data["route"], image=data["image"] if kind else "", workers=workers,
-                        pipeline=pipeline, pdf=pdf)
+                        pipeline=pipeline, pdf=pdf, chunking=chunking)
             models = {key: " · ".join([*metadata[key][:2], metadata[key][-1]]) for key in ids}
             models["doc_model"] = metadata["doc"][:2]
             runs = srv.libraries.parent/"library-runs.jsonl"
@@ -651,7 +653,7 @@ class Handler(BaseHTTPRequestHandler):
 
                     return await target.build(files, skipped, dirs, signature, api, kind,
                                               progress, cancel, healthy, reuse, models, runs,
-                                              workers, used, pipeline, measure, pdf)
+                                              workers, used, pipeline, measure, pdf, chunking)
                 return asyncio.run(office(srv.mode, config, operation))
 
             def finish():
@@ -661,7 +663,7 @@ class Handler(BaseHTTPRequestHandler):
                 desk.slot.release()
 
             srv.builder.start(target.name, work, finish, pipeline=pipeline,
-                              mode="parallel" if workers else "serial", workers=workers, pdf=pdf)
+                              mode="parallel" if workers else "serial", workers=workers, pdf=pdf, chunking=chunking)
             transferred = True
         finally:
             if not transferred:
