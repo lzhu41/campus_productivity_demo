@@ -615,6 +615,9 @@ class Handler(BaseHTTPRequestHandler):
             pipeline = data.get("pipeline", "light")
             if pipeline not in library.PIPELINES:
                 raise InputError("无效流水线 / Unknown pipeline")
+            pdf = data.get("pdf", "text")
+            if pdf not in library.PDF_MODES:
+                raise InputError("无效 PDF 处理方式 / Unknown PDF mode")
             services, config, metadata, ids, instances, bound, kind = self.library_services(
                 data, library.PIPELINES[pipeline]["build"])
             offline = sorted({ident for ident in ids.values() if ident not in instances})
@@ -628,7 +631,7 @@ class Handler(BaseHTTPRequestHandler):
             dirs, reuse = data["dirs"], data.get("reuse") is True
             # what a saved configuration holds, so the page can match it to measured times
             used = dict(route=data["route"], image=data["image"] if kind else "", workers=workers,
-                        pipeline=pipeline)
+                        pipeline=pipeline, pdf=pdf)
             models = {key: " · ".join([*metadata[key][:2], metadata[key][-1]]) for key in ids}
             models["doc_model"] = metadata["doc"][:2]
             runs = srv.libraries.parent/"library-runs.jsonl"
@@ -648,7 +651,7 @@ class Handler(BaseHTTPRequestHandler):
 
                     return await target.build(files, skipped, dirs, signature, api, kind,
                                               progress, cancel, healthy, reuse, models, runs,
-                                              workers, used, pipeline, measure)
+                                              workers, used, pipeline, measure, pdf)
                 return asyncio.run(office(srv.mode, config, operation))
 
             def finish():
@@ -658,7 +661,7 @@ class Handler(BaseHTTPRequestHandler):
                 desk.slot.release()
 
             srv.builder.start(target.name, work, finish, pipeline=pipeline,
-                              mode="parallel" if workers else "serial", workers=workers)
+                              mode="parallel" if workers else "serial", workers=workers, pdf=pdf)
             transferred = True
         finally:
             if not transferred:

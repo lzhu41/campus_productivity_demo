@@ -312,6 +312,45 @@ class Load(unittest.TestCase):
         self.assertIsNone(rows["iGPU 占用 %"]["idle"])
 
 
+class PdfModes(unittest.TestCase):
+    @unittest.skipUnless(VISION, "needs numpy and OpenCV")
+    def test_forced_ocr_reads_every_page_and_never_the_text_layer(self):
+        import cv2
+        import numpy as np
+        calls = []
+
+        def poppler(work, *cmd):
+            calls.append(cmd[0])
+            if cmd[0] == "pdfinfo":
+                return b"Pages: 2"
+            if cmd[0] == "pdftoppm":
+                cv2.imwrite(str(work/"scan.png"), np.full((20, 20, 3), 255, np.uint8))
+            return b"text layer" if cmd[0] == "pdftotext" else b"h\nh\n"
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(library, "poppler", poppler), \
+                mock.patch.object(library, "read_text", lambda *a: "recognised words"):
+            trace = library.Timed()
+            texts, pictures = library.extract(Path(tmp)/"a.pdf", Path(tmp), {}, lambda: None, self.fail,
+                                              trace, pdf="ocr")
+        self.assertEqual(texts, [(1, "recognised words"), (2, "recognised words")])
+        self.assertNotIn("pdftotext", calls)
+        self.assertEqual((trace.counts["pages"], trace.counts["page_ocr"], pictures), (2, 2, []))
+
+
+class LongLines(unittest.TestCase):
+    @unittest.skipUnless(VISION, "needs numpy and OpenCV")
+    def test_wide_line_is_cut_between_characters(self):
+        import numpy as np
+        from ocr import pieces
+        line = np.full((48, 1000, 3), 255, np.uint8)
+        line[10:40, ::20] = 0
+        line[:, 250:262] = line[:, 530:542] = 255  # gaps
+        parts = pieces(line)
+        self.assertTrue(all(p.shape[1] <= 320 for p in parts))
+        self.assertEqual(sum(p.shape[1] for p in parts), 1000)
+        self.assertEqual(len(pieces(line[:, :300])), 1)
+
+
 class Routes(unittest.TestCase):
     def test_get_and_post(self):
         import web

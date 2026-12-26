@@ -287,6 +287,7 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <div class="lib-grid">
 <div><h3>建库 / Build</h3>
 <label>流水线 <select id="libPipeline"><option value="text">文本型 · OCR + 文本向量 + 重排</option><option value="light" selected>轻量多模态 · 文本向量 + SigLIP2 图像向量</option></select></label>
+<label title="用于比较两种读法：直接读 PDF 文字层，或把每页渲染成图做 OCR">PDF 处理 <select id="libPdf"><option value="text">优先读文字层，扫描页和插图做 OCR</option><option value="ocr">全部页面做 OCR（不读文字层）</option></select></label>
 <div id="libFolders"></div>
 <div id="libHistory" class="lib-note" hidden>02 现在显示的是一条历史任务的配置；这里按当前编排草稿执行。<button id="libDraft" type="button">02 返回当前草稿</button></div>
 <div class="lib-models" id="libModels"></div>
@@ -307,7 +308,7 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <div id="libPerfBox" hidden><h3>流水线性能 / Pipeline performance <small id="libPerfOf"></small></h3>
 <div class="scroll"><table><thead><tr><th>阶段 / Stage</th><th>模型 · 精度 · 设备</th><th>数量</th><th title="各次调用耗时之和，并行时相互重叠">累计耗时 s</th><th title="该阶段至少有一个调用在进行的时间">活跃时长 s</th><th title="累计耗时 ÷ 数量">单项 ms</th><th>吞吐 /s</th><th>占比</th></tr></thead><tbody id="libPerf"></tbody></table></div>
 <div id="libKindBox"><h3>按文件类型 / By file type <small>时间是各文件自身耗时之和，不含沿用缓存的文件；并行时含排队等待</small></h3>
-<div class="scroll"><table class="libNumbers"><thead><tr><th>类型 / Type</th><th>文件</th><th>页数</th><th>扫描页</th><th>OCR 张图</th><th>文本块</th><th>块均字数</th><th>图片向量</th><th>文件解析 s</th><th>图文识别 s</th><th>文本向量 s</th><th>图像向量 s</th><th>合计 s</th><th>每文件 ms</th><th>每页 ms</th></tr></thead><tbody id="libKinds"></tbody></table></div></div>
+<div class="scroll"><table class="libNumbers"><thead><tr><th>类型 / Type</th><th>文件</th><th>页数</th><th>整页 OCR</th><th>OCR 张图</th><th>文本块</th><th>块均字数</th><th>图片向量</th><th>文件解析 s</th><th>图文识别 s</th><th>文本向量 s</th><th>图像向量 s</th><th>合计 s</th><th>每文件 ms</th><th>每页 ms</th></tr></thead><tbody id="libKinds"></tbody></table></div></div>
 <div id="libLoadBox"><h3>资源占用 / Resources <small>整机，建库期间；空闲值取预热前 15 s（紧接着上一个任务时会偏高）</small></h3>
 <div class="scroll"><table class="libNumbers"><thead><tr><th>指标</th><th>空闲</th><th>平均</th><th>峰值</th></tr></thead><tbody id="libLoad"></tbody></table></div></div></div>
 <details id="libRunsBox" hidden><summary></summary><button id="libCsv" type="button">下载 CSV</button>

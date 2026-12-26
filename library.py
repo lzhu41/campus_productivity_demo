@@ -43,6 +43,7 @@ PIPELINES = {
                   words=("query_embedding", "image"), picture=("image",)),
 }
 # stage and the unit its count is in; ocr contains det and rec
+PDF_MODES = ("text", "ocr")
 STAGES = (("warmup", "次"), ("parse", "文件"), ("ocr", "张图"), ("det", "次"), ("rec", "行"),
           ("chunk", "块"), ("doc", "块"), ("image", "张"), ("save", "文件"))
 
@@ -177,15 +178,15 @@ def query_picture(body):
 
 
 def read_text(image, work, config, trace=None):
-    """OCR of one picture; large ones are reduced first, the detector works at 960 anyway."""
+    """OCR of one picture or page; very large ones are reduced first, to bound the file."""
     import cv2
     from ocr import recognize
-    scale = 1920 / max(image.shape[:2])
+    scale = 2200 / max(image.shape[:2])
     if scale < 1:
         image = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
     path = work / "ocr.png"
     cv2.imwrite(str(path), image)
-    return recognize(path, config, trace)
+    return recognize(path, config, trace, full=True)
 
 
 def figures(path, page, work):
@@ -206,8 +207,12 @@ def figures(path, page, work):
     return [found[n] for n in wanted[:MAX_FIGURES] if n in found]
 
 
-def extract(path, work, ocr_config, check, warn, trace=None, reading=nullcontext):
-    """One file -> ([(page, text)], [(page, origin, picture as BGR array)])."""
+def extract(path, work, ocr_config, check, warn, trace=None, reading=nullcontext, pdf="text"):
+    """One file -> ([(page, text)], [(page, origin, picture as BGR array)]).
+
+    pdf="text" reads a page's text layer and runs OCR only on scanned pages and pictures;
+    pdf="ocr" never reads the text layer: every page is rendered and recognised.
+    """
     texts, pictures = [], []
     trace = Trace() if trace is None else trace
 
@@ -251,6 +256,19 @@ def extract(path, work, ocr_config, check, warn, trace=None, reading=nullcontext
             check()
             trace.counts["pages"] = trace.counts.get("pages", 0)+1
             bounds = ["-f", str(page), "-l", str(page)]
+            def render():
+                trace.counts["page_ocr"] = trace.counts.get("page_ocr", 0)+1
+                poppler(work, "pdftoppm", *bounds, "-scale-to", "2000", "-singlefile", "-png", str(path), "scan")
+                return decode(work / "scan.png")
+
+            if pdf == "ocr":
+                image = render()
+                recognise(page, image)  # its figures are part of the page that was just read
+                try:
+                    pictures += [(page, "figure", decode(figure)) for figure in figures(path, page, work)]
+                except InputError as exc:
+                    warn(f"第 {page} 页插图未提取 / Figures skipped: {exc}")
+                continue
             text = poppler(work, "pdftotext", *bounds, "-enc", "UTF-8", str(path), "-").decode("utf-8", "replace").strip()
             if text:
                 texts.append((page, text))
@@ -262,9 +280,7 @@ def extract(path, work, ocr_config, check, warn, trace=None, reading=nullcontext
                 except InputError as exc:
                     warn(f"第 {page} 页插图未提取 / Figures skipped: {exc}")
             else:
-                trace.counts["scan_pages"] = trace.counts.get("scan_pages", 0)+1
-                poppler(work, "pdftoppm", *bounds, "-scale-to", "1600", "-singlefile", "-png", str(path), "scan")
-                image = decode(work / "scan.png")
+                image = render()
                 pictures.append((page, "scan", image))
                 recognise(page, image)
     return texts, pictures
@@ -336,7 +352,7 @@ class Library:
 
     async def build(self, files, skipped, dirs, signature, api, image_kind, progress, cancel, healthy,
                     reuse=False, models=None, runs=None, workers=None, config=None, pipeline="light",
-                    measure=None):
+                    measure=None, pdf="text"):
         """signature names the models; a change redoes every file. progress is a shared dict.
 
         Without workers the files go through the chain one at a time. With workers =
@@ -407,7 +423,7 @@ class Library:
                     with lit("parse"):
                         texts, pictures = await asyncio.to_thread(extract, path, work, ocr_config, check,
                                                                   warnings.append, trace,
-                                                                  functools.partial(lit, "ocr"))
+                                                                  functools.partial(lit, "ocr"), pdf)
                 finally:
                     end = time.perf_counter()
                     add("parse", start, 1, outside(start, end, trace.spans.get("ocr", [])))
@@ -475,7 +491,7 @@ class Library:
                          image=np.asarray(image_rows, dtype="float32"))
                 self.write(self.path/"cache"/f"{ident}.json", json.dumps(entry, ensure_ascii=False).encode())
             account(TYPES[path.suffix.lower()], files=1, pages=trace.counts.get("pages", 0),
-                    scan_pages=trace.counts.get("scan_pages", 0), ocr_images=trace.counts.get("ocr", 0),
+                    page_ocr=trace.counts.get("page_ocr", 0), ocr_images=trace.counts.get("ocr", 0),
                     chunks=len(chunks), chars=sum(len(c["text"]) for c in chunks), images=len(images),
                     total_ms=(time.perf_counter()-begun)*1000, **spent)
             return entry
@@ -494,7 +510,8 @@ class Library:
                 ident = hashlib.sha1(shown.encode()).hexdigest()[:16]
                 try:
                     info = path.stat()
-                    key = [info.st_size, info.st_mtime_ns]
+                    # the way PDFs were read is part of what a cached file is
+                    key = [info.st_size, info.st_mtime_ns, *(["ocr"] if pdf == "ocr" else [])]
                     entry = self.cached(ident, key, signature) if reuse else None
                     if entry:
                         progress["reused"] += 1
@@ -535,7 +552,7 @@ class Library:
                     raise broken[0]
                 status = "done" if progress["done"] == len(files) else "stopped"
             done = dict(sorted(done.items(), key=lambda item: item[1]))
-            manifest = dict(name=self.name, pipeline=pipeline, dirs=dirs, signature=signature, files=done,
+            manifest = dict(name=self.name, pipeline=pipeline, pdf=pdf, dirs=dirs, signature=signature, files=done,
                             total=len(files),
                             chunks=progress["chunks"], images=progress["images"], failed=failed[:200],
                             skipped_count=len(skipped), complete=status == "done",
@@ -557,7 +574,7 @@ class Library:
                               skipped=len(skipped), reused=progress["reused"], chunks=progress["chunks"],
                               images=progress["images"], seconds=round(time.monotonic()-started, 3),
                               errors=list(progress.get("error_log", [])), kinds=progress["kinds"],
-                              pipeline=pipeline, mode="parallel" if workers else "serial",
+                              pipeline=pipeline, pdf=pdf, mode="parallel" if workers else "serial",
                               workers=workers, config=config,
                               models={k: v for k, v in (models or {}).items() if k != "doc_model"},
                               stages=table())
@@ -686,7 +703,8 @@ def libraries(base):
         if manifest:
             rows.append(dict({k: manifest[k] for k in ("name", "dirs", "total", "chunks", "images",
                                                        "complete", "updated", "failed", "signature")},
-                             files=len(manifest["files"]), pipeline=manifest.get("pipeline", "light")))
+                             files=len(manifest["files"]), pipeline=manifest.get("pipeline", "light"),
+                             pdf=manifest.get("pdf", "text")))
     return rows
 
 
@@ -737,7 +755,8 @@ def save_preset(path, name, config):
     if config is not None:
         route = config.get("route") if isinstance(config, dict) else None
         workers = config.get("workers") if isinstance(config, dict) else None
-        if (not isinstance(route, dict) or set(config) != {"route", "image", "workers", "pipeline"}
+        if (not isinstance(route, dict) or set(config)-{"pdf"} != {"route", "image", "workers", "pipeline"}
+                or config.get("pdf", "text") not in PDF_MODES
                 or config["pipeline"] not in PIPELINES or len(route) > 20
                 or not all(isinstance(v, str) and len(v) <= 100 for v in [*route, *route.values(), config["image"]])
                 or workers is not None and not valid_workers(workers)):
