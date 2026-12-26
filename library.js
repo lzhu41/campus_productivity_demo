@@ -31,6 +31,7 @@ function modelView(){
  const used=buildRoles.map(k=>[labels[k].replace('↳ ',''),endpointFor(k,draftRoute[k])]);
  const light=pipeline()==='light';
  if(light)used.push(['图像向量',list.find(s=>s.id===select.value)]);
+ $('#libHistory').hidden=!current||current.status==='running';
  $('#libImageBox').hidden=$('#libImageWorkers').hidden=!light;
  const shown=light?used:[...used,['重排（检索用）',endpointFor('rerank',draftRoute.rerank)]];
  $('#libModels').replaceChildren(...shown.map(([name,s])=>
@@ -224,6 +225,7 @@ $('#libPipeline').onchange=()=>{localStorage.libraryPipeline=pipeline();modelVie
 $('#libMode').onchange=()=>{$('#libWorkers').hidden=$('#libMode').value==='serial';chipView()};
 for(const s of document.querySelectorAll('[data-stage-workers]'))s.onchange=chipView;
 $('#libSavePreset').onclick=savePreset;
+$('#libDraft').onclick=()=>{describe();modelView()};
 $('#libReload').onclick=()=>reload().catch(fail);
 $('#libImage').onchange=()=>{localStorage.libraryImage=$('#libImage').value;modelView();chipView()};
 $('#libSelect').onchange=()=>{libraryInfo();results({notes:[],ms:{},images:[],text:[]});modelView()};

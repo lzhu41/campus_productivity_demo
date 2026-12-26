@@ -213,6 +213,7 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 #libImages img{width:100%;height:120px;object-fit:contain}#libImages figcaption{font-size:11px;overflow-wrap:anywhere;color:var(--muted)}
 #libPerfBox td,#libPerfBox th{text-align:right;white-space:nowrap}#libPerfBox td:nth-child(-n+2),#libPerfBox th:nth-child(-n+2){text-align:left}
 #libChips{display:flex;flex-wrap:wrap;gap:6px}.lib-chip{display:inline-flex}.lib-chip button{border-radius:14px 0 0 14px;padding:5px 10px}.lib-chip button+button{border-radius:0 14px 14px 0;border-left:0;color:var(--muted)}.lib-chip button[aria-pressed="true"]{border-color:var(--accent);color:var(--accent);font-weight:600}.lib-chip small{margin-left:6px}
+#libHistory:not([hidden]){color:#b45309;font-size:12px;margin:4px 0}
 .tasks.single{grid-template-columns:minmax(0,1fr)}
 #libTexts li{margin:6px 0}#libTexts div{white-space:pre-wrap;overflow-wrap:anywhere}
 </style>
@@ -280,6 +281,7 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <div><h3>建库 / Build</h3>
 <label>流水线 <select id="libPipeline"><option value="text">文本型 · OCR + 文本向量 + 重排</option><option value="light" selected>轻量多模态 · 文本向量 + SigLIP2 图像向量</option></select></label>
 <div id="libFolders"></div>
+<div id="libHistory" class="lib-note" hidden>02 现在显示的是一条历史任务的配置；这里按当前编排草稿执行。<button id="libDraft" type="button">02 返回当前草稿</button></div>
 <div class="lib-models" id="libModels"></div>
 <small>检测、识别、文档编码用链路编排中当前选中的模型</small>
 <div class="toolbar"><label>名称 <input id="libName" maxlength="40" value="dataset1"></label><label id="libImageBox">图像向量 <select id="libImage"></select></label></div>

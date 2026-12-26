@@ -186,6 +186,21 @@ class OcrUi(unittest.TestCase):
                                  mode=metric, parallel=n, duration_s=2, route=dict(det="CPU", rec="CPU")))
                 page.wait_for_selector("#serviceQuick:enabled")
             self.assertEqual(page.evaluate("route().rec"), "UHD770")
+            # a finished test of another device must not leave 02 showing it instead of the draft
+            tested = dict(id="p1", kind="probe", status="done", phase="done", options=dict(role="rec"), rows=[],
+                          profile=dict(profiles, rec=profiles["rec"][:5]+["OTHER-DEVICE"]), summary={},
+                          route=dict(det="CPU", rec="CPU"))
+            page.route("**/start", lambda r: r.fulfill(json={"id": "p1"}))
+            page.route("**/poll", lambda r: r.fulfill(json={"job": tested}))
+            page.route("**/session", lambda r: r.fulfill(json=dict(session, jobs=[])))
+            page.click('[data-endpoint="rec-CPU"]')
+            page.click("#serviceQuick")
+            page.wait_for_function("retained && retained.id==='p1' && !current")
+            self.assertNotIn("OTHER-DEVICE", page.inner_text("#offline"))
+            self.assertEqual(page.evaluate("route().rec"), "UHD770")
+            page.route("**/session", lambda r: r.fulfill(json=session))
+            page.route("**/start", lambda r: r.fulfill(status=409, json={"error": "busy"}))
+            page.wait_for_selector("#serviceQuick:enabled")
             services[-1]["state"] = "stopped"
             page.evaluate("refreshServices()")
             card.click()

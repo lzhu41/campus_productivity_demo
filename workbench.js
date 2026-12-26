@@ -977,7 +977,8 @@ function render(job){
  else details(build?offline:online,row);
  if(panelKey)panel();
 }
-async function watch(id,source,newRun=false){
+// 02 shows the draft. Only a record picked from the history, or a running job, may show other models there.
+async function watch(id,source,newRun=false,keepDraft=newRun){
  busy(true);selected=-1;
  try{
   let data;
@@ -996,7 +997,8 @@ async function watch(id,source,newRun=false){
   $('#historyKind').value=['ask','bench'].includes(data.job.kind)?'online':data.job.kind;
   historyList(id);
   if(data.job.kind==='probe')loadResults();
-  if(newRun&&data.job.status==='done'&&data.job.kind!=='probe'){
+  const differs=Object.entries(data.job.route).some(([k,id])=>draftRoute[k]!==id);
+  if(newRun&&data.job.status==='done'&&data.job.kind!=='probe'||keepDraft&&differs){
    retained=data.job;current=null;
    topology(null);flow(offline);flow(online);
    if(built)$('#live').textContent=$('#index').value===id?'建库完成 · 已选新索引，请预热在线链路 / Ready for online warmup':'建库完成 · 请匹配查询向量模型 / Match query model';
@@ -1277,7 +1279,7 @@ async function init(){
   }catch(e){error(e)}
  };
  jobs=info.jobs;
- if(jobs.length)await watch(jobs[0].id);else{historyList();busy(false)}
+ if(jobs.length)await watch(jobs[0].id,null,false,true);else{historyList();busy(false)}
 }
 const fmt=n=>Number.isFinite(n)?num(n):'N/A';
 const clock=t=>new Date(t).toLocaleTimeString('en-GB',{hour12:false});
