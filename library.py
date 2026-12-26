@@ -44,6 +44,8 @@ PIPELINES = {
 }
 # stage and the unit its count is in; ocr contains det and rec
 PDF_MODES = ("text", "ocr")
+# "official" is PaddleOCR's own pipeline (std_ocr.py); "own" is this demo's OCR with its PDF handling
+IMPLS = ("official", "own")
 CHUNK_MODES = ("paragraph", "merge")
 CHUNK_SIZE, CHUNK_OVERLAP = 400, 40  # characters
 # bge-large-zh takes 512 tokens and a Chinese character is about one
@@ -52,7 +54,8 @@ SIZES = range(100, 501)
 
 def valid_cut(size, overlap):
     return type(size) is int and type(overlap) is int and size in SIZES and 0 <= overlap <= size//2
-STAGES = (("warmup", "次"), ("parse", "文件"), ("pdftext", "页"), ("render", "页"), ("figures", "页"), ("ocr", "张图"), ("det", "次"), ("rec", "行"),
+STAGES = (("warmup", "次"), ("parse", "文件"), ("pdftext", "页"), ("render", "页"), ("figures", "页"), ("ocr", "张图"), ("doc_ori", "次"), ("unwarp", "次"), ("det", "次"),
+          ("line_ori", "次"), ("rec", "次"),
           ("chunk", "块"), ("doc", "块"), ("image", "张"), ("save", "文件"))
 
 
@@ -198,8 +201,13 @@ def query_picture(body):
 
 
 def read_text(image, work, config, trace=None):
-    """OCR of one picture or page; very large ones are reduced first, to bound the file."""
+    """OCR of one picture or page. The official pipeline gets the picture as it is; this demo's own
+    OCR reduces very large ones first, to bound the file."""
     import cv2
+    if config.get("std"):
+        path = work / "ocr.png"
+        cv2.imwrite(str(path), image)
+        return official(config["std"], trace, op="ocr", image=str(path))["text"]
     from ocr import recognize
     scale = 2200 / max(image.shape[:2])
     if scale < 1:
@@ -207,6 +215,16 @@ def read_text(image, work, config, trace=None):
     path = work / "ocr.png"
     cv2.imwrite(str(path), image)
     return recognize(path, config, trace, full=True)
+
+
+def official(std, trace, **request):
+    """One request to the official pipeline; its model calls are added to the trace."""
+    answer = std["pool"].ask(dict(request, urls=std["urls"]))
+    if trace is not None:
+        for stage, (calls, ms) in answer["spent"].items():
+            trace.counts[stage] = trace.counts.get(stage, 0)+calls
+            trace[stage] = trace.get(stage, 0)+ms
+    return answer
 
 
 def figures(path, page, work):
@@ -237,6 +255,9 @@ def extract(path, work, ocr_config, check, warn, trace=None, lit=lambda key: nul
     """
     texts, pictures = [], []
     trace = Trace() if trace is None else trace
+    std = (ocr_config or {}).get("std")
+    if std:  # the official pipeline reads rendered pages only and takes no pictures out of them
+        pdf, illustrations = "ocr", False
 
     def recognise(page, image):
         start = time.perf_counter()
@@ -249,8 +270,8 @@ def extract(path, work, ocr_config, check, warn, trace=None, lit=lambda key: nul
         finally:
             trace["ocr"] = trace.get("ocr", 0)+(time.perf_counter()-start)*1000
         trace.counts["ocr"] = trace.counts.get("ocr", 0)+1
-        # a photo without writing still yields stray marks such as "T" or "-"
-        text = "\n".join(line for line in text.splitlines() if sum(c.isalnum() for c in line) >= 2)
+        if not std:  # a photo without writing still yields stray marks such as "T" or "-"
+            text = "\n".join(line for line in text.splitlines() if sum(c.isalnum() for c in line) >= 2)
         if text:
             texts.append((page, text))
 
@@ -293,6 +314,9 @@ def extract(path, work, ocr_config, check, warn, trace=None, lit=lambda key: nul
             def render():
                 trace.counts["page_ocr"] = trace.counts.get("page_ocr", 0)+1
                 with step("render"):
+                    if std:
+                        official(std, None, op="render", pdf=str(path), page=page, out=str(work / "scan.png"))
+                        return decode(work / "scan.png")
                     poppler(work, "pdftoppm", *bounds, "-scale-to", "2000", "-singlefile", "-png", str(path), "scan")
                     return decode(work / "scan.png")
 
@@ -334,7 +358,7 @@ class Timed(Trace):
         super().__init__()
 
     def __setitem__(self, key, value):
-        if key in ("ocr", "det", "rec"):
+        if key in ("ocr", "doc_ori", "unwarp", "det", "line_ori", "rec"):
             end = time.perf_counter()
             self.spans.setdefault(key, []).append((end-(value-self.get(key, 0))/1000, end))
         super().__setitem__(key, value)
@@ -393,7 +417,7 @@ class Library:
     async def build(self, files, skipped, dirs, signature, api, image_kind, progress, cancel, healthy,
                     reuse=False, models=None, runs=None, workers=None, config=None, pipeline="light",
                     measure=None, pdf="text", chunking="paragraph",
-                    size=CHUNK_SIZE, overlap=CHUNK_OVERLAP):
+                    size=CHUNK_SIZE, overlap=CHUNK_OVERLAP, impl="own"):
         """signature names the models; a change redoes every file. progress is a shared dict.
 
         Without workers the files go through the chain one at a time. With workers =
@@ -446,7 +470,12 @@ class Library:
                 image = np.full((96, 320, 3), 255, np.uint8)
                 cv2.putText(image, "warmup 123", (12, 60), cv2.FONT_HERSHEY_SIMPLEX, 1.4, (0, 0, 0), 2)
                 with lit("ocr"):
-                    await asyncio.to_thread(read_text, image, work, ocr_config)
+                    # every official pipeline process loads now, not during the first files
+                    count = (workers or {}).get("ocr", 1) if impl == "official" else 1
+                    homes = [work/str(n) for n in range(count)]
+                    for home in homes:
+                        home.mkdir(exist_ok=True)
+                    await asyncio.gather(*(asyncio.to_thread(read_text, image, home, ocr_config) for home in homes))
                 if "image" in branches:
                     with lit("image"):
                         await api.native[image_kind].infer([], [base64.b64encode(encode(image, 224)).decode()])
@@ -476,7 +505,7 @@ class Library:
                     for tool in tools:  # not "key": that names this file's cache entry
                         spent[f"{tool}_ms"] = sum(b-a for a, b in trace.spans.get(tool, []))*1000
                     spent["parse_ms"] = max(0.0, (end-start)*1000-sum(b-a for a, b in holes)*1000)
-                    for stage in (*tools, "det", "rec"):
+                    for stage in (*tools, "doc_ori", "unwarp", "det", "line_ori", "rec"):
                         add(stage, start, trace.counts.get(stage, 0), trace.spans.get(stage, []))
             start = time.perf_counter()
             chunks = []
@@ -564,6 +593,7 @@ class Library:
                     info = path.stat()
                     # the way PDFs were read is part of what a cached file is
                     key = [info.st_size, info.st_mtime_ns, *(["ocr"] if pdf == "ocr" else []),
+                           *(["official"] if impl == "official" else []),
                            *(["merge"] if chunking == "merge" else []),
                            *([size, overlap] if (size, overlap) != (CHUNK_SIZE, CHUNK_OVERLAP) else [])]
                     entry = self.cached(ident, key, signature) if reuse else None
@@ -606,7 +636,7 @@ class Library:
                     raise broken[0]
                 status = "done" if progress["done"] == len(files) else "stopped"
             done = dict(sorted(done.items(), key=lambda item: item[1]))
-            manifest = dict(name=self.name, pipeline=pipeline, pdf=pdf, chunking=chunking, size=size, overlap=overlap,
+            manifest = dict(name=self.name, pipeline=pipeline, impl=impl, pdf=pdf, chunking=chunking, size=size, overlap=overlap,
                             dirs=dirs, signature=signature, files=done,
                             total=len(files),
                             chunks=progress["chunks"], images=progress["images"], failed=failed[:200],
@@ -629,7 +659,7 @@ class Library:
                               skipped=len(skipped), reused=progress["reused"], chunks=progress["chunks"],
                               images=progress["images"], seconds=round(time.monotonic()-started, 3),
                               errors=list(progress.get("error_log", [])), kinds=progress["kinds"],
-                              pipeline=pipeline, pdf=pdf, chunking=chunking, size=size, overlap=overlap, mode="parallel" if workers else "serial",
+                              pipeline=pipeline, impl=impl, pdf=pdf, chunking=chunking, size=size, overlap=overlap, mode="parallel" if workers else "serial",
                               workers=workers, config=config,
                               models={k: v for k, v in (models or {}).items() if k != "doc_model"},
                               stages=table())
@@ -811,8 +841,10 @@ def save_preset(path, name, config, rename=None):
     if config is not None:
         route = config.get("route") if isinstance(config, dict) else None
         workers = config.get("workers") if isinstance(config, dict) else None
-        if (not isinstance(route, dict) or set(config)-{"pdf", "chunking", "size", "overlap"} != {"route", "image", "workers", "pipeline"}
+        if (not isinstance(route, dict) or set(config)-{"pdf", "chunking", "size", "overlap", "impl", "std"} != {"route", "image", "workers", "pipeline"}
                 or config.get("pdf", "text") not in PDF_MODES
+                or config.get("impl", "own") not in IMPLS
+                or config.get("std", "CPU") not in ("CPU", "UHD770", "B70")
                 or config.get("chunking", "paragraph") not in CHUNK_MODES
                 or not valid_cut(config.get("size", CHUNK_SIZE), config.get("overlap", CHUNK_OVERLAP))
                 or config["pipeline"] not in PIPELINES or len(route) > 20

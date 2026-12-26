@@ -18,12 +18,17 @@ MODELS = {
     "vl_embedding": ("qwen3vl_embedding", "Qwen3-VL-Embedding-2B", "INT8", ("text",)),
     "vl_rerank": ("qwen3vl_reranker", "Qwen3-VL-Reranker-2B", "INT8", ("text",)),
 }
-KINDS = tuple(MODELS)+("vllm_embedding", "vllm_rerank")
+# the models of the official PaddleOCR pipeline, and the input a single-model test gives each
+STD = {"std_doc_ori": (1, 3, 224, 224), "std_unwarp": (1, 3, 960, 736), "std_det": (1, 3, 960, 736),
+       "std_line_ori": (1, 3, 80, 160), "std_rec": (1, 3, 48, 320)}
+KINDS = tuple(MODELS)+("vllm_embedding", "vllm_rerank")+tuple(STD)
 GENAI = ("whisper",)  # run through a GenAI pipeline; the others call the Runtime directly
-UNITS = dict(vllm_embedding="queries", vllm_rerank="pairs", siglip="pairs", siglip_int8="pairs", whisper="clips", vl_embedding="queries", vl_rerank="pairs")
+UNITS = dict(vllm_embedding="queries", vllm_rerank="pairs", siglip="pairs", siglip_int8="pairs", whisper="clips", vl_embedding="queries", vl_rerank="pairs",
+             std_doc_ori="pages", std_unwarp="pages", std_det="pages", std_line_ori="lines", std_rec="lines")
 SPECS = dict(vllm_embedding="1 text", vllm_rerank="4 pairs", siglip="1 image 224×224 + 1 text", siglip_int8="1 image 224×224 + 1 text",
              whisper="2 s synthetic audio", vl_embedding="1 text · 256 tokens",
-             vl_rerank="4 pairs · 256 tokens")
+             vl_rerank="4 pairs · 256 tokens",
+             **{kind: "1 image %d×%d" % shape[2:] for kind, shape in STD.items()})
 WHISPER_FILES = tuple(f"openvino_{part}.{suffix}" for part in ("encoder_model", "decoder_model", "tokenizer",
                                                                 "detokenizer") for suffix in ("xml", "bin"))
 
@@ -154,6 +159,8 @@ def valid(kind, args):
 def sample(kind, data=None):
     """Arguments and a check of the reply for one request made from a test input file."""
     value = (data or testdata.load(kind))["value"]
+    if kind in STD:
+        return (value,), lambda r: r.ndim >= 2 and r.size > 0
     if kind == "whisper":
         return (base64.b64encode(value).decode(),), lambda r: isinstance(r, str) and bool(r.strip())
     if kind in ("vl_embedding", "vllm_embedding"):

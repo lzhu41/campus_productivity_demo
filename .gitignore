@@ -73,5 +73,7 @@
 !/library.py
 !/library.js
 !/test_library.py
+!/std_ocr.py
+!/std_models.py
 !/samples/library/
 !/samples/library/**

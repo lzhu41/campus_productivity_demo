@@ -11,12 +11,17 @@ const chunking=()=>$('#libChunk').value;
 const chunkName=r=>r.chunking==='merge'?'合并短段落':'不合并';
 const sizeOf=r=>[r.size??400,r.overlap??40];
 const cutName=r=>sizeOf(r).join(' / ');
+const stdKinds=[['std_doc_ori','文档方向分类','Doc orientation'],['std_unwarp','扭曲矫正','Unwarping'],['std_det','文字检测','Detection'],['std_line_ori','行方向分类','Line orientation'],['std_rec','文字识别','Recognition']];
+const impl=()=>$('#libImpl').value,official=()=>impl()==='official';
+const implName=v=>v==='official'?'官方流水线':'本项目实现';
+const stdService=(kind,device)=>services.find(s=>s.roles.includes(kind)&&s.device===device);
 const cut=()=>({size:+$('#libSize').value,overlap:+$('#libOverlap').value});
 const types={text:'文本',pdf:'PDF',image:'图片',other:'不支持'};
-const stageNames={warmup:'预热（不计入吞吐）/ Warm-up',parse:'文件解析 / Parse',pdftext:'文字层抽取 / pdftotext',render:'页面渲染 / pdftoppm',figures:'插图提取 / pdfimages',ocr:'图文识别合计 / OCR total',det:'↳ 文字检测 / Detection',rec:'↳ 文字识别 / Recognition',
+const stageNames={warmup:'预热（不计入吞吐）/ Warm-up',parse:'文件解析 / Parse',pdftext:'文字层抽取 / pdftotext',render:'页面渲染 / Render',doc_ori:'↳ 文档方向分类 / Doc orientation',unwarp:'↳ 扭曲矫正 / Unwarping',line_ori:'↳ 行方向分类 / Line orientation',figures:'插图提取 / pdfimages',ocr:'图文识别合计 / OCR total',det:'↳ 文字检测 / Detection',rec:'↳ 文字识别 / Recognition',
  chunk:'分块 / Chunk',doc:'文本向量 / Doc embedding',image:'图像向量 / Image embedding',save:'写索引与清单 / Index & manifest'};
 const stageModel={det:'det',rec:'rec',doc:'doc',image:'image'};
 // Stages that run no model: say what does the work instead.
+const stdStage={doc_ori:'std_doc_ori',unwarp:'std_unwarp',det:'std_det',line_ori:'std_line_ori',rec:'std_rec'};
 const stageTool={parse:'读文件、按类型分流 · Python / pdfinfo · CPU',pdftext:'读取 PDF 文字层 · CPU（不用模型）',
  render:'PDF 页渲染成图，长边 2,000 像素 · CPU',figures:'取出 PDF 内嵌图片 · CPU',ocr:'只处理扫描页和 PDF 内嵌图片；有文字层的页不做 OCR',
  chunk:'按字符切分 ≤400 字，重叠 40 字 · CPU（不用模型）',save:'FAISS + JSON · CPU'};
@@ -36,6 +41,7 @@ function cutView(doc,rank){
  return sized&&lapped;
 }
 const statuses={done:'完成',stopped:'已取消',failed:'失败',running:'进行中'};
+let stdSeen='';
 let data=null,job={status:'idle'},picked=new Set(JSON.parse(localStorage.libraryFolders||'[]')),models='';
 const fail=e=>{const node=$('#libError');node.textContent=e?e.message:'';if(e)node.scrollIntoView({block:'nearest'})};
 async function get(path){
@@ -54,12 +60,26 @@ function modelView(){
   select.value=list.some(s=>s.id===chosen)?chosen:(list.find(s=>s.state==='online')||list.find(s=>s.device!=='CPU')||list[0])?.id||'';
  }
  if(!info)return;
- const used=buildRoles.map(k=>[labels[k].replace('↳ ',''),endpointFor(k,draftRoute[k])]);
+ const devices=services.filter(s=>s.roles.includes('std_det')),seen=JSON.stringify(devices.map(s=>s.device));
+ if(seen!==stdSeen){
+  stdSeen=seen;
+  const stored=localStorage.libraryStd;
+  $('#libStd').replaceChildren(...devices.map(s=>new Option(s.device,s.device)));
+  $('#libStd').value=devices.some(s=>s.device===stored)?stored:devices[0]?.device||'';
+ }
+ $('#libStdBox').hidden=!official();
+ $('#libPdf').disabled=official();
+ $('#libPdf').value=official()?'ocr':localStorage.libraryPdf==='text'?'text':'ocr';
+ $('#libImplNote').textContent=official()
+  ?`PaddleOCR 3.8.0 通用 OCR 流水线原样执行：pypdfium2 放大 2 倍渲染 → 方向分类 → 扭曲矫正 → PP-OCRv5 mobile 检测 → 行方向分类 → 识别；只有推理交给模型服务。不取 PDF 内嵌插图，图像向量只处理图片文件。${devices.length?'':'本机没有准备官方模型服务。'}`
+  :'本项目实现：固定尺寸输入、长行切段、pdftoppm 渲染、pdfimages 取插图。';
+ const used=(official()?['doc']:buildRoles).map(k=>[labels[k].replace('↳ ',''),endpointFor(k,draftRoute[k])]);
+ if(official())used.unshift(...stdKinds.map(([kind,name])=>[name,stdService(kind,$('#libStd').value)]));
  const light=pipeline()==='light';
  if(light)used.push(['图像向量',list.find(s=>s.id===select.value)]);
  $('#libHistory').hidden=!current||current.status==='running';
  $('#libImageBox').hidden=$('#libImageWorkers').hidden=!light;
- $('#libPdfNote').textContent=pdfMode()==='ocr'
+ $('#libPdfNote').textContent=official()?'':pdfMode()==='ocr'
   ?`不使用 pdftotext：pdftoppm 把每一页渲染成长边 2,000 像素的图 → PP-OCRv5 检测（整页缩到 736×960，保持比例）→ 从原图裁出文字行，长行在空白处切段 → 逐行识别 → 按空行和 ${cut().size} 字分块。`
   :'pdftotext 抽取文字层；没有文字层的页才用 pdftoppm 渲染后做 OCR；页内插图用 pdfimages 取出后做 OCR。OCR 为 PP-OCRv5 检测 + 识别。';
  const shown=light?used:[...used,['重排（检索用）',endpointFor('rerank',draftRoute.rerank)]];
@@ -82,7 +102,9 @@ function pipelineView(picture){
  buildState.chunk=running?job.chunking||'paragraph':chunking();
  buildState.cut=running?sizeOf(job):[cut().size,cut().overlap];
  buildState.image=light?picture||null:undefined;
- const signature=JSON.stringify([buildState.cut,buildState.chunk,buildState.pdf,light,picture?.id,picture?.state]);
+ buildState.impl=running?job.impl||'own':impl();
+ buildState.std=Object.fromEntries(stdKinds.map(([kind])=>[kind,stdService(kind,running?job.std:$('#libStd').value)]));
+ const signature=JSON.stringify([buildState.impl,Object.values(buildState.std).map(s=>[s?.choice,s?.state]),buildState.cut,buildState.chunk,buildState.pdf,light,picture?.id,picture?.state]);
  if(signature!==shown02){
   shown02=signature;
   const build=current&&(current.kind==='build'||offline.includes(current.options.role));
@@ -146,18 +168,18 @@ const workers=()=>$('#libMode').value==='serial'?null:Object.fromEntries([...doc
 function perfView(){
  const last=data?.runs[0],live=job.status==='running';
  const warm=(job.stages||[]).find(r=>r.key==='warmup')?.ms||0;
- const run=live?{name:job.name,stages:job.stages||[],pipeline:job.pipeline,pdf:job.pdf,chunking:job.chunking,size:job.size,overlap:job.overlap,mode:job.mode,workers:job.workers,seconds:Math.max(0,(job.elapsed_s||0)-warm/1000),models:last?.name===job.name?last.models:{}}:last;
+ const run=live?{name:job.name,stages:job.stages||[],pipeline:job.pipeline,impl:job.impl,pdf:job.pdf,chunking:job.chunking,size:job.size,overlap:job.overlap,mode:job.mode,workers:job.workers,seconds:Math.max(0,(job.elapsed_s||0)-warm/1000),models:last?.name===job.name?last.models:{}}:last;
  $('#libPerfBox').hidden=!run?.stages.length;
  if(run?.stages.length)reportView(live?{...run,kinds:job.kinds}:run);
  if(!run?.stages.length)return;
  $('#libPerfOf').textContent=`${run.name} · ${pipelineName(run)} · ${modeName(run)} · 总耗时（不含预热）${num(run.seconds||0)} s${live?'（进行中）':` · ${count(run.files)} 个文件${run.reused?`，沿用缓存 ${count(run.reused)}`:''}`}`;
  const total=(run.seconds||0)*1000;
- const rows=[...run.stages],spent=rows.filter(r=>!['warmup','det','rec'].includes(r.key)).reduce((a,r)=>a+active(r),0);
+ const rows=[...run.stages],spent=rows.filter(r=>!['warmup','doc_ori','unwarp','det','line_ori','rec'].includes(r.key)).reduce((a,r)=>a+active(r),0);
  // Stages overlap in a parallel build, so only a serial one has a remainder.
  if(run.mode!=='parallel'&&total>spent)rows.push({key:'other',ms:total-spent});
  $('#libPerf').replaceChildren(...rows.map(r=>{
   const line=el('tr',''),timed=r.key!=='warmup';
-  for(const cell of [r.key==='other'?'其他（缩略图、缓存读写等）/ Other':stageNames[r.key],run.models?.[stageModel[r.key]]||(r.key==='ocr'&&run.pdf==='ocr'?'PDF 每页渲染后整页识别，不读文字层'
+  for(const cell of [r.key==='other'?'其他（缩略图、缓存读写等）/ Other':stageNames[r.key],run.models?.[run.impl==='official'&&stdStage[r.key]||stageModel[r.key]]||(run.impl==='official'&&r.key==='render'?'pypdfium2 放大 2 倍渲染（官方 PDF 读取）· CPU':r.key==='ocr'&&run.impl==='official'?'官方流水线整页识别（含前后处理）':r.key==='ocr'&&run.pdf==='ocr'?'PDF 每页渲染后整页识别，不读文字层'
     :r.key==='chunk'?`${run.chunking==='merge'?'合并同页短段落，':''}按字符切分 ≤${sizeOf(run)[0]} 字，重叠 ${sizeOf(run)[1]} 字 · CPU（不用模型）`:stageTool[r.key])||'',
     r.count==null?'':`${count(r.count)} ${r.unit}`,num(r.ms/1000),num(active(r)/1000),r.count?num(r.ms/r.count):'',
     r.count&&active(r)&&timed?num(r.count*1000/active(r)):'',total&&timed?`${num(active(r)*100/total)}%`:''])line.append(el('td',cell));
@@ -209,8 +231,8 @@ function compareView(){
  };
  const short=(r,k)=>r.models?.[k]||null;
  group('配置');
- add('流水线',r=>pipelineNames[r.pipeline||'light']);add('PDF 处理',pdfName);add('分块',chunkName);add('每块 / 重叠字数',cutName);add('执行方式',modeName);
- for(const [k,name] of [['det','文字检测模型'],['rec','文字识别模型'],['doc','文本向量模型'],['image','图像向量模型']])add(name,r=>short(r,k));
+ add('流水线',r=>pipelineNames[r.pipeline||'light']);add('OCR 实现',r=>implName(r.impl));add('PDF 处理',pdfName);add('分块',chunkName);add('每块 / 重叠字数',cutName);add('执行方式',modeName);
+ for(const [k,name] of [...stdKinds.map(([kind,label])=>[kind,`官方${label}模型`]),['det','文字检测模型'],['rec','文字识别模型'],['doc','文本向量模型'],['image','图像向量模型']])add(name,r=>short(r,k));
  add('目录',r=>r.dirs.map(d=>d.split('/').pop()).join('、'));
  group('整体');
  add('文件',r=>r.files,null,count);add('文本块',r=>r.chunks,null,count);add('总耗时 s（不含预热）',r=>r.seconds,'min');
@@ -263,11 +285,11 @@ function csv(){
  a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
 }
 // A configuration is what decides how a build runs: models, devices and concurrency.
-const currentConfig=()=>({route:route(),image:pipeline()==='light'?$('#libImage').value:'',workers:workers(),pipeline:pipeline(),pdf:pdfMode(),chunking:chunking(),...cut()});
+const currentConfig=()=>({route:route(),image:pipeline()==='light'?$('#libImage').value:'',workers:workers(),pipeline:pipeline(),pdf:pdfMode(),chunking:chunking(),...cut(),impl:impl(),std:$('#libStd').value||'CPU'});
 const configKey=c=>{
  const light=(c.pipeline||'light')==='light';
  return JSON.stringify([light,c.route.det,c.route.rec,c.route.doc,light&&c.image,
-  c.workers&&[c.workers.ocr,c.workers.doc,light&&c.workers.image],c.pdf||'text',c.chunking||'paragraph',...sizeOf(c)]);
+  c.workers&&[c.workers.ocr,c.workers.doc,light&&c.workers.image],c.pdf||'text',c.chunking||'paragraph',...sizeOf(c),c.impl||'own',c.impl==='official'&&c.std]);
 };
 function chipView(){
  if(!data||!info)return;
@@ -295,6 +317,8 @@ function applyPreset(p){
  $('#libPipeline').value=localStorage.libraryPipeline=p.pipeline||'light';
  if(p.image)localStorage.libraryImage=p.image;
  $('#libPdf').value=localStorage.libraryPdf=p.pdf||'text';
+ $('#libImpl').value=localStorage.libraryImpl=p.impl||'own';
+ if(p.std)$('#libStd').value=localStorage.libraryStd=p.std;
  $('#libChunk').value=localStorage.libraryChunk=p.chunking||'paragraph';
  [$('#libSize').value,$('#libOverlap').value]=sizeOf(p);localStorage.libraryCut=JSON.stringify(sizeOf(p));
  models='';
@@ -360,6 +384,9 @@ async function search(extra){
 }
 $('#libPipeline').value=localStorage.libraryPipeline==='text'?'text':'light';
 $('#libPdf').value=localStorage.libraryPdf==='text'?'text':'ocr';
+$('#libImpl').value=localStorage.libraryImpl==='own'?'own':'official';
+$('#libImpl').onchange=()=>{localStorage.libraryImpl=impl();modelView();chipView()};
+$('#libStd').onchange=()=>{localStorage.libraryStd=$('#libStd').value;modelView();chipView()};
 $('#libChunk').value=localStorage.libraryChunk==='merge'?'merge':'paragraph';
 try{[$('#libSize').value,$('#libOverlap').value]=JSON.parse(localStorage.libraryCut)}catch{}
 $('#libSize').oninput=$('#libOverlap').oninput=()=>{localStorage.libraryCut=JSON.stringify([cut().size,cut().overlap]);modelView();chipView()};
@@ -376,7 +403,7 @@ $('#libSelect').onchange=()=>{libraryInfo();results({notes:[],ms:{},images:[],te
 $('#libBuild').onclick=async()=>{
  fail();gate('libBuild','启动中');
  try{
-  job=(await post('library',{action:'build',pipeline:pipeline(),pdf:pdfMode(),chunking:chunking(),...cut(),name:$('#libName').value.trim(),dirs:[...picked],route:route(),image:$('#libImage').value,
+  job=(await post('library',{action:'build',pipeline:pipeline(),pdf:pdfMode(),chunking:chunking(),...cut(),impl:impl(),std:$('#libStd').value||'CPU',name:$('#libName').value.trim(),dirs:[...picked],route:route(),image:$('#libImage').value,
    reuse:$('#libReuse').checked,workers:workers()})).job;
   // A short build may already be over before the first poll.
   if(job.status==='running'){jobView();poll()}else await reload(true);

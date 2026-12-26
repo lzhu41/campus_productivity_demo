@@ -288,6 +288,9 @@ def command(unit, settings):
     args = ["--model_path", "/model", "--model_name", unit.model]
     if is_classic(unit):
         args += ["--target_device", "CPU" if unit.device == "CPU" else "GPU"]
+    if unit.role in ovms_extra.VARIANTS and ovms_extra.VARIANTS[unit.role].precision == "FP32":
+        # the official pipeline computes in FP32; a GPU's FP16 default changes what UVDoc returns
+        args += ["--plugin_config", '{"INFERENCE_PRECISION_HINT":"f32"}']
     return args + ["--rest_port", "8000", "--rest_workers", "4"]
 
 

@@ -338,6 +338,31 @@ class PdfModes(unittest.TestCase):
         self.assertEqual({k: len(v) for k, v in trace.spans.items() if k not in ("det", "rec")}, {"render": 2, "ocr": 2, "figures": 2})
 
 
+class Official(unittest.TestCase):
+    @unittest.skipUnless(VISION, "needs numpy and OpenCV")
+    def test_the_picture_goes_to_the_official_pipeline_and_its_text_is_kept_whole(self):
+        import numpy as np
+
+        class Pool:
+            asked = []
+
+            def ask(self, request):
+                self.asked.append(request)
+                return dict(text="T\n官方结果", spent=dict(det=[1, 5.0], rec=[2, 7.0], unwarp=[1, 3.0]))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            source, work = Path(tmp)/"a.png", Path(tmp)/"work"
+            work.mkdir()
+            source.write_bytes(library.encode(np.full((40, 60, 3), 255, np.uint8), 64))
+            trace = library.Timed()
+            std = dict(pool=Pool(), urls={"std_det": "http://127.0.0.1:1"})
+            texts, pictures = library.extract(source, work, dict(std=std), lambda: None, self.fail, trace)
+        self.assertEqual(texts, [(1, "T\n官方结果")])  # no filtering of this demo's own
+        self.assertEqual((Pool.asked[0]["op"], Pool.asked[0]["urls"]), ("ocr", std["urls"]))
+        self.assertEqual((trace.counts["det"], trace.counts["rec"], trace.counts["unwarp"]), (1, 2, 1))
+        self.assertEqual(len(trace.spans["unwarp"]), 1)
+
+
 class LongLines(unittest.TestCase):
     @unittest.skipUnless(VISION, "needs numpy and OpenCV")
     def test_wide_line_is_cut_between_characters(self):

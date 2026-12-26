@@ -4,6 +4,7 @@ A machine offers a variant only when its folder exists under <weights>/ovms, whi
 `python ovms_extra.py --weights ... --extra-root ... --ir-root ...` prepares.
 """
 import argparse
+import asyncio
 import base64
 import os
 import shutil
@@ -11,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import extra_models
+import std_ocr
 
 
 BASE = 39401
@@ -38,6 +40,11 @@ VARIANTS = {
                                "extra:qwen3vl_embedding/text"),
     "ov_vl_rerank": Variant("vl_rerank", "Qwen3-VL-Reranker-2B", "qwen3vl_reranker_int8",
                             "extra:qwen3vl_reranker/text"),
+    # the official PaddleOCR pipeline's models; appended last so that no earlier port moves
+    **{kind: Variant(kind, title, kind, f"extra:official_ocr/{std_ocr.MODELS[kind][0]}", precision="FP32")
+       for kind, title in (("std_doc_ori", "PP-LCNet_x1_0_doc_ori"), ("std_unwarp", "UVDoc"),
+                           ("std_det", "PP-OCRv5 mobile det（官方）"), ("std_line_ori", "PP-LCNet_x1_0_textline_ori"),
+                           ("std_rec", "PP-OCRv5 mobile rec（官方）"))},
 }
 
 
@@ -87,6 +94,17 @@ class Client:
                   for key, value in extra_models.fit(ids, tail).items()]
         return (await self.post(json=dict(inputs=inputs)))["outputs"][0]["data"]
 
+    def tensor_of(self, key, picture):
+        """A single-model test: one picture sized for the model, without pre- or post-processing."""
+        import cv2
+        import httpx
+        import numpy as np
+        from ocr import infer
+        image = cv2.imdecode(np.frombuffer(picture, np.uint8), cv2.IMREAD_COLOR)
+        _, _, height, width = extra_models.STD[key]
+        with httpx.Client(timeout=60, trust_env=False) as client:
+            return infer(client, self.url, cv2.resize(image, (width, height)).astype("float32")/255)
+
     async def infer(self, *args):
         key = VARIANTS[self.name].key
         model = VARIANTS[self.name].model
@@ -98,6 +116,8 @@ class Client:
             data = await self.post(json=dict(model=model, query=args[0], documents=args[1]))
             return [(row["index"], row["relevance_score"]) for row in data["results"]]
         import numpy as np
+        if key in extra_models.STD:
+            return await asyncio.to_thread(self.tensor_of, key, args[0])
         if key == "vl_embedding":
             rows = []
             for text in args[0]:

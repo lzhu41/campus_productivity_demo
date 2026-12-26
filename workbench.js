@@ -9,7 +9,7 @@ const keys=Object.keys(labels),online=keys.slice(0,9),offline=keys.slice(9);
 const ocrRoles=['det','rec'],offlineSteps=offline.filter(k=>!ocrRoles.includes(k));
 const stageKey=k=>ocrRoles.includes(k)?'ocr':k;
 // Stand-alone services: added after the stage lists so they never appear in the flow.
-Object.assign(labels,{vllm_embedding:'向量编码 Embedding',vllm_rerank:labels.rerank,siglip:'图文编码 SigLIP',siglip_int8:'图文编码 SigLIP',whisper:labels.asr,vl_embedding:'多模态向量 VL-Embedding',vl_rerank:'多模态重排 VL-Reranker'});
+Object.assign(labels,{vllm_embedding:'向量编码 Embedding',vllm_rerank:labels.rerank,siglip:'图文编码 SigLIP',siglip_int8:'图文编码 SigLIP',whisper:labels.asr,vl_embedding:'多模态向量 VL-Embedding',vl_rerank:'多模态重排 VL-Reranker',std_doc_ori:'文档方向分类 Doc orientation',std_unwarp:'扭曲矫正 Unwarping',std_det:'文字检测（官方）',std_line_ori:'行方向分类 Line orientation',std_rec:'文字识别（官方）'});
 const site=(()=>{
  const base={name:'P1',cpu:'Intel Core i7-13700',cpu_short:'i7-13700',igpu:'UHD 770',third:'B70',dgpu:'Arc Pro B70',llm_remote:false,llm_local:false,hub_port:null};
  try{return {...base,...JSON.parse($('#site').textContent)}}catch{return base}
@@ -46,7 +46,7 @@ function setPaused(value){
 let draftRoute={},panelKey=null,working=false;
 // What library.js knows about a build: the stages at work and broken, and the picture model
 // of a multimodal pipeline (undefined when the pipeline has no picture stage).
-const buildState={active:[],errors:[],image:undefined,pdf:undefined,chunk:undefined,cut:undefined};
+const buildState={active:[],errors:[],image:undefined,pdf:undefined,chunk:undefined,cut:undefined,impl:undefined,std:{}};
 const lampNames={green:'运行中',yellow:'待命',grey:'模型未载入',red:'错误'};
 const steps={offline:{},online:{}};
 let services=[],serviceTime=null,operator=false,fresh=false,endpointId,revision=0,jobs=[];
@@ -432,6 +432,9 @@ const testSpecs={
  vllm_embedding:['向量（vLLM）','embedding/ 文件里的文本，不加检索指令（默认 query_1.json）','文件中的条数','每条 1 个 1,024 维向量','texts/s、QPS'],
  vllm_rerank:['重排（vLLM）','rerank/ 文件（默认 docs_4.json）','文件中的对数','每对 1 个相关度分数',batchMetrics('pairs')]};
 testSpecs.siglip_int8=testSpecs.siglip;
+for(const [role,name,input] of [['std_doc_ori','文档方向分类','det/ 里的页面缩放到 224×224'],['std_unwarp','扭曲矫正','det/ 里的页面缩放到 736×960'],
+ ['std_det','文字检测（官方模型）','det/ 里的页面缩放到 736×960'],['std_line_ori','行方向分类','rec/ 里的单行文字缩放到 160×80'],['std_rec','文字识别（官方模型）','rec/ 里的单行文字缩放到 320×48']])
+ testSpecs[role]=[name,input+'；只测模型本身，不含前后处理','1 张图','非空输出',role==='std_line_ori'||role==='std_rec'?'lines/s、QPS':'pages/s、QPS'];
 function testDocView(role){
  const root=$('#testDocBody');
  if(root.dataset.shown===role)return;
@@ -721,14 +724,16 @@ function stageMeta(k,profile,nodes,reuse,probe){
 function lampState(node){
  const k=node.dataset.stage,side=node.parentNode.id;
  let used;
+ let stage=k;
  if(k==='image')used=[buildState.image];
+ else if(k.startsWith('std_')){used=[buildState.std[k]];stage='ocr'}
  else{
   const chosen=current?.route||draftRoute;
   used=(k==='ocr'?ocrRoles:[k]).filter(key=>info.options[key]?.[chosen[key]]?.model).map(key=>endpointFor(key,chosen[key]));
  }
  const build=side==='offline';
- if(used.some(s=>s?.state==='fault')||build&&buildState.errors.includes(k)||node.classList.contains('failed'))return 'red';
- if(build&&buildState.active.includes(k)||current?.status==='running'&&node.classList.contains('running'))return 'green';
+ if(used.some(s=>s?.state==='fault')||build&&buildState.errors.includes(stage)||node.classList.contains('failed'))return 'red';
+ if(build&&buildState.active.includes(stage)||current?.status==='running'&&node.classList.contains('running'))return 'green';
  return used.every(s=>fresh&&s?.state==='online')?'yellow':'grey';
 }
 // What turned a lamp red stays readable after it has recovered; kept in this browser.
@@ -794,6 +799,25 @@ function pdfCards(){
    return node;
   });
 }
+// The official OCR pipeline as it is: rendering and its five models, one card each.
+function officialCards(){
+ const card=(stage,cn,en,lines,service,target)=>{
+  const node=el('article','','waiting'),meta=el('div','','stageMeta');
+  for(const text of lines)meta.append(el('span',text));
+  if(service!==undefined){
+   if(service)meta.append(el('b',service.device));
+   if(service?.state!=='online')meta.append(el('span',service?`${serviceStates[service.state]} / Not ready`:'未部署',`issue`));
+  }else meta.append(el('b','CPU'));
+  node.dataset.stage=stage;node.tabIndex=0;node.setAttribute('role','button');
+  node.onclick=()=>{$(target).scrollIntoView({block:'center'});$(target).focus({preventScroll:true})};
+  node.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();node.onclick()}};
+  node.append(el('strong',cn),el('small',en),meta,el('em',buildState.active.includes('ocr')?'运行 running':'建库时执行'),el('span','✎ 在 03 选择','nodeAction'));
+  return node;
+ };
+ return [card('render','页面渲染','Render page',['pypdfium2 · 放大 2 倍'],undefined,'#libImpl'),
+  ...[['std_doc_ori','文档方向分类','Doc orientation'],['std_unwarp','扭曲矫正','Unwarping'],['std_det','文字检测','Detection'],['std_line_ori','行方向分类','Line orientation'],['std_rec','文字识别','Recognition']]
+   .map(([kind,cn,en])=>{const s=buildState.std[kind];return card(kind,cn,en,s?[s.model,s.precision]:[],s||null,'#libStd')})];
+}
 // The picture encoder only takes part in building, so its card exists only for such a pipeline.
 function imageCard(){
  const s=buildState.image,node=el('article','','waiting');
@@ -853,7 +877,10 @@ function flow(list,nodes={},reuse=false){
   return node;
  });
  if(!net&&buildState.image!==undefined)cards.splice(offlineSteps.indexOf('doc')+1,0,imageCard());
- if(!net&&buildState.pdf!==undefined)cards.splice(offlineSteps.indexOf('parse')+1,0,...pdfCards());
+ if(!net&&buildState.pdf!==undefined){
+  if(buildState.impl==='official')cards.splice(offlineSteps.indexOf('ocr'),1,...officialCards());
+  else cards.splice(offlineSteps.indexOf('parse')+1,0,...pdfCards());
+ }
  const root=$(net?'#online':'#offline'),focused=document.activeElement.dataset.stage;
  cards.forEach((node,i)=>{
   // Longer chains run in rows that turn back, so that each arrow points at the next card.
@@ -900,7 +927,7 @@ function busy(active){
 // The headline ones are what that kind of model is judged by, and are highlighted.
 const metricKinds={llm:['plan','terms','answer'],asr:['asr','whisper'],
  embedding:['query_embedding','vl_embedding','vllm_embedding','doc'],rerank:['rerank','vl_rerank','vllm_rerank'],
- det:['det'],rec:['rec'],match:['siglip','siglip_int8']};
+ det:['det','std_det','std_doc_ori','std_unwarp'],rec:['rec','std_rec','std_line_ori'],match:['siglip','siglip_int8']};
 function modelMetrics(role,s){
  const kind=Object.keys(metricKinds).find(k=>metricKinds[k].includes(role)),batch=s.items>1;
  const qps=['请求吞吐 / QPS',s.rps];

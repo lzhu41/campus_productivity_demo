@@ -11,7 +11,13 @@ import yaml
 
 
 def infer(client, url, image, headers=None, trace=None, key=None):
-    tensor = np.ascontiguousarray(image.transpose(2, 0, 1)[None], dtype="<f4")
+    """One height x width x channels picture."""
+    return run(client, url, image.transpose(2, 0, 1)[None], headers, trace, key)
+
+
+def run(client, url, batch, headers=None, trace=None, key=None):
+    """One batch x channels x height x width tensor."""
+    tensor = np.ascontiguousarray(batch, dtype="<f4")
     head = json.dumps({
         "inputs": [{"name": "x", "datatype": "FP32", "shape": tensor.shape,
                     "parameters": {"binary_data_size": tensor.nbytes}}],

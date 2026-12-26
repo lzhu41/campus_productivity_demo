@@ -287,6 +287,9 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <div class="lib-grid">
 <div><h3>建库 / Build</h3>
 <label>流水线 <select id="libPipeline"><option value="text">文本型 · OCR + 文本向量 + 重排</option><option value="light" selected>轻量多模态 · 文本向量 + SigLIP2 图像向量</option></select></label>
+<label title="官方：PaddleOCR 通用 OCR 流水线的渲染、前后处理和步骤；本项目：此前自行实现的 OCR">OCR 实现 <select id="libImpl"><option value="official" selected>官方 PaddleOCR 流水线</option><option value="own">本项目实现</option></select></label>
+<label id="libStdBox">官方模型设备 <select id="libStd"></select></label>
+<small id="libImplNote"></small>
 <label title="用于比较两种读法：直接读 PDF 文字层，或把每页渲染成图做 OCR">PDF 处理 <select id="libPdf"><option value="ocr" selected>全部页面做 OCR（pdftoppm 渲染 + PP-OCRv5）</option><option value="text">读文字层（pdftotext），扫描页和插图做 OCR</option></select></label>
 <small id="libPdfNote"></small>
 <label>分块 <select id="libChunk"><option value="paragraph" selected>按空行分段，不合并</option><option value="merge">同页短段落合并到一块</option></select></label>
