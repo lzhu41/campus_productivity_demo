@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 import library
+import metrics_export
 from ingest import InputError
 
 VISION = bool(importlib.util.find_spec("cv2") and importlib.util.find_spec("numpy"))
@@ -123,6 +124,7 @@ class Build(Folders):
         stages = {row["key"]: row["count"] for row in progress["stages"]}
         self.assertEqual((stages["parse"], stages["doc"], stages["save"]), (2, 2, 2))
         records = library.runs(self.root/"runs.jsonl")
+        self.assertEqual({k: (v["files"], v["chunks"]) for k, v in records[0]["kinds"].items()}, {"text": (2, 2)})
         self.assertEqual((len(records), records[0]["status"], records[0]["models"]), (4, "done", {"doc": "e · INT8"}))
         library.delete(self.root/"libraries", "demo")
         self.assertEqual(library.libraries(self.root/"libraries"), [])
@@ -290,6 +292,24 @@ class Lamps(unittest.TestCase):
             with self.assertRaises(RuntimeError), library.lamp(progress, lock, "image"):
                 raise RuntimeError("service gone")
         self.assertEqual(progress["errors"], ["image"])
+        self.assertEqual([(e["stage"], e["message"]) for e in self.view(progress)["error_log"]],
+                         [("image", "service gone")]*2)
+
+
+class Load(unittest.TestCase):
+    def test_load_of_a_build_beside_the_idle_time_before_it(self):
+        def cpu(ts, p, e):
+            return json.dumps(dict(source="cpu", ts=ts, P=dict(percent=p), E=dict(percent=e), ram_gb=10))
+        gpu = dict(source="GPU1", pci="0000:00:02.0", percent=80, mhz=1500, gb=5)
+        with tempfile.TemporaryDirectory() as tmp:
+            samples = Path(tmp)/"host.jsonl"
+            samples.write_text("\n".join([cpu(50_000, 2, 1), cpu(61_000, 99, 99), cpu(71_000, 40, 10),
+                                          json.dumps(dict(gpu, ts=72_000)), cpu(73_000, 60, 30),
+                                          cpu(90_000, 5, 5)])+"\n", "utf-8")
+            rows = {r["name"]: r for r in metrics_export.summary(samples, 70_000, 80_000, idle_until=60_000)}
+        self.assertEqual(rows["CPU P 核占用 %"], dict(name="CPU P 核占用 %", idle=2, mean=50, peak=60))
+        self.assertEqual((rows["CPU E 核占用 %"]["mean"], rows["iGPU 占用 %"]["mean"]), (20, 80))
+        self.assertIsNone(rows["iGPU 占用 %"]["idle"])
 
 
 class Routes(unittest.TestCase):

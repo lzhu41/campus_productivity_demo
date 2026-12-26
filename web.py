@@ -1,4 +1,5 @@
 import argparse
+import functools
 import asyncio
 import base64
 import json
@@ -631,6 +632,9 @@ class Handler(BaseHTTPRequestHandler):
             models = {key: " · ".join([*metadata[key][:2], metadata[key][-1]]) for key in ids}
             models["doc_model"] = metadata["doc"][:2]
             runs = srv.libraries.parent/"library-runs.jsonl"
+            samples, measure = getattr(srv, "samples", None), None
+            if samples:
+                measure = functools.partial(metrics_export.summary, samples)
             srv.libraries.mkdir(parents=True, exist_ok=True)
             services.lease(tuple(instances))
 
@@ -644,7 +648,7 @@ class Handler(BaseHTTPRequestHandler):
 
                     return await target.build(files, skipped, dirs, signature, api, kind,
                                               progress, cancel, healthy, reuse, models, runs,
-                                              workers, used, pipeline)
+                                              workers, used, pipeline, measure)
                 return asyncio.run(office(srv.mode, config, operation))
 
             def finish():

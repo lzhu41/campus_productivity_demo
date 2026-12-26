@@ -87,6 +87,38 @@ def table(rows):
     return "\ufeff"+text.getvalue()  # the mark makes Excel read it as UTF-8
 
 
+def summary(path, since, until, idle_until=None, idle_ms=15_000):
+    """Whole-machine load between two times, beside the seconds just before `idle_until`.
+
+    One row per measure with mean and peak, so that two builds can be compared.
+    """
+    seen, before, labels = {}, {}, {}
+    idle_until = since if idle_until is None else idle_until
+    for _, record in records(Path(path), idle_until-idle_ms, until):
+        if idle_until <= record["ts"] < since:
+            continue  # warming up: neither idle nor measured
+        source, values = str(record.get("source")), []
+        if source == "cpu":
+            for kind, name in (("P", "CPU P 核占用 %"), ("E", "CPU E 核占用 %"), ("LPE", "CPU LP-E 核占用 %")):
+                values.append((name, (record.get(kind) or {}).get("percent")))
+            values.append(("内存已用 GB", record.get("ram_gb")))
+        elif source == "dram":
+            values += [("DRAM 读 GB/s", record.get("read")), ("DRAM 写 GB/s", record.get("write"))]
+        elif source == "npu":
+            values.append(("NPU 占用 %", record.get("percent")))
+        elif source.startswith("GPU"):
+            integrated = str(record.get("pci")).startswith("0000:00:")
+            label = labels.setdefault(source, "iGPU" if integrated else f"{record.get('name') or 'dGPU'} #{source[3:]}")
+            values += [(f"{label} 占用 %", record.get("percent")), (f"{label} 频率 MHz", record.get("mhz")),
+                       (f"{label} {'共享内存' if integrated else '显存'} GB", record.get("gb"))]
+        for name, value in values:
+            if isinstance(value, (int, float)):
+                (before if record["ts"] < idle_until else seen).setdefault(name, []).append(value)
+    mean = lambda a: round(sum(a)/len(a), 3) if a else None
+    return [dict(name=name, idle=mean(before.get(name)), mean=mean(values), peak=round(max(values), 3))
+            for name, values in seen.items()]
+
+
 def archive(path, minutes, now_ms, machine):
     """Zip bytes for the `minutes` before `now_ms`."""
     since = now_ms-minutes*60_000

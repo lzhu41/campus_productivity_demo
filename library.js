@@ -9,6 +9,9 @@ const types={text:'文本',pdf:'PDF',image:'图片',other:'不支持'};
 const stageNames={warmup:'预热（不计入吞吐）/ Warm-up',parse:'文件解析 / Parse',ocr:'图文识别合计 / OCR total',det:'↳ 文字检测 / Detection',rec:'↳ 文字识别 / Recognition',
  chunk:'分块 / Chunk',doc:'文本向量 / Doc embedding',image:'图像向量 / Image embedding',save:'写索引与清单 / Index & manifest'};
 const stageModel={det:'det',rec:'rec',doc:'doc',image:'image'};
+// Stages that run no model: say what does the work instead.
+const stageTool={parse:'Poppler / Python · CPU（不用模型）',ocr:'只处理扫描页和 PDF 内嵌图片；有文字层的页不做 OCR',
+ chunk:'按字符切分 ≤400 字，重叠 40 字 · CPU（不用模型）',save:'FAISS + JSON · CPU'};
 const statuses={done:'完成',stopped:'已取消',failed:'失败',running:'进行中'};
 let data=null,job={status:'idle'},picked=new Set(JSON.parse(localStorage.libraryFolders||'[]')),models='';
 const fail=e=>{const node=$('#libError');node.textContent=e?e.message:'';if(e)node.scrollIntoView({block:'nearest'})};
@@ -46,6 +49,7 @@ function pipelineView(picture){
  const running=job.status==='running',light=(running?job.pipeline:pipeline())==='light';
  buildState.active=job.active||[];
  buildState.errors=job.errors||[];
+ for(const e of job.error_log||[])noteError(`build|${e.ts}|${e.stage}`,e.ts,`建库 · ${stageNames[e.stage]||e.stage}`,e.message);
  buildState.image=light?picture||null:undefined;
  const signature=JSON.stringify([light,picture?.id,picture?.state,buildState.active.includes('image')]);
  if(signature!==shown02){
@@ -113,6 +117,7 @@ function perfView(){
  const warm=(job.stages||[]).find(r=>r.key==='warmup')?.ms||0;
  const run=live?{name:job.name,stages:job.stages||[],pipeline:job.pipeline,mode:job.mode,workers:job.workers,seconds:Math.max(0,(job.elapsed_s||0)-warm/1000),models:last?.name===job.name?last.models:{}}:last;
  $('#libPerfBox').hidden=!run?.stages.length;
+ if(run?.stages.length)reportView(live?{...run,kinds:job.kinds}:run);
  if(!run?.stages.length)return;
  $('#libPerfOf').textContent=`${run.name} · ${pipelineName(run)} · ${modeName(run)} · 总耗时（不含预热）${num(run.seconds||0)} s${live?'（进行中）':` · ${count(run.files)} 个文件${run.reused?`，沿用缓存 ${count(run.reused)}`:''}`}`;
  const total=(run.seconds||0)*1000;
@@ -121,31 +126,105 @@ function perfView(){
  if(run.mode!=='parallel'&&total>spent)rows.push({key:'other',ms:total-spent});
  $('#libPerf').replaceChildren(...rows.map(r=>{
   const line=el('tr',''),timed=r.key!=='warmup';
-  for(const cell of [r.key==='other'?'其他（缩略图、缓存读写等）/ Other':stageNames[r.key],run.models?.[stageModel[r.key]]||'',
+  for(const cell of [r.key==='other'?'其他（缩略图、缓存读写等）/ Other':stageNames[r.key],run.models?.[stageModel[r.key]]||stageTool[r.key]||'',
     r.count==null?'':`${count(r.count)} ${r.unit}`,num(r.ms/1000),num(active(r)/1000),r.count?num(r.ms/r.count):'',
     r.count&&active(r)&&timed?num(r.count*1000/active(r)):'',total&&timed?`${num(active(r)*100/total)}%`:''])line.append(el('td',cell));
   return line;
  }));
+}
+const kindNames={pdf:'PDF',image:'图片 / Image',text:'MD / TXT',total:'合计 / Total'};
+const kindRows=run=>{
+ const rows=Object.entries(run.kinds||{});
+ if(rows.length>1){
+  const total={};
+  for(const [,r] of rows)for(const [k,v] of Object.entries(r))total[k]=(total[k]||0)+v;
+  rows.push(['total',total]);
+ }
+ return rows;
+};
+const seconds=ms=>num((ms||0)/1000);
+function reportView(run){
+ const kinds=kindRows(run),load=run.resources||[];
+ $('#libKindBox').hidden=!kinds.length;$('#libLoadBox').hidden=!load.length;
+ const row=cells=>{const line=el('tr','');for(const cell of cells)line.append(el('td',cell));return line};
+ $('#libKinds').replaceChildren(...kinds.map(([kind,r])=>{
+  const pages=r.pages||0;
+  return row([kindNames[kind],count(r.files),pages?count(pages):'—',pages?count(r.scan_pages||0):'—',count(r.ocr_images||0),
+   count(r.chunks||0),r.chunks?num(r.chars/r.chunks):'—',count(r.images||0),seconds(r.parse_ms),seconds(r.ocr_ms),seconds(r.doc_ms),
+   seconds(r.image_ms),seconds(r.total_ms),r.files?num(r.total_ms/r.files):'—',pages?num(r.total_ms/pages):'—']);
+ }));
+ const value=v=>v==null?'—':num(v);
+ $('#libLoad').replaceChildren(...load.map(r=>row([r.name,value(r.idle),value(r.mean),value(r.peak)])));
+}
+// Builds side by side: one column per chosen record, the best of each measure highlighted.
+const chosen=new Set();
+function compareView(){
+ const list=data.runs.filter(r=>chosen.has(r.ts)).reverse(),box=$('#libCompareBox');
+ box.hidden=list.length<2;
+ if(box.hidden)return;
+ const lines=[];
+ const head=el('tr','');head.append(el('th','指标'),...list.map(r=>el('th',`${new Date(r.ts).toLocaleTimeString()} · ${r.name}`)));
+ lines.push(head);
+ const group=name=>{const line=el('tr','','group'),cell=el('td',name);cell.colSpan=list.length+1;line.append(cell);lines.push(line)};
+ const add=(name,read,better,show=num)=>{
+  const values=list.map(read);
+  if(values.every(v=>v==null||v===''))return;
+  const numbers=values.filter(v=>typeof v==='number');
+  const best=better&&numbers.length>1&&new Set(numbers).size>1?Math[better](...numbers):null;
+  const line=el('tr','');line.append(el('td',name),...values.map(v=>el('td',v==null||v===''?'—':typeof v==='number'?show(v):v,v===best?'best':'')));
+  lines.push(line);
+ };
+ const short=(r,k)=>r.models?.[k]||null;
+ group('配置');
+ add('流水线',pipelineName);add('执行方式',modeName);
+ for(const [k,name] of [['det','文字检测模型'],['rec','文字识别模型'],['doc','文本向量模型'],['image','图像向量模型']])add(name,r=>short(r,k));
+ add('目录',r=>r.dirs.map(d=>d.split('/').pop()).join('、'));
+ group('整体');
+ add('文件',r=>r.files,null,count);add('文本块',r=>r.chunks,null,count);add('总耗时 s（不含预热）',r=>r.seconds,'min');
+ add('文件 /s',r=>r.seconds?r.files/r.seconds:null,'max');
+ const pages=r=>Object.values(r.kinds||{}).reduce((a,k)=>a+(k.pages||0),0)||null;
+ add('PDF 页数',pages,null,count);add('PDF 页 /s',r=>pages(r)&&r.seconds?pages(r)/r.seconds:null,'max');
+ group('各阶段单项 ms');
+ for(const key of Object.keys(stageNames).filter(k=>k!=='warmup'))
+  add(stageNames[key],r=>{const s=r.stages.find(x=>x.key===key);return s?.count?active(s)/s.count:null},'min');
+  // A file's own time includes queueing when others are in flight, so only runs of one
+ // execution mode can be ranked by it.
+ const same=new Set(list.map(modeName)).size===1?'min':null;
+ group(`按文件类型，每文件 ms${same?'':'（并行含排队等待，不评优；跨执行方式请看上面的总耗时）'}`);
+ for(const kind of ['pdf','image','text'])add(kindNames[kind],r=>{const k=r.kinds?.[kind];return k?.files?k.total_ms/k.files:null},same);
+ add('PDF 每页 ms',r=>{const k=r.kinds?.pdf;return k?.pages?k.total_ms/k.pages:null},same);
+ group('资源占用（整机平均）');
+ for(const name of new Set(list.flatMap(r=>(r.resources||[]).map(x=>x.name))))add(name,r=>r.resources?.find(x=>x.name===name)?.mean??null);
+ $('#libCompare').replaceChildren(...lines);
 }
 function runsView(){
  const box=$('#libRunsBox');box.hidden=!data.runs.length;
  box.querySelector('summary').textContent=`建库记录 / Build history（${count(data.runs.length)}，清库后保留）`;
  const device=v=>v?.split(' · ').pop()||'—';
  $('#libRuns').replaceChildren(...data.runs.map(r=>{
-  const line=el('tr','');
+  const line=el('tr',''),pick=el('input',''),first=el('td','');
+  pick.type='checkbox';pick.checked=chosen.has(r.ts);pick.setAttribute('aria-label','加入对比');
+  pick.onchange=()=>{pick.checked?chosen.add(r.ts):chosen.delete(r.ts);compareView()};
+  first.append(pick);line.append(first);
   for(const cell of [new Date(r.ts).toLocaleString(),r.name,pipelineName(r),modeName(r),statuses[r.status]||r.status,
     `${count(r.files)} / ${count(r.failed)}`,count(r.chunks),count(r.images),num(r.seconds),
     rate(r.stages,'ocr'),rate(r.stages,'doc'),rate(r.stages,'image'),`${device(r.models.doc)} / ${device(r.models.image)}`])line.append(el('td',cell));
   return line;
  }));
+ compareView();
 }
 function csv(){
  const keys=Object.keys(stageNames),quote=v=>`"${String(v??'').replaceAll('"','""')}"`;
  const head=['time','name','pipeline','mode','ocr_workers','doc_workers','image_workers','status','dirs','files','failed','skipped','reused','chunks','images','seconds',
   'det_model','rec_model','doc_model','image_model',...keys.flatMap(k=>[`${k}_count`,`${k}_ms`,`${k}_busy_ms`])];
+ const fields=['files','pages','scan_pages','ocr_images','chunks','images','parse_ms','ocr_ms','doc_ms','image_ms','total_ms'];
+ const kinds=['pdf','image','text'],measures=[...new Set(data.runs.flatMap(r=>(r.resources||[]).map(x=>x.name)))];
+ head.push(...kinds.flatMap(k=>fields.map(f=>`${k}_${f}`)),...measures.flatMap(m=>[`${m} idle`,`${m} mean`,`${m} peak`]));
  const lines=data.runs.map(r=>[new Date(r.ts).toISOString(),r.name,r.pipeline||'light',r.mode||'serial',r.workers?.ocr,r.workers?.doc,r.workers?.image,r.status,r.dirs.join(' '),r.files,r.failed,r.skipped,r.reused,
   r.chunks,r.images,r.seconds,r.models.det,r.models.rec,r.models.doc,r.models.image,
-  ...keys.flatMap(k=>{const s=r.stages.find(x=>x.key===k);return [s?.count,s?.ms,s&&active(s)]})]);
+  ...keys.flatMap(k=>{const s=r.stages.find(x=>x.key===k);return [s?.count,s?.ms,s&&active(s)]}),
+  ...kinds.flatMap(k=>fields.map(f=>r.kinds?.[k]?.[f])),
+  ...measures.flatMap(m=>{const x=r.resources?.find(v=>v.name===m);return [x?.idle,x?.mean,x?.peak]})]);
  const a=el('a','');a.download='library-builds.csv';
  a.href=URL.createObjectURL(new Blob(['\ufeff'+[head,...lines].map(l=>l.map(quote).join(',')).join('\r\n')],{type:'text/csv'}));
  a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);

@@ -566,7 +566,7 @@ async function refreshServices(){
   services=data.services;serviceTime=data.observed_at;operator=data.operator;fresh=true;
  }catch{if(seq!==revision)return;fresh=false}
  const y=window.scrollY,focused=document.activeElement;
- serviceView();syncSteps();presetStatus(current?.route||draftRoute);lamps();
+ serviceView();syncSteps();presetStatus(current?.route||draftRoute);lamps();faultWatch();
  if(!current){
   for(const node of document.querySelectorAll('[data-ready-role]')){
    const k=node.dataset.readyRole;node.hidden=ready(k,draftRoute[k]);
@@ -730,6 +730,44 @@ function lampState(node){
  if(used.some(s=>s?.state==='fault')||build&&buildState.errors.includes(k)||node.classList.contains('failed'))return 'red';
  if(build&&buildState.active.includes(k)||current?.status==='running'&&node.classList.contains('running'))return 'green';
  return used.every(s=>fresh&&s?.state==='online')?'yellow':'grey';
+}
+// What turned a lamp red stays readable after it has recovered; kept in this browser.
+let errorLog=[];
+try{errorLog=JSON.parse(localStorage.errorLog||'[]')}catch{}
+const faulty=new Map();
+function errorView(){
+ localStorage.errorLog=JSON.stringify(errorLog=errorLog.slice(0,20));
+ $('#errorBox').hidden=!errorLog.length;
+ $('#errorBox summary').textContent=`错误记录 / Errors（${count(errorLog.length)}）`;
+ const time=ts=>new Date(ts).toLocaleString();
+ $('#errorList').replaceChildren(...errorLog.map(e=>el('li',`${time(e.ts)} · ${e.where} — ${e.why}`
+  +(e.until?` · ${num((e.until-e.ts)/1000)} s 后恢复`:''))));
+}
+function noteError(id,ts,where,why){
+ if(errorLog.some(e=>e.id===id))return;
+ errorLog.unshift({id,ts,where,why});errorView();
+ $('#errorBox').open=true;
+}
+$('#errorClear').onclick=()=>{errorLog=[];errorView()};
+errorView();
+// Faults of the services the draft or the picked record uses.
+function faultWatch(){
+ if(!info||!fresh)return;
+ const chosen=current?.route||draftRoute;
+ const used=new Set(Object.keys(info.options).map(k=>endpointFor(k,chosen[k])));
+ used.add(buildState.image);
+ for(const s of used){
+  if(!s||s.state!=='fault'||faulty.has(s.id))continue;
+  const id=`service|${s.id}|${Date.now()}`;
+  faulty.set(s.id,id);
+  noteError(id,Date.now(),`${s.model} · ${s.device}`,s.error||'健康检查未通过（服务繁忙时可能超时）');
+ }
+ for(const [service,id] of faulty){
+  if(services.find(s=>s.id===service)?.state==='fault')continue;
+  faulty.delete(service);
+  const entry=errorLog.find(e=>e.id===id);
+  if(entry){entry.until=Date.now();errorView()}
+ }
 }
 // Updates the lamps in place, so that cards keep their focus and position.
 function lamps(){

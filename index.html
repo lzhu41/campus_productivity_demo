@@ -55,6 +55,7 @@ td:last-child,td:nth-last-child(2){text-align:right}td,th{border-color:var(--lin
 .lamp{position:absolute;top:5px;right:5px;width:9px;height:9px;border-radius:50%;background:#a3adba}
 .lamp[data-lamp=green]{background:#16a34a;box-shadow:0 0 7px 2px #16a34a99}.lamp[data-lamp=yellow]{background:#eab308;box-shadow:0 0 7px 2px #eab30899}.lamp[data-lamp=red]{background:#dc2626;box-shadow:0 0 7px 2px #dc262699}
 .legend{display:inline-flex;flex-wrap:wrap;gap:4px 12px;margin-left:auto;font-size:12px;color:var(--muted)}.legend span{display:inline-flex;align-items:center;gap:5px}.legend .lamp{position:static}
+#errorBox{color:var(--alert);font-size:13px}#errorBox ul{margin:6px 0;padding-left:18px;overflow-wrap:anywhere}
 .chain svg{position:absolute;left:100%;top:calc(50% - 6px);width:20px;height:12px;color:var(--muted)}
 .chain .done,.chain .reuse{border-color:var(--accent);background:var(--tint)}
 .chain .running,.chain .failed{outline:2px solid var(--alert);background:var(--warn);color:var(--alert)}
@@ -214,6 +215,7 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 #libImages{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-top:8px}
 #libImages figure{margin:0;border:1px solid var(--line);border-radius:8px;padding:6px;min-width:0}
 #libImages img{width:100%;height:120px;object-fit:contain}#libImages figcaption{font-size:11px;overflow-wrap:anywhere;color:var(--muted)}
+.libNumbers td,.libNumbers th{text-align:right;white-space:nowrap}.libNumbers td:first-child,.libNumbers th:first-child{text-align:left}#libCompare .best{font-weight:700;color:var(--accent)}#libCompare .group{font-weight:600;background:var(--tint)}
 #libPerfBox td,#libPerfBox th{text-align:right;white-space:nowrap}#libPerfBox td:nth-child(-n+2),#libPerfBox th:nth-child(-n+2){text-align:left}
 #libChips{display:flex;flex-wrap:wrap;gap:6px}.lib-chip{display:inline-flex}.lib-chip button{border-radius:14px 0 0 14px;padding:5px 10px}.lib-chip button+button{border-radius:0 14px 14px 0;border-left:0;color:var(--muted)}.lib-chip button[aria-pressed="true"]{border-color:var(--accent);color:var(--accent);font-weight:600}.lib-chip small{margin-left:6px}
 #libHistory:not([hidden]){color:#b45309;font-size:12px;margin:4px 0}
@@ -273,6 +275,7 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <details><summary id="preset"></summary><div id="inventory"></div></details></div>
 <div class="toolbar"><span id="flowMode"></span><button id="draft" hidden>返回草稿 / Draft</button><button id="copy" hidden>复制配置到草稿 / Copy</button>
 <span class="legend"><span><i class="lamp" data-lamp="green"></i>运行中</span><span><i class="lamp" data-lamp="yellow"></i>待命</span><span><i class="lamp" data-lamp="grey"></i>模型未载入</span><span><i class="lamp" data-lamp="red"></i>错误</span></span></div>
+<details id="errorBox" hidden><summary></summary><ul id="errorList"></ul><button type="button" id="errorClear">清除记录</button></details>
 <div><h2>离线建库 / Offline <small id="offProgress"></small></h2><div class="chain" id="offline"></div></div>
 <div><h2>在线问答 / Online <small id="onProgress"></small></h2><div class="chain" id="online"></div></div>
 </section>
@@ -302,9 +305,15 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <small id="libNote" role="status"></small><div id="libImages"></div><ol id="libTexts"></ol></div>
 </div>
 <div id="libPerfBox" hidden><h3>流水线性能 / Pipeline performance <small id="libPerfOf"></small></h3>
-<div class="scroll"><table><thead><tr><th>阶段 / Stage</th><th>模型 · 精度 · 设备</th><th>数量</th><th title="各次调用耗时之和，并行时相互重叠">累计耗时 s</th><th title="该阶段至少有一个调用在进行的时间">活跃时长 s</th><th title="累计耗时 ÷ 数量">单项 ms</th><th>吞吐 /s</th><th>占比</th></tr></thead><tbody id="libPerf"></tbody></table></div></div>
+<div class="scroll"><table><thead><tr><th>阶段 / Stage</th><th>模型 · 精度 · 设备</th><th>数量</th><th title="各次调用耗时之和，并行时相互重叠">累计耗时 s</th><th title="该阶段至少有一个调用在进行的时间">活跃时长 s</th><th title="累计耗时 ÷ 数量">单项 ms</th><th>吞吐 /s</th><th>占比</th></tr></thead><tbody id="libPerf"></tbody></table></div>
+<div id="libKindBox"><h3>按文件类型 / By file type <small>时间是各文件自身耗时之和，不含沿用缓存的文件；并行时含排队等待</small></h3>
+<div class="scroll"><table class="libNumbers"><thead><tr><th>类型 / Type</th><th>文件</th><th>页数</th><th>扫描页</th><th>OCR 张图</th><th>文本块</th><th>块均字数</th><th>图片向量</th><th>文件解析 s</th><th>图文识别 s</th><th>文本向量 s</th><th>图像向量 s</th><th>合计 s</th><th>每文件 ms</th><th>每页 ms</th></tr></thead><tbody id="libKinds"></tbody></table></div></div>
+<div id="libLoadBox"><h3>资源占用 / Resources <small>整机，建库期间；空闲值取预热前 15 s（紧接着上一个任务时会偏高）</small></h3>
+<div class="scroll"><table class="libNumbers"><thead><tr><th>指标</th><th>空闲</th><th>平均</th><th>峰值</th></tr></thead><tbody id="libLoad"></tbody></table></div></div></div>
 <details id="libRunsBox" hidden><summary></summary><button id="libCsv" type="button">下载 CSV</button>
-<div class="scroll"><table><thead><tr><th>时间</th><th>名称</th><th>流水线</th><th>执行方式</th><th>状态</th><th>文件 / 失败</th><th>文本块</th><th>图片</th><th>总耗时 s</th><th>OCR 页图/s</th><th>文本向量 块/s</th><th>图像向量 张/s</th><th>设备（文本 / 图像）</th></tr></thead><tbody id="libRuns"></tbody></table></div></details>
+<small>勾选两条以上记录即可逐项对比，每项最好值加粗</small>
+<div class="scroll"><table><thead><tr><th>对比</th><th>时间</th><th>名称</th><th>流水线</th><th>执行方式</th><th>状态</th><th>文件 / 失败</th><th>文本块</th><th>图片</th><th>总耗时 s</th><th>OCR 张图/s</th><th>文本向量 块/s</th><th>图像向量 张/s</th><th>设备（文本 / 图像）</th></tr></thead><tbody id="libRuns"></tbody></table></div>
+<div id="libCompareBox" hidden><h3>方案对比 / Comparison</h3><div class="scroll"><table class="libNumbers" id="libCompare"></table></div></div></details>
 <details id="offlineCheck"><summary>链路自检（合成样例，可选）：不读目录，只检查文本向量和 OCR 能否调用</summary>
 <div id="offlineTask" tabindex="-1">
 <label>输入 <select id="offlineKind"><option value="sample">公开合成样例 / Sample</option><option value="text">文本 / TXT · MD</option><option value="ocr">图文 / PDF · OCR</option></select></label>

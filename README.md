@@ -191,6 +191,8 @@ Linux `/proc/stat` 差分计算逻辑线程占用，SMT 兄弟平均为物理核
 
 页面上只有这一处建库。流水线有两种：“文本型”（OCR → 分块 → 文本向量；检索召回 10 条后用文本重排模型排序，不索引图像）和“轻量多模态”（在文本向量之外用 SigLIP2 给图片建索引）。资料库记住自己的流水线，检索按它执行。“＋ 保存当前配置”把模型、设备和流水线设置存成 chip（`private/library-presets.json`，所有访问者共用），点击即恢复，chip 上显示该配置最近一次完整建库的耗时。流水线可选串行（一个文件做完再做下一个）或并行（多个文件同时处理，解析+OCR、文本编码、图像编码各自限并发，同一文件的文本和图片同时编码）。建好的资料库可在“在线问答”的“兼容索引”中选择（只用文本索引）。默认每个文件都走完整流水线，勾选“沿用缓存”才只处理新增和改动的文件；各阶段耗时显示在卡片中，并追加到 `private/library-runs.jsonl`。“清库”删除全部资料库，原始文件和建库记录保留。当前为串行处理；不支持的格式（docx、pptx、xlsx 等）会跳过并列出。Qwen3-VL-Embedding 的视觉部分尚未接入。
 
+建库报告：阶段耗时之外，按文件类型（PDF / 图片 / MD·TXT）给出文件数、页数、OCR 张图、文本块和耗时；资源占用取自主机采样（整机：CPU P/E 核、内存、DRAM 带宽、iGPU / dGPU / NPU，空闲、平均、峰值）。在“建库记录”中勾选两条以上可逐项对比。灯变红的原因记在链路编排上方的“错误记录”里。
+
 ## 独立模型服务
 
 `web.py --extra-root DIR` 在服务表中增加 PP-OCRv5 server（可用于 OCR 链路）以及只做启停和测速的 SigLIP2、Qwen3-VL-Embedding-2B、Qwen3-VL-Reranker-2B（目前仅文本，256 token）。目录结构：`ppocrv5_server/{det,rec}/1`、`siglip2/{vision,text}/1`、`qwen3vl_embedding/text/1`、`qwen3vl_reranker/text/1`，后三者还需各自的 `tokenizer.json`。

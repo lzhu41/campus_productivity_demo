@@ -43,7 +43,7 @@ PIPELINES = {
                   words=("query_embedding", "image"), picture=("image",)),
 }
 # stage and the unit its count is in; ocr contains det and rec
-STAGES = (("warmup", "次"), ("parse", "文件"), ("ocr", "页图"), ("det", "次"), ("rec", "行"),
+STAGES = (("warmup", "次"), ("parse", "文件"), ("ocr", "张图"), ("det", "次"), ("rec", "行"),
           ("chunk", "块"), ("doc", "块"), ("image", "张"), ("save", "文件"))
 
 
@@ -63,9 +63,13 @@ def lamp(progress, lock, key):
         yield
     except (Stopped, InputError):  # a cancel or a bad input file is not the stage's fault
         raise
-    except Exception:
-        if key not in progress["errors"]:
-            progress["errors"].append(key)
+    except Exception as exc:
+        with lock:
+            if key not in progress["errors"]:
+                progress["errors"].append(key)
+            log = progress.setdefault("error_log", [])
+            if len(log) < 20:  # the page shows what went wrong, also after the file went through
+                log.append(dict(stage=key, ts=int(time.time()*1000), message=(str(exc) or type(exc).__name__)[:300]))
         raise
     finally:
         with lock:
@@ -245,6 +249,7 @@ def extract(path, work, ocr_config, check, warn, trace=None, reading=nullcontext
             warn(f"仅处理前 {MAX_PAGES} 页 / Only the first {MAX_PAGES} pages")
         for page in range(1, min(int(match[1]), MAX_PAGES)+1):
             check()
+            trace.counts["pages"] = trace.counts.get("pages", 0)+1
             bounds = ["-f", str(page), "-l", str(page)]
             text = poppler(work, "pdftotext", *bounds, "-enc", "UTF-8", str(path), "-").decode("utf-8", "replace").strip()
             if text:
@@ -257,6 +262,7 @@ def extract(path, work, ocr_config, check, warn, trace=None, reading=nullcontext
                 except InputError as exc:
                     warn(f"第 {page} 页插图未提取 / Figures skipped: {exc}")
             else:
+                trace.counts["scan_pages"] = trace.counts.get("scan_pages", 0)+1
                 poppler(work, "pdftoppm", *bounds, "-scale-to", "1600", "-singlefile", "-png", str(path), "scan")
                 image = decode(work / "scan.png")
                 pictures.append((page, "scan", image))
@@ -329,7 +335,8 @@ class Library:
         return entry if complete and entry["key"] == key and entry["signature"] == signature else None
 
     async def build(self, files, skipped, dirs, signature, api, image_kind, progress, cancel, healthy,
-                    reuse=False, models=None, runs=None, workers=None, config=None, pipeline="light"):
+                    reuse=False, models=None, runs=None, workers=None, config=None, pipeline="light",
+                    measure=None):
         """signature names the models; a change redoes every file. progress is a shared dict.
 
         Without workers the files go through the chain one at a time. With workers =
@@ -345,7 +352,7 @@ class Library:
         ocr_config = api.config.get("ocr", {})
         done, failed, today, broken = {}, [], date.today().isoformat(), []
         progress.update(total=len(files), done=0, reused=0, chunks=0, images=0, failed=failed,
-                        skipped=skipped[:200], skipped_count=len(skipped), warnings=[], stages=[])
+                        skipped=skipped[:200], skipped_count=len(skipped), warnings=[], stages=[], kinds={})
         counts, spans = {}, {}
         lock = threading.Lock()
         progress.update(activity={key: [0, float("-inf")] for key in LAMPS}, errors=[])
@@ -392,6 +399,7 @@ class Library:
 
         async def one(shown, path, ident, key, work):
             warnings, trace = [], Timed()
+            spent, begun = dict(ocr_ms=0.0, parse_ms=0.0, doc_ms=0.0, image_ms=0.0), time.perf_counter()
             async with limits["ocr"]:
                 check()
                 start = time.perf_counter()
@@ -403,6 +411,8 @@ class Library:
                 finally:
                     end = time.perf_counter()
                     add("parse", start, 1, outside(start, end, trace.spans.get("ocr", [])))
+                    spent["ocr_ms"] = sum(b-a for a, b in trace.spans.get("ocr", []))*1000
+                    spent["parse_ms"] = max(0.0, (end-start)*1000-spent["ocr_ms"])
                     for stage in ("ocr", "det", "rec"):
                         add(stage, start, trace.counts.get(stage, 0), trace.spans.get(stage, []))
             start = time.perf_counter()
@@ -432,6 +442,7 @@ class Library:
                         with lit("doc"):
                             text_rows.extend(await api.embed("doc", batch))
                         add("doc", start, len(batch))
+                        spent["doc_ms"] += (time.perf_counter()-start)*1000
 
             async def embed_pictures():
                 for first in range(0, len(pictures), 8):
@@ -443,6 +454,7 @@ class Library:
                         with lit("image"):
                             image_rows.extend((await api.native[image_kind].infer([], data))["image"])
                         add("image", start, len(batch))
+                        spent["image_ms"] += (time.perf_counter()-start)*1000
                     for offset, (page, origin, image) in enumerate(batch, first):
                         thumb = f"{ident}-{offset}"
                         (self.path/"thumbs"/f"{thumb}.jpg").write_bytes(encode(image, 240, 80))
@@ -462,7 +474,17 @@ class Library:
                 np.savez(self.path/"cache"/f"{ident}.npz", text=np.asarray(text_rows, dtype="float32"),
                          image=np.asarray(image_rows, dtype="float32"))
                 self.write(self.path/"cache"/f"{ident}.json", json.dumps(entry, ensure_ascii=False).encode())
+            account(TYPES[path.suffix.lower()], files=1, pages=trace.counts.get("pages", 0),
+                    scan_pages=trace.counts.get("scan_pages", 0), ocr_images=trace.counts.get("ocr", 0),
+                    chunks=len(chunks), chars=sum(len(c["text"]) for c in chunks), images=len(images),
+                    total_ms=(time.perf_counter()-begun)*1000, **spent)
             return entry
+
+        def account(kind, **values):
+            """Totals per kind of source file; files taken from the cache are not in them."""
+            row = progress["kinds"].get(kind, {})
+            row = {key: round(row.get(key, 0)+value, 1) for key, value in values.items()}
+            progress["kinds"] = dict(progress["kinds"], **{kind: row})  # replaced, never changed in place
 
         async def worker(queue, tmp):
             for shown, path in queue:
@@ -502,10 +524,11 @@ class Library:
                 progress["stages"] = table()
 
         status, started = "failed", time.monotonic()
+        idle_until = since = int(time.time()*1000)
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 await warm(Path(tmp))
-                started = time.monotonic()
+                started, since = time.monotonic(), int(time.time()*1000)
                 queue = iter(files.items())  # shared: each worker takes the next file
                 await asyncio.gather(*(worker(queue, tmp) for _ in range(inflight)))
                 if broken:
@@ -533,10 +556,17 @@ class Library:
                               files=progress["done"], total=len(files), failed=len(failed),
                               skipped=len(skipped), reused=progress["reused"], chunks=progress["chunks"],
                               images=progress["images"], seconds=round(time.monotonic()-started, 3),
+                              errors=list(progress.get("error_log", [])), kinds=progress["kinds"],
                               pipeline=pipeline, mode="parallel" if workers else "serial",
                               workers=workers, config=config,
                               models={k: v for k, v in (models or {}).items() if k != "doc_model"},
                               stages=table())
+                if measure:
+                    try:
+                        record["resources"] = await asyncio.to_thread(measure, since, record["ts"], idle_until)
+                    except OSError:
+                        pass  # no sample file: the record simply has no load figures
+                    progress["resources"] = record.get("resources", [])
                 with runs.open("a", encoding="utf-8") as out:
                     out.write(json.dumps(record, ensure_ascii=False)+"\n")
 
@@ -615,8 +645,9 @@ class Builder:
             if key in state:
                 state[key] = list(state[key])
         activity, running = state.pop("activity", {}), state["status"] == "running"
-        if "errors" in state:
-            state["errors"] = list(state["errors"])
+        for key in ("errors", "error_log"):
+            if key in state:
+                state[key] = list(state[key])
         now = time.monotonic()
         if running:
             state["elapsed_s"] = round(now-state["started"], 1)
