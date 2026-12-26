@@ -302,7 +302,7 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <small id="libNote" role="status"></small><div id="libImages"></div><ol id="libTexts"></ol></div>
 </div>
 <div id="libPerfBox" hidden><h3>流水线性能 / Pipeline performance <small id="libPerfOf"></small></h3>
-<div class="scroll"><table><thead><tr><th>阶段</th><th>模型 · 精度 · 设备</th><th>数量</th><th title="各次调用耗时之和，并行时相互重叠">累计耗时 s</th><th title="该阶段至少有一个调用在进行的时间">活跃时长 s</th><th title="累计耗时 ÷ 数量">单项 ms</th><th>吞吐 /s</th><th>占比</th></tr></thead><tbody id="libPerf"></tbody></table></div></div>
+<div class="scroll"><table><thead><tr><th>阶段 / Stage</th><th>模型 · 精度 · 设备</th><th>数量</th><th title="各次调用耗时之和，并行时相互重叠">累计耗时 s</th><th title="该阶段至少有一个调用在进行的时间">活跃时长 s</th><th title="累计耗时 ÷ 数量">单项 ms</th><th>吞吐 /s</th><th>占比</th></tr></thead><tbody id="libPerf"></tbody></table></div></div>
 <details id="libRunsBox" hidden><summary></summary><button id="libCsv" type="button">下载 CSV</button>
 <div class="scroll"><table><thead><tr><th>时间</th><th>名称</th><th>流水线</th><th>执行方式</th><th>状态</th><th>文件 / 失败</th><th>文本块</th><th>图片</th><th>总耗时 s</th><th>OCR 页图/s</th><th>文本编码 块/s</th><th>图像编码 张/s</th><th>设备（文本 / 图像）</th></tr></thead><tbody id="libRuns"></tbody></table></div></details>
 <details id="offlineCheck"><summary>链路自检（合成样例，可选）：不读目录，只检查文档编码和 OCR 能否调用</summary>

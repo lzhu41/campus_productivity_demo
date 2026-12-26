@@ -6,8 +6,8 @@ const imageRoles=['siglip','siglip_int8'],buildRoles=['det','rec','doc'];
 const pipelineNames={text:'文本型',light:'轻量多模态'};
 const pipeline=()=>$('#libPipeline').value;
 const types={text:'文本',pdf:'PDF',image:'图片',other:'不支持'};
-const stageNames={warmup:'预热（不计入吞吐）',parse:'文件解析',ocr:'OCR 合计',det:'↳ 文字检测',rec:'↳ 文字识别',
- chunk:'分块',doc:'文本编码',image:'图像编码',save:'写索引与清单'};
+const stageNames={warmup:'预热（不计入吞吐）/ Warm-up',parse:'文件解析 / Parse',ocr:'OCR 合计 / OCR total',det:'↳ 文字检测 / Detection',rec:'↳ 文字识别 / Recognition',
+ chunk:'分块 / Chunk',doc:'文本编码 / Doc embedding',image:'图像编码 / Image embedding',save:'写索引与清单 / Index & manifest'};
 const stageModel={det:'det',rec:'rec',doc:'doc',image:'image'};
 const statuses={done:'完成',stopped:'已取消',failed:'失败',running:'进行中'};
 let data=null,job={status:'idle'},picked=new Set(JSON.parse(localStorage.libraryFolders||'[]')),models='';
@@ -121,7 +121,7 @@ function perfView(){
  if(run.mode!=='parallel'&&total>spent)rows.push({key:'other',ms:total-spent});
  $('#libPerf').replaceChildren(...rows.map(r=>{
   const line=el('tr',''),timed=r.key!=='warmup';
-  for(const cell of [r.key==='other'?'其他（缩略图、缓存读写等）':stageNames[r.key],run.models?.[stageModel[r.key]]||'',
+  for(const cell of [r.key==='other'?'其他（缩略图、缓存读写等）/ Other':stageNames[r.key],run.models?.[stageModel[r.key]]||'',
     r.count==null?'':`${count(r.count)} ${r.unit}`,num(r.ms/1000),num(active(r)/1000),r.count?num(r.ms/r.count):'',
     r.count&&active(r)&&timed?num(r.count*1000/active(r)):'',total&&timed?`${num(active(r)*100/total)}%`:''])line.append(el('td',cell));
   return line;
