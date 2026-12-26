@@ -81,7 +81,7 @@ class Folders(unittest.TestCase):
 @unittest.skipUnless(importlib.util.find_spec("numpy"), "numpy required")
 class Build(Folders):
     def build(self, api, dirs=("datasets",), signature=SIGNATURE, cancel=None, progress=None, reuse=True,
-              workers=None):
+              workers=None, pipeline="light"):
         files, skipped = library.scan(self.data, list(dirs))
         target = library.Library(self.root/"libraries", "demo")
         progress = {} if progress is None else progress
@@ -91,7 +91,7 @@ class Build(Folders):
         status = asyncio.run(target.build(files, skipped, list(dirs), signature, api, "siglip",
                                           progress, cancel or threading.Event(), healthy, reuse,
                                           dict(doc="e · INT8", doc_model=["e", "INT8"]), self.root/"runs.jsonl",
-                                          workers))
+                                          workers, None, pipeline))
         return status, target, progress
 
     def test_incremental_search_and_delete(self):
@@ -150,6 +150,37 @@ class Build(Folders):
         self.assertEqual(target.load()[0], parallel, "serial and parallel build the same library")
         newest, older = library.runs(self.root/"runs.jsonl")[:2]
         self.assertEqual((newest["mode"], older["mode"], older["workers"]), ("serial", "parallel", workers))
+
+    @unittest.skipUnless(VISION, "OpenCV required")
+    def test_text_pipeline_keeps_words_only(self):
+        import cv2
+        import numpy as np
+        for name in ("words.png", "scene.png"):
+            cv2.imwrite(str(self.data/"b"/name), np.full((300, 400, 3), 128, np.uint8))
+
+        class NoPictures(Api):
+            def __init__(self):
+                super().__init__()
+                self.native = {}
+        replies = iter(["warm", "", "图书馆借书须知"])  # warm-up, then scene.png and words.png
+        with mock.patch("library.read_text", lambda image, work, config, trace=None: next(replies)):
+            status, target, progress = self.build(NoPictures(), ["datasets/b"], pipeline="text")
+        self.assertEqual((status, progress["images"], progress["failed"]), ("done", 0, []))
+        self.assertEqual([r["file"] for r in progress["warnings"]], ["datasets/b/scene.png"])
+        self.assertEqual(target.manifest()["pipeline"], "text")
+        self.assertEqual(library.libraries(self.root/"libraries")[0]["pipeline"], "text")
+        self.assertNotIn("image", {row["key"] for row in progress["stages"]})
+
+    def test_reranker_scores_follow_its_order(self):
+        from services import External
+
+        class Ranker:
+            async def infer(self, query, docs):
+                return [(2, 0.9), (0, 0.5), (1, 0.1)]
+        api = External({"doc": {"model": "m"}, "query": {"model": "m"}}, None)
+        api.native["rerank"] = Ranker()
+        self.assertEqual(asyncio.run(api.scored("q", ["a", "b", "c"], 3))[0], (2, 0.9))
+        self.assertEqual(asyncio.run(api.rank("q", ["a", "b", "c"])), [2, 0, 1])
 
     def test_busy_time_counts_overlaps_once(self):
         self.assertEqual(library.busy([(0, 2), (1, 3), (5, 6)]), 4)
@@ -263,7 +294,7 @@ class Routes(unittest.TestCase):
                     self.assertEqual(call("/library", {"action": "cancel"}, page=False)[0], 403)
                     self.assertEqual(call("/library", {"action": "cancel"})[0], 200)
                     self.assertEqual(json.loads(call("/library", {"action": "clear"})[1]), {"removed": 0})
-                    config = dict(route=dict(det="CPU"), image="siglip:CPU", workers=None)
+                    config = dict(route=dict(det="CPU"), image="siglip:CPU", workers=None, pipeline="light")
                     save = lambda **kw: call("/library", dict(action="preset", **kw))
                     self.assertEqual(save(name="a", config=config)[0], 200)
                     self.assertEqual(save(name="a", config=dict(config, image="siglip:B70"))[0], 200)

@@ -161,18 +161,21 @@ class External:
                                question=question, events=events)
 
     async def rank(self, query, docs):
-        count = min(3, len(docs))
+        return [i for i, _ in await self.scored(query, docs, min(3, len(docs)))]
+
+    async def scored(self, query, docs, count):
+        """The best count documents as (position, score), in the reranker's order."""
         if "rerank" in self.native:
             async with self.turn("rerank"):
-                rows = await self.native["rerank"].infer(query, docs)
-            ids = [i for i, _ in rows[:count]]
+                rows = list(await self.native["rerank"].infer(query, docs))[:count]
         else:
             data = await self.post("rerank", query=query, documents=docs, top_n=count)
-            ids = [r["index"] for r in data["results"][:count]]
+            rows = [(r["index"], r.get("relevance_score")) for r in data["results"][:count]]
+        ids = [i for i, _ in rows]
         if (len(ids) != count or any(type(i) is not int or not 0 <= i < len(docs)
                                      for i in ids) or len(set(ids)) != count):
             raise ValueError("重排序返回序号错误")
-        return ids
+        return rows
 
     async def answer(self, question, events, evidence, ms):
         try:

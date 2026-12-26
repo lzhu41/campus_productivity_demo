@@ -33,6 +33,13 @@ MIN_FIGURE, MAX_FIGURES = 100, 20  # pixels, per page; smaller pictures are logo
 TOP_TEXT, TOP_IMAGES = 8, 12
 IMAGE_KINDS = ("siglip", "siglip_int8")
 WARMUP = "预热 warmup"
+RERANK_CANDIDATES = 10
+# What each pipeline loads to build, which branches a file goes through, and how it is searched.
+PIPELINES = {
+    "text": dict(build=("det", "rec", "doc"), branches=("doc",), words=("query_embedding", "rerank"), picture=()),
+    "light": dict(build=("det", "rec", "doc", "image"), branches=("doc", "image"),
+                  words=("query_embedding", "image"), picture=("image",)),
+}
 # stage and the unit its count is in; ocr contains det and rec
 STAGES = (("warmup", "次"), ("parse", "文件"), ("ocr", "页图"), ("det", "次"), ("rec", "行"),
           ("chunk", "块"), ("doc", "块"), ("image", "张"), ("save", "文件"))
@@ -293,7 +300,7 @@ class Library:
         return entry if complete and entry["key"] == key and entry["signature"] == signature else None
 
     async def build(self, files, skipped, dirs, signature, api, image_kind, progress, cancel, healthy,
-                    reuse=False, models=None, runs=None, workers=None, config=None):
+                    reuse=False, models=None, runs=None, workers=None, config=None, pipeline="light"):
         """signature names the models; a change redoes every file. progress is a shared dict.
 
         Without workers the files go through the chain one at a time. With workers =
@@ -303,6 +310,7 @@ class Library:
         measurement wants. The stage times of a build are kept in the runs file.
         """
         import numpy as np
+        branches = PIPELINES[pipeline]["branches"]
         for sub in ("cache", "thumbs"):
             (self.path/sub).mkdir(parents=True, exist_ok=True)
         ocr_config = api.config.get("ocr", {})
@@ -341,7 +349,8 @@ class Library:
                 image = np.full((96, 320, 3), 255, np.uint8)
                 cv2.putText(image, "warmup 123", (12, 60), cv2.FONT_HERSHEY_SIMPLEX, 1.4, (0, 0, 0), 2)
                 await asyncio.to_thread(read_text, image, work, ocr_config)
-                await api.native[image_kind].infer([], [base64.b64encode(encode(image, 224)).decode()])
+                if "image" in branches:
+                    await api.native[image_kind].infer([], [base64.b64encode(encode(image, 224)).decode()])
             except Exception:
                 pass  # a broken service shows up, with its message, on the first file
             add("warmup", start, 1)
@@ -368,7 +377,11 @@ class Library:
                 warnings.append(f"仅保留前 {MAX_CHUNKS:,} 块 / Chunk limit")
                 del chunks[MAX_CHUNKS:]
             add("chunk", start, len(chunks))
-            if not chunks and not pictures:
+            if "image" not in branches and pictures:
+                pictures = []
+                if not chunks:  # a picture without writing has nothing for a text index
+                    warnings.append("图片中没有文字，本流水线不索引 / No text in the picture")
+            elif not chunks and not pictures:
                 raise InputError("没有可索引的内容 / Nothing to index")
             text_rows, image_rows, images = [], [], []
 
@@ -395,13 +408,15 @@ class Library:
                         (self.path/"thumbs"/f"{thumb}.jpg").write_bytes(encode(image, 240, 80))
                         images.append(dict(page=page, origin=origin, thumb=thumb))
 
+            steps = dict(doc=embed_text, image=embed_pictures)
             if workers:
-                for outcome in await asyncio.gather(embed_text(), embed_pictures(), return_exceptions=True):
+                outcomes = await asyncio.gather(*(steps[b]() for b in branches), return_exceptions=True)
+                for outcome in outcomes:
                     if isinstance(outcome, BaseException):
                         raise outcome
             else:
-                await embed_text()
-                await embed_pictures()
+                for branch in branches:
+                    await steps[branch]()
             np.savez(self.path/"cache"/f"{ident}.npz",
                      text=np.asarray(text_rows, dtype="float32"), image=np.asarray(image_rows, dtype="float32"))
             entry = dict(file=shown, key=key, signature=signature, chunks=chunks, images=images, warnings=warnings)
@@ -456,7 +471,8 @@ class Library:
                     raise broken[0]
                 status = "done" if progress["done"] == len(files) else "stopped"
             done = dict(sorted(done.items(), key=lambda item: item[1]))
-            manifest = dict(name=self.name, dirs=dirs, signature=signature, files=done, total=len(files),
+            manifest = dict(name=self.name, pipeline=pipeline, dirs=dirs, signature=signature, files=done,
+                            total=len(files),
                             chunks=progress["chunks"], images=progress["images"], failed=failed[:200],
                             skipped_count=len(skipped), complete=status == "done",
                             updated=int(time.time()*1000), doc_model=list((models or {}).get("doc_model", [])))
@@ -474,7 +490,8 @@ class Library:
                               files=progress["done"], total=len(files), failed=len(failed),
                               skipped=len(skipped), reused=progress["reused"], chunks=progress["chunks"],
                               images=progress["images"], seconds=round(time.monotonic()-started, 3),
-                              mode="parallel" if workers else "serial", workers=workers, config=config,
+                              pipeline=pipeline, mode="parallel" if workers else "serial",
+                              workers=workers, config=config,
                               models={k: v for k, v in (models or {}).items() if k != "doc_model"},
                               stages=table())
                 with runs.open("a", encoding="utf-8") as out:
@@ -589,7 +606,7 @@ def libraries(base):
         if manifest:
             rows.append(dict({k: manifest[k] for k in ("name", "dirs", "total", "chunks", "images",
                                                        "complete", "updated", "failed", "signature")},
-                             files=len(manifest["files"])))
+                             files=len(manifest["files"]), pipeline=manifest.get("pipeline", "light")))
     return rows
 
 
@@ -640,7 +657,8 @@ def save_preset(path, name, config):
     if config is not None:
         route = config.get("route") if isinstance(config, dict) else None
         workers = config.get("workers") if isinstance(config, dict) else None
-        if (not isinstance(route, dict) or set(config) != {"route", "image", "workers"} or len(route) > 20
+        if (not isinstance(route, dict) or set(config) != {"route", "image", "workers", "pipeline"}
+                or config["pipeline"] not in PIPELINES or len(route) > 20
                 or not all(isinstance(v, str) and len(v) <= 100 for v in [*route, *route.values(), config["image"]])
                 or workers is not None and not valid_workers(workers)):
             raise InputError("配置无效 / Invalid configuration")

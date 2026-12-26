@@ -3,6 +3,8 @@
 // Uses the helpers and the draft route of workbench.js, which loads first.
 (()=>{
 const imageRoles=['siglip','siglip_int8'],buildRoles=['det','rec','doc'];
+const pipelineNames={text:'文本型',light:'轻量多模态'};
+const pipeline=()=>$('#libPipeline').value;
 const types={text:'文本',pdf:'PDF',image:'图片',other:'不支持'};
 const stageNames={warmup:'预热（不计入吞吐）',parse:'文件解析',ocr:'OCR 合计',det:'↳ 文字检测',rec:'↳ 文字识别',
  chunk:'分块',doc:'文本编码',image:'图像编码',save:'写索引与清单'};
@@ -27,8 +29,11 @@ function modelView(){
  }
  if(!info)return;
  const used=buildRoles.map(k=>[labels[k].replace('↳ ',''),endpointFor(k,draftRoute[k])]);
- used.push(['图像向量',list.find(s=>s.id===select.value)]);
- $('#libModels').replaceChildren(...used.map(([name,s])=>
+ const light=pipeline()==='light';
+ if(light)used.push(['图像向量',list.find(s=>s.id===select.value)]);
+ $('#libImageBox').hidden=$('#libImageWorkers').hidden=!light;
+ const shown=light?used:[...used,['重排（检索用）',endpointFor('rerank',draftRoute.rerank)]];
+ $('#libModels').replaceChildren(...shown.map(([name,s])=>
   el('span',`${name}：${s?`${s.model} · ${s.precision} · ${s.device}`:'无'}${s?.state==='online'?'':'（未启动）'}`,
      s?.state==='online'?'lib-on':'lib-off')));
  gates(used.every(([,s])=>s?.state==='online'));
@@ -38,8 +43,9 @@ function gates(online){
  gate('libClear',running?'正在建库':!data?.libraries.length?'没有资料库':'');
  gate('libBuild',running?'正在建库 / Building':!picked.size?'请勾选目录 / Pick a folder':!online?'请先在模型服务中启动未启动的模型 / Start the models first':'');
  $('#libCancel').hidden=!running;
- const none=!$('#libSelect').value;
- for(const id of ['libSearch','libPictureButton'])gate(id,none?'请先建库 / Build a library first':'');
+ const none=!$('#libSelect').value,found=data?.libraries.find(l=>l.name===$('#libSelect').value);
+ gate('libSearch',none?'请先建库 / Build a library first':'');
+ gate('libPictureButton',none?'请先建库 / Build a library first':found?.pipeline==='text'?'文本型资料库没有图像索引 / No picture index':'');
  gate('libDelete',none?'没有资料库':running?'正在建库':'');
 }
 function folderView(){
@@ -63,7 +69,7 @@ function libraryList(){
 }
 function libraryInfo(){
  const found=data.libraries.find(l=>l.name===$('#libSelect').value);
- $('#libInfo').textContent=found?`${count(found.files)} / ${count(found.total)} 个文件 · 文本 ${count(found.chunks)} 块 · 图片 ${count(found.images)} 张`
+ $('#libInfo').textContent=found?`${pipelineNames[found.pipeline]} · ${count(found.files)} / ${count(found.total)} 个文件 · 文本 ${count(found.chunks)} 块 · 图片 ${count(found.images)} 张`
   +`${found.complete?'':' · 未建完'} · ${new Date(found.updated).toLocaleString()} · ${found.dirs.join('、')}`:'';
 }
 function jobView(){
@@ -82,16 +88,17 @@ function jobView(){
 }
 const active=r=>r.busy_ms??r.ms;
 const rate=(stages,key)=>{const row=stages.find(r=>r.key===key);return row&&active(row)?num(row.count*1000/active(row)):'—'};
-const modeName=r=>r.mode==='parallel'?`并行（OCR ${r.workers.ocr} · 文本 ${r.workers.doc} · 图像 ${r.workers.image}）`:'串行';
+const modeName=r=>r.mode==='parallel'?`并行（OCR ${r.workers.ocr} · 文本 ${r.workers.doc}${r.pipeline==='text'?'':` · 图像 ${r.workers.image}`}）`:'串行';
+const pipelineName=r=>pipelineNames[r.pipeline||'light'];
 const workers=()=>$('#libMode').value==='serial'?null:Object.fromEntries([...document.querySelectorAll('[data-stage-workers]')].map(s=>[s.dataset.stageWorkers,+s.value]));
 // Stage times of the running build, else of the latest recorded one.
 function perfView(){
  const last=data?.runs[0],live=job.status==='running';
  const warm=(job.stages||[]).find(r=>r.key==='warmup')?.ms||0;
- const run=live?{name:job.name,stages:job.stages||[],mode:job.mode,workers:job.workers,seconds:Math.max(0,(job.elapsed_s||0)-warm/1000),models:last?.name===job.name?last.models:{}}:last;
+ const run=live?{name:job.name,stages:job.stages||[],pipeline:job.pipeline,mode:job.mode,workers:job.workers,seconds:Math.max(0,(job.elapsed_s||0)-warm/1000),models:last?.name===job.name?last.models:{}}:last;
  $('#libPerfBox').hidden=!run?.stages.length;
  if(!run?.stages.length)return;
- $('#libPerfOf').textContent=`${run.name} · ${modeName(run)} · 总耗时（不含预热）${num(run.seconds||0)} s${live?'（进行中）':` · ${count(run.files)} 个文件${run.reused?`，沿用缓存 ${count(run.reused)}`:''}`}`;
+ $('#libPerfOf').textContent=`${run.name} · ${pipelineName(run)} · ${modeName(run)} · 总耗时（不含预热）${num(run.seconds||0)} s${live?'（进行中）':` · ${count(run.files)} 个文件${run.reused?`，沿用缓存 ${count(run.reused)}`:''}`}`;
  const total=(run.seconds||0)*1000;
  const rows=[...run.stages],spent=rows.filter(r=>!['warmup','det','rec'].includes(r.key)).reduce((a,r)=>a+active(r),0);
  // Stages overlap in a parallel build, so only a serial one has a remainder.
@@ -110,7 +117,7 @@ function runsView(){
  const device=v=>v?.split(' · ').pop()||'—';
  $('#libRuns').replaceChildren(...data.runs.map(r=>{
   const line=el('tr','');
-  for(const cell of [new Date(r.ts).toLocaleString(),r.name,modeName(r),statuses[r.status]||r.status,
+  for(const cell of [new Date(r.ts).toLocaleString(),r.name,pipelineName(r),modeName(r),statuses[r.status]||r.status,
     `${count(r.files)} / ${count(r.failed)}`,count(r.chunks),count(r.images),num(r.seconds),
     rate(r.stages,'ocr'),rate(r.stages,'doc'),rate(r.stages,'image'),`${device(r.models.doc)} / ${device(r.models.image)}`])line.append(el('td',cell));
   return line;
@@ -118,9 +125,9 @@ function runsView(){
 }
 function csv(){
  const keys=Object.keys(stageNames),quote=v=>`"${String(v??'').replaceAll('"','""')}"`;
- const head=['time','name','mode','ocr_workers','doc_workers','image_workers','status','dirs','files','failed','skipped','reused','chunks','images','seconds',
+ const head=['time','name','pipeline','mode','ocr_workers','doc_workers','image_workers','status','dirs','files','failed','skipped','reused','chunks','images','seconds',
   'det_model','rec_model','doc_model','image_model',...keys.flatMap(k=>[`${k}_count`,`${k}_ms`,`${k}_busy_ms`])];
- const lines=data.runs.map(r=>[new Date(r.ts).toISOString(),r.name,r.mode||'serial',r.workers?.ocr,r.workers?.doc,r.workers?.image,r.status,r.dirs.join(' '),r.files,r.failed,r.skipped,r.reused,
+ const lines=data.runs.map(r=>[new Date(r.ts).toISOString(),r.name,r.pipeline||'light',r.mode||'serial',r.workers?.ocr,r.workers?.doc,r.workers?.image,r.status,r.dirs.join(' '),r.files,r.failed,r.skipped,r.reused,
   r.chunks,r.images,r.seconds,r.models.det,r.models.rec,r.models.doc,r.models.image,
   ...keys.flatMap(k=>{const s=r.stages.find(x=>x.key===k);return [s?.count,s?.ms,s&&active(s)]})]);
  const a=el('a','');a.download='library-builds.csv';
@@ -128,9 +135,12 @@ function csv(){
  a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
 }
 // A configuration is what decides how a build runs: models, devices and concurrency.
-const currentConfig=()=>({route:route(),image:$('#libImage').value,workers:workers()});
-const configKey=c=>JSON.stringify([c.route.det,c.route.rec,c.route.doc,c.image,
- c.workers&&[c.workers.ocr,c.workers.doc,c.workers.image]]);
+const currentConfig=()=>({route:route(),image:pipeline()==='light'?$('#libImage').value:'',workers:workers(),pipeline:pipeline()});
+const configKey=c=>{
+ const light=(c.pipeline||'light')==='light';
+ return JSON.stringify([light,c.route.det,c.route.rec,c.route.doc,light&&c.image,
+  c.workers&&[c.workers.ocr,c.workers.doc,light&&c.workers.image]]);
+};
 function chipView(){
  if(!data||!info)return;
  const now=configKey(currentConfig());
@@ -148,7 +158,9 @@ function chipView(){
 function applyPreset(p){
  fail();
  if(!preset({...p.route}))return;
- localStorage.libraryImage=p.image;models='';
+ $('#libPipeline').value=localStorage.libraryPipeline=p.pipeline||'light';
+ if(p.image)localStorage.libraryImage=p.image;
+ models='';
  $('#libMode').value=p.workers?'parallel':'serial';$('#libWorkers').hidden=!p.workers;
  if(p.workers)for(const s of document.querySelectorAll('[data-stage-workers]'))s.value=p.workers[s.dataset.stageWorkers];
  modelView();chipView();
@@ -160,7 +172,8 @@ async function storePreset(name,config){
 function savePreset(){
  const config=currentConfig(),w=config.workers;
  const used=buildRoles.map(k=>endpointFor(k,draftRoute[k])).concat(imageServices().find(s=>s.id===config.image));
- const name=prompt('配置名称',`${w?`并行 ${w.ocr}/${w.doc}/${w.image}`:'串行'} · ${[...new Set(used.map(s=>s?.device).filter(Boolean))].join('+')}`);
+ const how=w?`并行 ${w.ocr}/${w.doc}${config.pipeline==='light'?`/${w.image}`:''}`:'串行';
+ const name=prompt('配置名称',`${pipelineNames[config.pipeline]} · ${how} · ${[...new Set(used.map(s=>s?.device).filter(Boolean))].join('+')}`);
  if(name?.trim())storePreset(name.trim(),config);
 }
 // The online chain offers each library as an index.
@@ -183,8 +196,8 @@ async function poll(){
  setTimeout(poll,job.status==='running'?1000:5000);
 }
 function results(found){
- $('#libNote').textContent=[...found.notes,
-  ...Object.entries(found.ms).map(([k,v])=>`${k==='text'?'文本':'图像'}检索 ${num(v)} ms`)].join(' · ');
+ const steps={text:'文本检索',rerank:'重排',image:'图像检索'};
+ $('#libNote').textContent=[...found.notes,...Object.entries(found.ms).map(([k,v])=>`${steps[k]} ${num(v)} ms`)].join(' · ');
  const name=encodeURIComponent($('#libSelect').value);
  $('#libImages').replaceChildren(...found.images.map(r=>{
   const card=el('figure',''),image=el('img','');
@@ -195,7 +208,8 @@ function results(found){
  }));
  $('#libTexts').replaceChildren(...found.text.map(r=>{
   const item=el('li','');
-  item.append(el('small',`${r.file} · 第 ${r.page} 页 · ${num(r.score)}`),el('div',r.text));
+  const score=r.recall==null?num(r.score):`重排 ${num(r.score)} · 召回 ${num(r.recall)}`;
+  item.append(el('small',`${r.file} · 第 ${r.page} 页 · ${score}`),el('div',r.text));
   return item;
  }));
 }
@@ -205,6 +219,8 @@ async function search(extra){
   results(await post('library',{action:'search',name:$('#libSelect').value,route:route(),image:$('#libImage').value,...extra}));
  }catch(e){$('#libNote').textContent='';fail(e)}
 }
+$('#libPipeline').value=localStorage.libraryPipeline==='text'?'text':'light';
+$('#libPipeline').onchange=()=>{localStorage.libraryPipeline=pipeline();modelView();chipView()};
 $('#libMode').onchange=()=>{$('#libWorkers').hidden=$('#libMode').value==='serial';chipView()};
 for(const s of document.querySelectorAll('[data-stage-workers]'))s.onchange=chipView;
 $('#libSavePreset').onclick=savePreset;
@@ -214,7 +230,7 @@ $('#libSelect').onchange=()=>{libraryInfo();results({notes:[],ms:{},images:[],te
 $('#libBuild').onclick=async()=>{
  fail();gate('libBuild','启动中');
  try{
-  job=(await post('library',{action:'build',name:$('#libName').value.trim(),dirs:[...picked],route:route(),image:$('#libImage').value,
+  job=(await post('library',{action:'build',pipeline:pipeline(),name:$('#libName').value.trim(),dirs:[...picked],route:route(),image:$('#libImage').value,
    reuse:$('#libReuse').checked,workers:workers()})).job;
   // A short build may already be over before the first poll.
   if(job.status==='running')jobView();else await reload(true);

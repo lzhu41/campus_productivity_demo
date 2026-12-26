@@ -549,18 +549,22 @@ class Handler(BaseHTTPRequestHandler):
         if srv.mode == "demo":
             raise InputError("演示模式没有资料库 / Not available in demo mode")
         route, image = data.get("route"), data.get("image")
-        extra = catalog.extra.get(image) if isinstance(image, str) else None
-        if not extra or extra["key"] not in library.IMAGE_KINDS:
-            raise InputError("请选择图像向量模型 / Select an image model")
+        extra = None
+        if "image" in keys:
+            extra = catalog.extra.get(image) if isinstance(image, str) else None
+            if not extra or extra["key"] not in library.IMAGE_KINDS:
+                raise InputError("请选择图像向量模型 / Select an image model")
         config, metadata = catalog.select(route, {})
-        metadata["image"] = extra["profile"]
+        if extra:
+            metadata["image"] = extra["profile"]
         ids = {key: image if key == "image" else services.resolve(key, route[key]) for key in keys}
         if any(ident not in services.items for ident in ids.values()):
             raise InputError("非模型服务 / Not a model endpoint")
         observed = asyncio.run(services.observe(tuple(ids.values())))
         online = {ident: inode for ident, (state, inode) in observed.items() if state == "online" and inode}
-        bound = dict(route, **{extra["key"]: image})
-        return services, config, metadata, ids, online, bound, extra["key"]
+        kind = extra["key"] if extra else None
+        bound = dict(route, **{kind: image}) if extra else dict(route)
+        return services, config, metadata, ids, online, bound, kind
 
     def library_action(self, data):
         srv = self.server
@@ -607,8 +611,11 @@ class Handler(BaseHTTPRequestHandler):
         transferred = False
         try:
             target = library.Library(srv.libraries, data.get("name"))
+            pipeline = data.get("pipeline", "light")
+            if pipeline not in library.PIPELINES:
+                raise InputError("无效流水线 / Unknown pipeline")
             services, config, metadata, ids, instances, bound, kind = self.library_services(
-                data, ("det", "rec", "doc", "image"))
+                data, library.PIPELINES[pipeline]["build"])
             offline = sorted({ident for ident in ids.values() if ident not in instances})
             if offline:
                 raise InputError("请先启动服务 / Start first: "+", ".join(offline))
@@ -619,7 +626,8 @@ class Handler(BaseHTTPRequestHandler):
             signature = {key: " · ".join(metadata[key][:2]) for key in ids}
             dirs, reuse = data["dirs"], data.get("reuse") is True
             # what a saved configuration holds, so the page can match it to measured times
-            used = dict(route=data["route"], image=data["image"], workers=workers)
+            used = dict(route=data["route"], image=data["image"] if kind else "", workers=workers,
+                        pipeline=pipeline)
             models = {key: " · ".join([*metadata[key][:2], metadata[key][-1]]) for key in ids}
             models["doc_model"] = metadata["doc"][:2]
             runs = srv.libraries.parent/"library-runs.jsonl"
@@ -636,7 +644,7 @@ class Handler(BaseHTTPRequestHandler):
 
                     return await target.build(files, skipped, dirs, signature, api, kind,
                                               progress, cancel, healthy, reuse, models, runs,
-                                              workers, used)
+                                              workers, used, pipeline)
                 return asyncio.run(office(srv.mode, config, operation))
 
             def finish():
@@ -645,7 +653,7 @@ class Handler(BaseHTTPRequestHandler):
                     srv.health = None
                 desk.slot.release()
 
-            srv.builder.start(target.name, work, finish,
+            srv.builder.start(target.name, work, finish, pipeline=pipeline,
                               mode="parallel" if workers else "serial", workers=workers)
             transferred = True
         finally:
@@ -654,34 +662,37 @@ class Handler(BaseHTTPRequestHandler):
         return self.respond(202, job=srv.builder.view())
 
     def library_search(self, data):
-        """Words search both indexes; a picture searches the picture index."""
+        """Words or a picture, searched the way the library's pipeline says."""
         srv = self.server
         target = library.Library(srv.libraries, data.get("name"))
         query, picture = data.get("query"), data.get("picture")
         if picture is None:
             if not isinstance(query, str) or not 0 < len(query.strip()) <= 200:
                 raise InputError("请输入 1–200 字 / Enter a query")
-            query, keys = query.strip(), ("query_embedding", "image")
-        else:
+            query = query.strip()
+        chunks, text_matrix, pictures, image_matrix = target.load()
+        manifest = target.manifest()
+        spec, built = library.PIPELINES[manifest.get("pipeline", "light")], manifest["signature"]
+        if picture is not None:
+            if not spec["picture"]:
+                raise InputError("该资料库没有图像索引，不支持以图搜图 / No picture index")
             try:
                 picture = library.query_picture(base64.b64decode(picture, validate=True))
             except (ValueError, TypeError):
                 raise InputError("图像无法解码 / Unreadable image") from None
-            keys = ("image",)
-        chunks, text_matrix, pictures, image_matrix = target.load()
+        keys = spec["words"] if picture is None else spec["picture"]
         services, config, metadata, ids, instances, bound, kind = self.library_services(data, keys)
-        built = target.manifest()["signature"]
         notes, usable = [], {}
         for key, ident in ids.items():
             role = "doc" if key == "query_embedding" else key
-            label = "文本" if role == "doc" else "图像"
+            label = dict(doc="文本检索", image="图像检索", rerank="重排")[role]
             if ident not in instances:
-                notes.append(f"{label}检索未执行，服务未启动 / Service offline: {ident}")
-            elif " · ".join(metadata[key][:2]) != built[role]:
-                notes.append(f"{label}索引由 {built[role]} 生成，当前模型不同 / Model differs, rebuild")
+                notes.append(f"{label}未执行，服务未启动 / Service offline: {ident}")
+            elif role in built and " · ".join(metadata[key][:2]) != built[role]:
+                notes.append(f"{label}的索引由 {built[role]} 生成，当前模型不同 / Model differs, rebuild")
             else:
                 usable[key] = ident
-        if not usable:
+        if not set(usable) - {"rerank"}:
             raise InputError("；".join(notes))
         for ident in usable.values():
             if ident in srv.catalog.native:
@@ -691,21 +702,33 @@ class Handler(BaseHTTPRequestHandler):
             services.bind(api, bound, {ident: instances[ident] for ident in usable.values()})
             found, ms = dict(text=[], images=[]), {}
             start = time.perf_counter()
+
+            def lap(name):
+                nonlocal start
+                ms[name], start = round((time.perf_counter()-start)*1000, 1), time.perf_counter()
+
             if "query_embedding" in usable:
                 vector = (await api.embed("query", [query]))[0]
-                found["text"] = library.nearest(chunks, text_matrix, vector, library.TOP_TEXT)
-                ms["text"] = round((time.perf_counter()-start)*1000, 1)
+                limit = library.RERANK_CANDIDATES if "rerank" in usable else library.TOP_TEXT
+                found["text"] = library.nearest(chunks, text_matrix, vector, limit)
+                lap("text")
+            if "rerank" in usable and found["text"]:
+                rows = found["text"]
+                ranked = await api.scored(query, [row["text"] for row in rows], len(rows))
+                found["text"] = [dict(rows[i], recall=rows[i]["score"],
+                                      score=rows[i]["score"] if score is None else round(float(score), 4))
+                                 for i, score in ranked[:library.TOP_TEXT]]
+                lap("rerank")
             if "image" in usable:
-                start = time.perf_counter()
                 reply = await api.native[kind].infer(*(([query], []) if picture is None else ([], [picture])))
                 vector = reply["text" if picture is None else "image"][0]
                 found["images"] = library.nearest(pictures, image_matrix, vector, library.TOP_IMAGES)
-                ms["image"] = round((time.perf_counter()-start)*1000, 1)
+                lap("image")
             return found, ms
 
         try:
             found, ms = asyncio.run(office(srv.mode, config, operation))
-        except (RuntimeError, OSError, KeyError, IndexError, TypeError) as exc:
+        except (RuntimeError, OSError, ValueError, KeyError, IndexError, TypeError) as exc:
             raise InputError("检索失败 / Search failed: "+type(exc).__name__) from exc
         return self.respond(200, notes=notes, ms=ms, **found)
 
