@@ -618,6 +618,9 @@ class Handler(BaseHTTPRequestHandler):
             pdf, chunking = data.get("pdf", "ocr"), data.get("chunking", "paragraph")
             if chunking not in library.CHUNK_MODES:
                 raise InputError("无效分块方式 / Unknown chunking")
+            size, overlap = data.get("size", library.CHUNK_SIZE), data.get("overlap", library.CHUNK_OVERLAP)
+            if not library.valid_cut(size, overlap):
+                raise InputError("每块 100–500 字，重叠 0 到每块的一半 / Invalid chunk size")
             if pdf not in library.PDF_MODES:
                 raise InputError("无效 PDF 处理方式 / Unknown PDF mode")
             services, config, metadata, ids, instances, bound, kind = self.library_services(
@@ -633,7 +636,7 @@ class Handler(BaseHTTPRequestHandler):
             dirs, reuse = data["dirs"], data.get("reuse") is True
             # what a saved configuration holds, so the page can match it to measured times
             used = dict(route=data["route"], image=data["image"] if kind else "", workers=workers,
-                        pipeline=pipeline, pdf=pdf, chunking=chunking)
+                        pipeline=pipeline, pdf=pdf, chunking=chunking, size=size, overlap=overlap)
             models = {key: " · ".join([*metadata[key][:2], metadata[key][-1]]) for key in ids}
             models["doc_model"] = metadata["doc"][:2]
             runs = srv.libraries.parent/"library-runs.jsonl"
@@ -653,7 +656,8 @@ class Handler(BaseHTTPRequestHandler):
 
                     return await target.build(files, skipped, dirs, signature, api, kind,
                                               progress, cancel, healthy, reuse, models, runs,
-                                              workers, used, pipeline, measure, pdf, chunking)
+                                              workers, used, pipeline, measure, pdf, chunking,
+                                              size, overlap)
                 return asyncio.run(office(srv.mode, config, operation))
 
             def finish():
@@ -663,7 +667,8 @@ class Handler(BaseHTTPRequestHandler):
                 desk.slot.release()
 
             srv.builder.start(target.name, work, finish, pipeline=pipeline,
-                              mode="parallel" if workers else "serial", workers=workers, pdf=pdf, chunking=chunking)
+                              mode="parallel" if workers else "serial", workers=workers, pdf=pdf, chunking=chunking,
+                              size=size, overlap=overlap)
             transferred = True
         finally:
             if not transferred:

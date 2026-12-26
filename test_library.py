@@ -374,6 +374,17 @@ class Chunking(unittest.TestCase):
                          f"标题\n{long}\n\n结尾很长的一段话超过剩余空间")
 
 
+class Cut(unittest.TestCase):
+    def test_size_and_overlap_are_chosen_within_the_model_limit(self):
+        from campus import split_text
+        text = "".join(chr(0x4e00+i) for i in range(250))
+        parts = [row["text"] for row in split_text(text, "a", "library", "2026-01-01", 100, 20)]
+        self.assertEqual([len(p) for p in parts], [100, 100, 90])
+        self.assertEqual(parts[0][-20:], parts[1][:20])
+        self.assertEqual([library.valid_cut(*cut) for cut in ((400, 40), (500, 0), (501, 40), (100, 51), (400, "40"))],
+                         [True, True, False, False, False])
+
+
 class Routes(unittest.TestCase):
     def test_get_and_post(self):
         import web

@@ -45,7 +45,13 @@ PIPELINES = {
 # stage and the unit its count is in; ocr contains det and rec
 PDF_MODES = ("text", "ocr")
 CHUNK_MODES = ("paragraph", "merge")
-CHUNK_CHARS = 400  # what split_text cuts at
+CHUNK_SIZE, CHUNK_OVERLAP = 400, 40  # characters
+# bge-large-zh takes 512 tokens and a Chinese character is about one
+SIZES = range(100, 501)
+
+
+def valid_cut(size, overlap):
+    return type(size) is int and type(overlap) is int and size in SIZES and 0 <= overlap <= size//2
 STAGES = (("warmup", "次"), ("parse", "文件"), ("pdftext", "页"), ("render", "页"), ("figures", "页"), ("ocr", "张图"), ("det", "次"), ("rec", "行"),
           ("chunk", "块"), ("doc", "块"), ("image", "张"), ("save", "文件"))
 
@@ -80,12 +86,12 @@ def lamp(progress, lock, key):
             entry[1] = time.monotonic()
 
 
-def merge_short(text):
+def merge_short(text, size=CHUNK_SIZE):
     """Join neighbouring paragraphs while they fit one chunk: page layouts put a blank line
     between table cells and labels, which would otherwise each become a chunk of its own."""
     blocks = []
     for paragraph in re.split(r"\n\s*\n", text.strip()):
-        if blocks and len(blocks[-1])+1+len(paragraph) <= CHUNK_CHARS:
+        if blocks and len(blocks[-1])+1+len(paragraph) <= size:
             blocks[-1] += "\n"+paragraph
         else:
             blocks.append(paragraph)
@@ -386,7 +392,8 @@ class Library:
 
     async def build(self, files, skipped, dirs, signature, api, image_kind, progress, cancel, healthy,
                     reuse=False, models=None, runs=None, workers=None, config=None, pipeline="light",
-                    measure=None, pdf="text", chunking="paragraph"):
+                    measure=None, pdf="text", chunking="paragraph",
+                    size=CHUNK_SIZE, overlap=CHUNK_OVERLAP):
         """signature names the models; a change redoes every file. progress is a shared dict.
 
         Without workers the files go through the chain one at a time. With workers =
@@ -478,9 +485,9 @@ class Library:
                     pages = {}
                     for page, text in texts:
                         pages.setdefault(page, []).append(text)
-                    texts = [(page, merge_short("\n\n".join(parts))) for page, parts in pages.items()]
+                    texts = [(page, merge_short("\n\n".join(parts), size)) for page, parts in pages.items()]
                 for page, text in texts:
-                    for row in split_text(text, shown, "library", today):
+                    for row in split_text(text, shown, "library", today, size, overlap):
                         chunks.append(dict(page=page, chunk=len(chunks)+1, text=row["text"]))
             if len(chunks) > MAX_CHUNKS:
                 warnings.append(f"仅保留前 {MAX_CHUNKS:,} 块 / Chunk limit")
@@ -557,7 +564,8 @@ class Library:
                     info = path.stat()
                     # the way PDFs were read is part of what a cached file is
                     key = [info.st_size, info.st_mtime_ns, *(["ocr"] if pdf == "ocr" else []),
-                           *(["merge"] if chunking == "merge" else [])]
+                           *(["merge"] if chunking == "merge" else []),
+                           *([size, overlap] if (size, overlap) != (CHUNK_SIZE, CHUNK_OVERLAP) else [])]
                     entry = self.cached(ident, key, signature) if reuse else None
                     if entry:
                         progress["reused"] += 1
@@ -598,7 +606,8 @@ class Library:
                     raise broken[0]
                 status = "done" if progress["done"] == len(files) else "stopped"
             done = dict(sorted(done.items(), key=lambda item: item[1]))
-            manifest = dict(name=self.name, pipeline=pipeline, pdf=pdf, chunking=chunking, dirs=dirs, signature=signature, files=done,
+            manifest = dict(name=self.name, pipeline=pipeline, pdf=pdf, chunking=chunking, size=size, overlap=overlap,
+                            dirs=dirs, signature=signature, files=done,
                             total=len(files),
                             chunks=progress["chunks"], images=progress["images"], failed=failed[:200],
                             skipped_count=len(skipped), complete=status == "done",
@@ -620,7 +629,7 @@ class Library:
                               skipped=len(skipped), reused=progress["reused"], chunks=progress["chunks"],
                               images=progress["images"], seconds=round(time.monotonic()-started, 3),
                               errors=list(progress.get("error_log", [])), kinds=progress["kinds"],
-                              pipeline=pipeline, pdf=pdf, chunking=chunking, mode="parallel" if workers else "serial",
+                              pipeline=pipeline, pdf=pdf, chunking=chunking, size=size, overlap=overlap, mode="parallel" if workers else "serial",
                               workers=workers, config=config,
                               models={k: v for k, v in (models or {}).items() if k != "doc_model"},
                               stages=table())
@@ -750,7 +759,8 @@ def libraries(base):
             rows.append(dict({k: manifest[k] for k in ("name", "dirs", "total", "chunks", "images",
                                                        "complete", "updated", "failed", "signature")},
                              files=len(manifest["files"]), pipeline=manifest.get("pipeline", "light"),
-                             pdf=manifest.get("pdf", "text"), chunking=manifest.get("chunking", "paragraph")))
+                             pdf=manifest.get("pdf", "text"), chunking=manifest.get("chunking", "paragraph"),
+                             size=manifest.get("size", CHUNK_SIZE), overlap=manifest.get("overlap", CHUNK_OVERLAP)))
     return rows
 
 
@@ -801,9 +811,10 @@ def save_preset(path, name, config, rename=None):
     if config is not None:
         route = config.get("route") if isinstance(config, dict) else None
         workers = config.get("workers") if isinstance(config, dict) else None
-        if (not isinstance(route, dict) or set(config)-{"pdf", "chunking"} != {"route", "image", "workers", "pipeline"}
+        if (not isinstance(route, dict) or set(config)-{"pdf", "chunking", "size", "overlap"} != {"route", "image", "workers", "pipeline"}
                 or config.get("pdf", "text") not in PDF_MODES
                 or config.get("chunking", "paragraph") not in CHUNK_MODES
+                or not valid_cut(config.get("size", CHUNK_SIZE), config.get("overlap", CHUNK_OVERLAP))
                 or config["pipeline"] not in PIPELINES or len(route) > 20
                 or not all(isinstance(v, str) and len(v) <= 100 for v in [*route, *route.values(), config["image"]])
                 or workers is not None and not valid_workers(workers)):

@@ -9,6 +9,9 @@ const pdfMode=()=>$('#libPdf').value;
 const pdfName=r=>r.pdf==='ocr'?'全部 OCR':'优先文字层';
 const chunking=()=>$('#libChunk').value;
 const chunkName=r=>r.chunking==='merge'?'合并短段落':'不合并';
+const sizeOf=r=>[r.size??400,r.overlap??40];
+const cutName=r=>sizeOf(r).join(' / ');
+const cut=()=>({size:+$('#libSize').value,overlap:+$('#libOverlap').value});
 const types={text:'文本',pdf:'PDF',image:'图片',other:'不支持'};
 const stageNames={warmup:'预热（不计入吞吐）/ Warm-up',parse:'文件解析 / Parse',pdftext:'文字层抽取 / pdftotext',render:'页面渲染 / pdftoppm',figures:'插图提取 / pdfimages',ocr:'图文识别合计 / OCR total',det:'↳ 文字检测 / Detection',rec:'↳ 文字识别 / Recognition',
  chunk:'分块 / Chunk',doc:'文本向量 / Doc embedding',image:'图像向量 / Image embedding',save:'写索引与清单 / Index & manifest'};
@@ -61,8 +64,9 @@ function pipelineView(picture){
 // 02 lists what the build will really do: which of the PDF tools run depends on 03's choices.
  buildState.pdf=running?job.pdf||'text':pdfMode();
  buildState.chunk=running?job.chunking||'paragraph':chunking();
+ buildState.cut=running?sizeOf(job):[cut().size,cut().overlap];
  buildState.image=light?picture||null:undefined;
- const signature=JSON.stringify([buildState.chunk,buildState.pdf,light,picture?.id,picture?.state]);
+ const signature=JSON.stringify([buildState.cut,buildState.chunk,buildState.pdf,light,picture?.id,picture?.state]);
  if(signature!==shown02){
   shown02=signature;
   const build=current&&(current.kind==='build'||offline.includes(current.options.role));
@@ -120,13 +124,13 @@ function jobView(){
 const active=r=>r.busy_ms??r.ms;
 const rate=(stages,key)=>{const row=stages.find(r=>r.key===key);return row&&active(row)?num(row.count*1000/active(row)):'—'};
 const modeName=r=>r.mode==='parallel'?`并行（OCR ${r.workers.ocr} · 文本 ${r.workers.doc}${r.pipeline==='text'?'':` · 图像 ${r.workers.image}`}）`:'串行';
-const pipelineName=r=>pipelineNames[r.pipeline||'light']+(r.pdf==='ocr'?' · PDF 全部 OCR':'')+(r.chunking==='merge'?' · 合并短段落':'');
+const pipelineName=r=>pipelineNames[r.pipeline||'light']+(r.pdf==='ocr'?' · PDF 全部 OCR':'')+(r.chunking==='merge'?' · 合并短段落':'')+(cutName(r)==='400 / 40'?'':` · ${cutName(r)} 字`);
 const workers=()=>$('#libMode').value==='serial'?null:Object.fromEntries([...document.querySelectorAll('[data-stage-workers]')].map(s=>[s.dataset.stageWorkers,+s.value]));
 // Stage times of the running build, else of the latest recorded one.
 function perfView(){
  const last=data?.runs[0],live=job.status==='running';
  const warm=(job.stages||[]).find(r=>r.key==='warmup')?.ms||0;
- const run=live?{name:job.name,stages:job.stages||[],pipeline:job.pipeline,pdf:job.pdf,chunking:job.chunking,mode:job.mode,workers:job.workers,seconds:Math.max(0,(job.elapsed_s||0)-warm/1000),models:last?.name===job.name?last.models:{}}:last;
+ const run=live?{name:job.name,stages:job.stages||[],pipeline:job.pipeline,pdf:job.pdf,chunking:job.chunking,size:job.size,overlap:job.overlap,mode:job.mode,workers:job.workers,seconds:Math.max(0,(job.elapsed_s||0)-warm/1000),models:last?.name===job.name?last.models:{}}:last;
  $('#libPerfBox').hidden=!run?.stages.length;
  if(run?.stages.length)reportView(live?{...run,kinds:job.kinds}:run);
  if(!run?.stages.length)return;
@@ -138,7 +142,7 @@ function perfView(){
  $('#libPerf').replaceChildren(...rows.map(r=>{
   const line=el('tr',''),timed=r.key!=='warmup';
   for(const cell of [r.key==='other'?'其他（缩略图、缓存读写等）/ Other':stageNames[r.key],run.models?.[stageModel[r.key]]||(r.key==='ocr'&&run.pdf==='ocr'?'PDF 每页渲染后整页识别，不读文字层'
-    :r.key==='chunk'&&run.chunking==='merge'?'同页短段落合并到 ≤400 字 · CPU（不用模型）':stageTool[r.key])||'',
+    :r.key==='chunk'?`${run.chunking==='merge'?'合并同页短段落，':''}按字符切分 ≤${sizeOf(run)[0]} 字，重叠 ${sizeOf(run)[1]} 字 · CPU（不用模型）`:stageTool[r.key])||'',
     r.count==null?'':`${count(r.count)} ${r.unit}`,num(r.ms/1000),num(active(r)/1000),r.count?num(r.ms/r.count):'',
     r.count&&active(r)&&timed?num(r.count*1000/active(r)):'',total&&timed?`${num(active(r)*100/total)}%`:''])line.append(el('td',cell));
   return line;
@@ -189,7 +193,7 @@ function compareView(){
  };
  const short=(r,k)=>r.models?.[k]||null;
  group('配置');
- add('流水线',r=>pipelineNames[r.pipeline||'light']);add('PDF 处理',pdfName);add('分块',chunkName);add('执行方式',modeName);
+ add('流水线',r=>pipelineNames[r.pipeline||'light']);add('PDF 处理',pdfName);add('分块',chunkName);add('每块 / 重叠字数',cutName);add('执行方式',modeName);
  for(const [k,name] of [['det','文字检测模型'],['rec','文字识别模型'],['doc','文本向量模型'],['image','图像向量模型']])add(name,r=>short(r,k));
  add('目录',r=>r.dirs.map(d=>d.split('/').pop()).join('、'));
  group('整体');
@@ -228,12 +232,12 @@ function runsView(){
 }
 function csv(){
  const keys=Object.keys(stageNames),quote=v=>`"${String(v??'').replaceAll('"','""')}"`;
- const head=['time','name','pipeline','pdf','chunking','mode','ocr_workers','doc_workers','image_workers','status','dirs','files','failed','skipped','reused','chunks','images','seconds',
+ const head=['time','name','pipeline','pdf','chunking','chunk_size','chunk_overlap','mode','ocr_workers','doc_workers','image_workers','status','dirs','files','failed','skipped','reused','chunks','images','seconds',
   'det_model','rec_model','doc_model','image_model',...keys.flatMap(k=>[`${k}_count`,`${k}_ms`,`${k}_busy_ms`])];
  const fields=['files','pages','page_ocr','ocr_images','chunks','images','parse_ms','pdftext_ms','render_ms','figures_ms','ocr_ms','doc_ms','image_ms','total_ms'];
  const kinds=['pdf','image','text'],measures=[...new Set(data.runs.flatMap(r=>(r.resources||[]).map(x=>x.name)))];
  head.push(...kinds.flatMap(k=>fields.map(f=>`${k}_${f}`)),...measures.flatMap(m=>[`${m} idle`,`${m} mean`,`${m} peak`]));
- const lines=data.runs.map(r=>[new Date(r.ts).toISOString(),r.name,r.pipeline||'light',r.pdf||'text',r.chunking||'paragraph',r.mode||'serial',r.workers?.ocr,r.workers?.doc,r.workers?.image,r.status,r.dirs.join(' '),r.files,r.failed,r.skipped,r.reused,
+ const lines=data.runs.map(r=>[new Date(r.ts).toISOString(),r.name,r.pipeline||'light',r.pdf||'text',r.chunking||'paragraph',...sizeOf(r),r.mode||'serial',r.workers?.ocr,r.workers?.doc,r.workers?.image,r.status,r.dirs.join(' '),r.files,r.failed,r.skipped,r.reused,
   r.chunks,r.images,r.seconds,r.models.det,r.models.rec,r.models.doc,r.models.image,
   ...keys.flatMap(k=>{const s=r.stages.find(x=>x.key===k);return [s?.count,s?.ms,s&&active(s)]}),
   ...kinds.flatMap(k=>fields.map(f=>r.kinds?.[k]?.[f])),
@@ -243,11 +247,11 @@ function csv(){
  a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
 }
 // A configuration is what decides how a build runs: models, devices and concurrency.
-const currentConfig=()=>({route:route(),image:pipeline()==='light'?$('#libImage').value:'',workers:workers(),pipeline:pipeline(),pdf:pdfMode(),chunking:chunking()});
+const currentConfig=()=>({route:route(),image:pipeline()==='light'?$('#libImage').value:'',workers:workers(),pipeline:pipeline(),pdf:pdfMode(),chunking:chunking(),...cut()});
 const configKey=c=>{
  const light=(c.pipeline||'light')==='light';
  return JSON.stringify([light,c.route.det,c.route.rec,c.route.doc,light&&c.image,
-  c.workers&&[c.workers.ocr,c.workers.doc,light&&c.workers.image],c.pdf||'text',c.chunking||'paragraph']);
+  c.workers&&[c.workers.ocr,c.workers.doc,light&&c.workers.image],c.pdf||'text',c.chunking||'paragraph',...sizeOf(c)]);
 };
 function chipView(){
  if(!data||!info)return;
@@ -276,6 +280,7 @@ function applyPreset(p){
  if(p.image)localStorage.libraryImage=p.image;
  $('#libPdf').value=localStorage.libraryPdf=p.pdf||'text';
  $('#libChunk').value=localStorage.libraryChunk=p.chunking||'paragraph';
+ [$('#libSize').value,$('#libOverlap').value]=sizeOf(p);localStorage.libraryCut=JSON.stringify(sizeOf(p));
  models='';
  $('#libMode').value=p.workers?'parallel':'serial';$('#libWorkers').hidden=!p.workers;
  if(p.workers)for(const s of document.querySelectorAll('[data-stage-workers]'))s.value=p.workers[s.dataset.stageWorkers];
@@ -289,7 +294,7 @@ function savePreset(){
  const config=currentConfig(),w=config.workers;
  const used=buildRoles.map(k=>endpointFor(k,draftRoute[k])).concat(imageServices().find(s=>s.id===config.image));
  const how=w?`并行 ${w.ocr}/${w.doc}${config.pipeline==='light'?`/${w.image}`:''}`:'串行';
- const name=prompt('配置名称',`${pipelineNames[config.pipeline]}${config.pdf==='ocr'?' · PDF 全部 OCR':''}${config.chunking==='merge'?' · 合并短段落':''} · ${how} · ${[...new Set(used.map(s=>s?.device).filter(Boolean))].join('+')}`);
+ const name=prompt('配置名称',`${pipelineNames[config.pipeline]}${config.pdf==='ocr'?' · PDF 全部 OCR':''}${config.chunking==='merge'?' · 合并短段落':''}${cutName(config)==='400 / 40'?'':` · ${cutName(config)} 字`} · ${how} · ${[...new Set(used.map(s=>s?.device).filter(Boolean))].join('+')}`);
  if(name?.trim())storePreset(name.trim(),config);
 }
 // The online chain offers each library as an index.
@@ -340,6 +345,8 @@ async function search(extra){
 $('#libPipeline').value=localStorage.libraryPipeline==='text'?'text':'light';
 $('#libPdf').value=localStorage.libraryPdf==='text'?'text':'ocr';
 $('#libChunk').value=localStorage.libraryChunk==='merge'?'merge':'paragraph';
+try{[$('#libSize').value,$('#libOverlap').value]=JSON.parse(localStorage.libraryCut)}catch{}
+$('#libSize').onchange=$('#libOverlap').onchange=()=>{localStorage.libraryCut=JSON.stringify([cut().size,cut().overlap]);modelView();chipView()};
 $('#libChunk').onchange=()=>{localStorage.libraryChunk=chunking();modelView();chipView()};
 $('#libPdf').onchange=()=>{localStorage.libraryPdf=pdfMode();modelView();chipView()};
 $('#libPipeline').onchange=()=>{localStorage.libraryPipeline=pipeline();modelView();chipView()};
@@ -353,7 +360,7 @@ $('#libSelect').onchange=()=>{libraryInfo();results({notes:[],ms:{},images:[],te
 $('#libBuild').onclick=async()=>{
  fail();gate('libBuild','启动中');
  try{
-  job=(await post('library',{action:'build',pipeline:pipeline(),pdf:pdfMode(),chunking:chunking(),name:$('#libName').value.trim(),dirs:[...picked],route:route(),image:$('#libImage').value,
+  job=(await post('library',{action:'build',pipeline:pipeline(),pdf:pdfMode(),chunking:chunking(),...cut(),name:$('#libName').value.trim(),dirs:[...picked],route:route(),image:$('#libImage').value,
    reuse:$('#libReuse').checked,workers:workers()})).job;
   // A short build may already be over before the first poll.
   if(job.status==='running'){jobView();poll()}else await reload(true);

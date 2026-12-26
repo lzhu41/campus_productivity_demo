@@ -28,15 +28,15 @@ def chunks(root):
         yield from split_text(path.read_text("utf-8-sig"), source.as_posix(), category, str(day))
 
 
-def split_text(text, source, category, day):
+def split_text(text, source, category, day, size=400, overlap=40):
     number = 0
     for paragraph in re.split(r"\n\s*\n", text.strip()):
         while paragraph:
             number += 1
-            yield dict(source=source, category=category, date=day, chunk=number, text=paragraph[:400])
-            if len(paragraph) <= 400:
+            yield dict(source=source, category=category, date=day, chunk=number, text=paragraph[:size])
+            if len(paragraph) <= size:
                 break
-            paragraph = paragraph[360:]
+            paragraph = paragraph[size-overlap:]
 
 
 def matrix(rows):

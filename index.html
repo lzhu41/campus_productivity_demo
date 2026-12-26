@@ -289,7 +289,9 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <label>流水线 <select id="libPipeline"><option value="text">文本型 · OCR + 文本向量 + 重排</option><option value="light" selected>轻量多模态 · 文本向量 + SigLIP2 图像向量</option></select></label>
 <label title="用于比较两种读法：直接读 PDF 文字层，或把每页渲染成图做 OCR">PDF 处理 <select id="libPdf"><option value="ocr" selected>全部页面做 OCR（pdftoppm 渲染 + PP-OCRv5）</option><option value="text">读文字层（pdftotext），扫描页和插图做 OCR</option></select></label>
 <small id="libPdfNote"></small>
-<label>分块 <select id="libChunk"><option value="paragraph" selected>按空行分段，不合并</option><option value="merge">同页短段落合并到 400 字</option></select></label>
+<label>分块 <select id="libChunk"><option value="paragraph" selected>按空行分段，不合并</option><option value="merge">同页短段落合并到一块</option></select></label>
+<div class="toolbar"><label>每块最多 <input id="libSize" type="number" min="100" max="500" step="10" value="400"> 字</label><label>相邻重叠 <input id="libOverlap" type="number" min="0" max="250" step="10" value="40"> 字</label></div>
+<small>按字符计。文本向量模型上限 512 token，约一个汉字一个 token，所以每块最多 500 字；超过每块字数的段落才会切开并重叠。</small>
 <div id="libFolders"></div>
 <div id="libHistory" class="lib-note" hidden>02 现在显示的是一条历史任务的配置；这里按当前编排草稿执行。<button id="libDraft" type="button">02 返回当前草稿</button></div>
 <div class="lib-models" id="libModels"></div>
