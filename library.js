@@ -114,7 +114,7 @@ function pipelineView(picture){
 function gates(online,fits){
  const running=job.status==='running';
  gate('libClear',running?'正在建库':!data?.libraries.length?'没有资料库':'');
- gate('libBuild',running?'正在建库 / Building':!picked.size?'请勾选目录 / Pick a folder':!fits?'分块参数超出范围 / Fix the chunk size':!online?'请先在模型服务中启动未启动的模型 / Start the models first':'');
+ gate('libBuild',running?'正在建库 / Building':!picked.size?'请勾选目录 / Pick a folder':!fits?'分块参数超出范围 / Fix the chunk size':!online?'请先在模型编排中启动未启动的模型 / Start the models first':'');
  $('#libCancel').hidden=!running;
  const none=!$('#libSelect').value,found=data?.libraries.find(l=>l.name===$('#libSelect').value);
  gate('libSearch',none?'请先建库 / Build a library first':'');

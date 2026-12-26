@@ -278,7 +278,6 @@ function indexes(items,preferred){
 }
 const serviceStates={online:'在线',stopped:'已停止',fault:'故障',loading:'加载中'};
 const selectedService=()=>services.find(s=>s.id===endpointId);
-const deviceColumns=['CPU','UHD770','B70'];
 const groupName=s=>s.roles.includes('doc')?'向量编码 Embedding':labels[s.roles[0]==='plan'?'answer':s.roles[0]].replace('↳ ','');
 const actionOf=s=>s.state==='stopped'?'start':'stop';
 function actionBlock(s){
@@ -465,101 +464,193 @@ function testDocView(role){
    '这是小输入的功能短测，不评精度，不能当作正式基准。']),
   all);
 }
-// Toggle filters above the table. Choices within a row widen it, rows narrow each other.
-const facets={kind:['类型',s=>groupName(s).split(' ')[0]],
- engine:['引擎',s=>s.framework.replace('OpenVINO ','').split(' ')[0]],
- precision:['精度',s=>s.precision.split(' ')[0]]};
-const chosen=Object.fromEntries(Object.keys(facets).map(k=>[k,new Set()]));
-const filtered=s=>Object.entries(facets).every(([key,[,of]])=>!chosen[key].size||chosen[key].has(of(s)));
-function filterView(){
- const root=$('#filters'),options=Object.fromEntries(Object.entries(facets).map(([key,[,of]])=>[key,[...new Set(services.map(of))]]));
- // A choice that no longer exists must not hide everything.
- for(const [key,set] of Object.entries(chosen))for(const value of set)if(services.length&&!options[key].includes(value))set.delete(value);
- const signature=JSON.stringify(options);
- if(root.dataset.options!==signature){
-  root.dataset.options=signature;
-  root.replaceChildren(...Object.entries(facets).map(([key,[title]])=>{
-   const group=el('div');group.append(el('small',title));
-   for(const value of options[key]){
-    const b=el('button',value);b.dataset.facet=key;b.dataset.value=value;
-    b.onclick=()=>{chosen[key].delete(value)||chosen[key].add(value);serviceView()};
-    group.append(b);
+// The orchestrator: one block per device and one row per listed model. The list and the named
+// combinations are kept by the platform, so every viewer sees the same ones.
+let board={list:[],active:null,combos:[]};
+const kept=new Set(),failures=new Map(),blockNodes=new Map();
+let startingCombo='';
+const isRunning=s=>s.state!=='stopped';
+function members(){
+ const ids=new Set(board.list);
+ // Without a combination loaded, whatever runs belongs to the list.
+ if(!board.active)for(const s of services)if(isRunning(s)||kept.has(s.id))ids.add(s.id);
+ return ids;
+}
+async function loadBoard(){
+ try{
+  const r=await fetch('/board',{cache:'no-store',signal:AbortSignal.timeout(9000)});if(!r.ok)throw Error();
+  board=await r.json();
+ }catch{}
+}
+async function changeBoard(data){
+ try{board=await post('board',data)}catch(e){error(e);return false}
+ if(data.action==='load'){kept.clear();failures.clear();if(!board.list.includes(endpointId))endpointId=board.list[0]}
+ serviceView();return true;
+}
+function saveCombo(){
+ const ids=[...members()].filter(id=>services.some(s=>s.id===id));
+ if(!ids.length)return error(Error('清单是空的，先添加模型 / Add a model first'));
+ const name=window.prompt('组合名称 / Name');
+ if(!name?.trim())return;
+ if(board.combos.some(c=>c.name===name.trim())&&!confirm(`覆盖组合“${name.trim()}”？`))return;
+ changeBoard({action:'save',name:name.trim(),ids});
+}
+// Starts what the list holds and is not running, one at a time; nothing is ever stopped here.
+async function startCombo(){
+ const listed=members();
+ // The large model goes last: while it loads, the card takes no other model.
+ const wanted=services.filter(s=>listed.has(s.id)&&s.state==='stopped')
+  .sort((a,b)=>a.roles.includes('plan')-b.roles.includes('plan'));
+ failures.clear();let done=0;
+ busy(true);$('#stop').disabled=true;
+ try{
+  for(const s of wanted){
+   startingCombo=`启动中 ${++done} / ${wanted.length} · ${s.model.replace('BAAI/','')}`;serviceView();
+   if(!s.managed){failures.set(s.id,s.reason||'不可启停 / Not managed');continue}
+   for(let attempt=0;;attempt++){
+    try{await post('service',{id:s.id,action:'start',confirm:true});break}
+    catch(e){
+     // another action holds the platform: wait for it rather than skip the model
+     if(attempt<60&&e.message.includes('Server busy')){await new Promise(go=>setTimeout(go,5000));continue}
+     failures.set(s.id,e.message);break;
+    }
    }
-   return group;
-  }));
-  const clear=el('button','清除筛选 / Clear','clear');
-  clear.onclick=()=>{Object.values(chosen).forEach(set=>set.clear());serviceView()};
-  root.append(clear);
+   await refreshServices();
+  }
+ }finally{
+  startingCombo='';busy(false);await refreshServices();
  }
- for(const b of root.querySelectorAll('[data-facet]'))b.setAttribute('aria-pressed',chosen[b.dataset.facet].has(b.dataset.value));
- root.querySelector('.clear').hidden=!Object.values(chosen).some(set=>set.size);
+}
+function boardView(){
+ const root=$('#boards'),combo=board.combos.find(c=>c.name===board.active),listed=members();
+ const modified=!!combo&&(combo.ids.length!==board.list.length||combo.ids.some(id=>!board.list.includes(id)));
+ const waiting=services.filter(s=>listed.has(s.id)&&s.state==='stopped').length;
+ const signature=JSON.stringify([board.combos.map(c=>c.name),board.active,modified,waiting,startingCombo,working,fresh]);
+ if(root.dataset.state===signature)return;
+ root.dataset.state=signature;
+ const button=(label,cls,run,off=false)=>{const b=el('button',label,cls);b.type='button';b.onclick=run;b.disabled=off;return b};
+ const chips=el('div','','combos'),acts=el('div','','comboActs');
+ chips.append(el('small','组合 / Sets'),...board.combos.map(c=>{
+  const b=button(c.name+(c.name===board.active&&modified?' · 已修改':''),'combo',()=>changeBoard({action:'load',name:c.name}),!!startingCombo);
+  b.setAttribute('aria-pressed',c.name===board.active);b.title='载入清单，不启停任何模型 / Load the list only';return b;
+ }),button('＋ 保存当前组合 / Save','add',saveCombo,!!startingCombo));
+ acts.append(button(`启动本组合 / Start${waiting?` (${waiting})`:''}`,'primary',startCombo,!fresh||working||!!startingCombo||!waiting));
+ if(combo){
+  if(modified)acts.append(button('更新本组合 / Update','',()=>changeBoard({action:'save',name:combo.name,ids:[...listed]}),!listed.size));
+  acts.append(button('重命名 / Rename','',()=>{
+   const to=window.prompt('新名称 / New name',combo.name);
+   if(to?.trim())changeBoard({action:'rename',name:combo.name,to:to.trim()});
+  }),button('删除 / Delete','',()=>{
+   if(confirm(`删除组合“${combo.name}”？正在运行的模型不受影响。`))changeBoard({action:'delete',name:combo.name});
+  }));
+ }
+ if(startingCombo)acts.append(el('small',startingCombo));
+ root.replaceChildren(chips,acts);
+}
+// Put the children in this order without rebuilding the ones already there, so an open list stays open.
+function arrange(parent,nodes){
+ const keep=new Set(nodes);
+ for(const child of [...parent.children])if(!keep.has(child))child.remove();
+ nodes.forEach((node,i)=>{if(parent.children[i]!==node)parent.insertBefore(node,parent.children[i]||null)});
+}
+const shortModel=s=>s.model.replace('BAAI/','');
+const shortPrecision=s=>s.precision.replace(' mixed IR','');
+const shortEngine=s=>s.framework.replace('OpenVINO ','').replace(/\.0$/,'');
+function modelRow(key){
+ if(serviceRows.has(key))return serviceRows.get(key);
+ const row=el('div','','svcRow'),name=el('div','','svcModel'),pick=el('button','','svcPick'),act=el('button','','svcAct');
+ name.append(el('span',''),el('small',''));
+ pick.type=act.type='button';
+ const tools=el('div','','svcTools'),add=el('button','＋','svcKeep'),remove=el('button','×','svcRemove');
+ add.type=remove.type='button';add.title='加入本组合 / Add to the set';remove.title='从清单移除 / Remove';
+ tools.append(add,remove);
+ row.append(name,el('div','','svcPrecision'),el('div','','svcEngine'),el('div','','svcParams'),el('div','','svcWeight'),
+  el('div','','svcMem'),pick,act,tools,el('div','','svcNote'));
+ const select=()=>{endpointId=pick.dataset.endpoint;serviceView()};
+ pick.onclick=select;
+ row.onclick=e=>{if(!e.target.closest('button'))select()};
+ act.onclick=()=>{select();serviceAction(act.dataset.action)};
+ add.onclick=()=>changeBoard({action:'add',id:pick.dataset.endpoint});
+ remove.onclick=()=>{
+  const id=pick.dataset.endpoint;kept.delete(id);failures.delete(id);
+  changeBoard({action:'remove',id});
+ };
+ serviceRows.set(key,row);return row;
+}
+function fillRow(row,s){
+ const [name,precision,engine,params,weight,held,pick,act,tools,note]=row.children,blocked=actionBlock(s);
+ const outside=!!board.active&&!board.list.includes(s.id);
+ text(name.firstChild,shortModel(s));
+ text(name.lastChild,groupName(s).split(' ')[0]+(outside?' · 组合外':''));
+ name.style.setProperty('--model',modelColor(s.model));
+ row.dataset.run=s.state;row.toggleAttribute('data-selected',s.id===endpointId);
+ text(precision,shortPrecision(s));text(engine,shortEngine(s));text(params,paramText(s));text(weight,weightText(s));
+ text(held,[memoryText(s),allocation(s)].filter(Boolean).join(' · '));
+ pick.dataset.endpoint=s.id;pick.dataset.state=s.state;
+ pick.setAttribute('aria-pressed',s.id===endpointId);
+ pick.setAttribute('aria-label',`${s.model} ${s.device} ${serviceStates[s.state]}`);
+ text(pick,`${serviceStates[s.state]}${s.busy?' · 占用':''}`);
+ act.dataset.action=actionOf(s);
+ act.style.visibility=s.managed?'':'hidden';
+ act.disabled=!!blocked;act.title=blocked;
+ text(act,actionOf(s)==='start'?'启动':'停止');
+ tools.children[0].hidden=!outside;
+ tools.children[1].hidden=isRunning(s);
+ const why=s.state==='stopped'?failures.get(s.id)||'':'';
+ text(note,why);note.hidden=!why;
+}
+function deployedView(){
+ const root=$('#serviceList'),listed=members(),placed=new Set();
+ for(const s of services)if(isRunning(s))kept.add(s.id);
+ const shown=services.filter(s=>listed.has(s.id)||isRunning(s)||kept.has(s.id));
+ const blocks=hardwareBlocks(shown);
+ for(const block of blocks)for(const s of block.models)placed.add(s.id);
+ const other=shown.filter(s=>!placed.has(s.id));
+ if(other.length)blocks.push({tag:'其他',name:'Other',devices:[],models:other});
+ arrange(root,blocks.map(block=>{
+  const key=block.tag+'|'+block.name;
+  if(!blockNodes.has(key)){
+   const box=el('div','','hw'),head=el('header'),select=el('select','','svcAdd'),rows=el('div','','rows');
+   select.setAttribute('aria-label',`在 ${block.tag} 添加模型 / Add a model`);
+   select.onchange=()=>{
+    const id=select.value;select.value='';
+    if(id){endpointId=id;changeBoard({action:'add',id})}
+   };
+   head.append(el('b',block.tag),el('span',block.name),el('small',''),select);
+   box.append(head,rows,el('div','','idle'));
+   blockNodes.set(key,box);
+  }
+  const box=blockNodes.get(key),[head,rows,idle]=box.children,[,,counts,select]=head.children;
+  box.toggleAttribute('data-remote',!!block.remote);
+  text(counts,`${count(block.models.length)} 个模型 · ${count(block.models.filter(s=>s.state==='online').length)} 在线`);
+  const choices=services.filter(s=>block.devices.includes(s.device)&&!block.models.includes(s));
+  select.hidden=!block.devices.length;
+  const signature=JSON.stringify(choices.map(s=>s.id));
+  if(select.dataset.choices!==signature&&document.activeElement!==select){
+   select.dataset.choices=signature;
+   const groups=new Map();
+   for(const s of choices){
+    const group=groupName(s);
+    if(!groups.has(group)){const node=el('optgroup');node.label=group;groups.set(group,node)}
+    groups.get(group).append(new Option(`${shortModel(s)} · ${shortPrecision(s)} · ${shortEngine(s)} · ${paramText(s)}`,s.id));
+   }
+   select.replaceChildren(new Option(choices.length?'＋ 添加模型 / Add':'已全部添加 / All listed',''),...groups.values());
+  }
+  const order=[...new Set(services.map(groupName))];
+  arrange(rows,[...block.models].sort((a,b)=>order.indexOf(groupName(a))-order.indexOf(groupName(b))).map(s=>{
+   const row=modelRow(key+'|'+s.id);fillRow(row,s);return row;
+  }));
+  text(idle,!block.devices.length?'未部署模型 / Idle':'清单中没有模型，用右上角下拉框添加 / Add a model');
+  idle.hidden=!!block.models.length;
+  return box;
+ }));
+ root.hidden=!services.length;
 }
 function serviceView(){
- filterView();
  const n=k=>services.filter(s=>s.state===k).length;
  $('#serviceCounts').textContent=fresh?`${n('online')}/${services.length} 在线 · ${n('loading')} 加载中 · ${n('fault')} 故障 · ${clock(serviceTime)}`+(paused?' · 监控已暂停':''):'状态不可用 / Stale';
- const root=$('#serviceList'),scroll=root.scrollTop;
- const query=$('#serviceSearch').value.trim().toLowerCase(),filter=$('#serviceFilter').value;
- if(endpointId==null)endpointId=services[0]?.id;
- const visible=[];
- function keyed(key,tag,cls){
-  if(!serviceRows.has(key))serviceRows.set(key,el(tag,'',cls));
-  const node=serviceRows.get(key);visible.push(node);return node;
- }
- const groups=new Map();let count=0;
- for(const s of services){
-  if(filter&&filter!==s.state||!filtered(s))continue;
-  const words=[s.id,s.name,s.url,s.choice,s.model,s.precision,s.framework,s.device,...s.roles,...s.roles.map(k=>labels[k])];
-  if(!words.join(' ').toLowerCase().includes(query))continue;
-  count++;
-  const group=groupName(s),key=[s.model,s.precision,s.framework].join(' · ');
-  if(!groups.has(group))groups.set(group,new Map());
-  if(!groups.get(group).has(key))groups.get(group).set(key,{});
-  groups.get(group).get(key)[s.device]=s;
- }
- for(const [group,rows] of groups){
-  text(keyed('group:'+group,'div','svcGroup'),group);
-  for(const [key,cells] of rows){
-   const row=keyed('row:'+group+key,'div','svcRow'),first=Object.values(cells)[0];
-   if(!row.childElementCount){
-    row.append(el('div','','svcModel'),...deviceColumns.map(()=>el('div','','svcCell')));
-    row.firstChild.append(el('span',''),el('small',''));
-   }
-   text(row.firstChild.firstChild,first.model.replace('BAAI/',''));
-   row.firstChild.style.setProperty('--model',modelColor(first.model));
-   text(row.firstChild.lastChild,`${first.precision.replace(' mixed IR','')} · ${first.framework.replace('OpenVINO ','').replace(/\.0$/,'')} · ${paramText(first)} · ${weightText(first)}`);
-   deviceColumns.forEach((device,i)=>{
-    const cell=row.children[i+1],s=cells[device];
-    if(!s){cell.replaceChildren();return}
-    if(!cell.childElementCount){
-     const pick=el('button','','svcPick'),act=el('button','','svcAct');
-     pick.onclick=()=>{endpointId=pick.dataset.endpoint;serviceView()};
-     act.onclick=()=>{
-      endpointId=pick.dataset.endpoint;serviceView();
-      serviceAction(act.dataset.action);
-     };
-     cell.append(pick,act,el('small','','svcMem'));
-    }
-    const [pick,act,held]=cell.children,blocked=actionBlock(s);
-    text(held,memoryText(s));held.hidden=!held.textContent;
-    pick.dataset.endpoint=s.id;pick.dataset.state=s.state;
-    pick.setAttribute('aria-pressed',s.id===endpointId);
-    pick.setAttribute('aria-label',`${s.model} ${device} ${serviceStates[s.state]}`);
-    text(pick,`${serviceStates[s.state]}${s.busy?' · 占用':''}`);
-    act.dataset.action=actionOf(s);
-    act.hidden=!s.managed;
-    act.disabled=!!blocked;act.title=blocked;
-    text(act,actionOf(s)==='start'?'启动':'停止');
-   });
-  }
- }
- text($('#serviceMatches'),`${count} / ${services.length}`);
- if(!count)text(keyed('empty','small'),!fresh?'请刷新 / Refresh':services.length?'无匹配服务 / No matches':'此模式无常驻服务 / No resident services');
- const keep=new Set(visible);
- for(const child of [...root.children])if(!keep.has(child))child.remove();
- visible.forEach((node,i)=>{if(root.children[i]!==node)root.insertBefore(node,root.children[i]||null)});
- root.scrollTop=scroll;
- endpointView();deployedView();
+ if(endpointId==null)endpointId=(services.find(isRunning)||services[0])?.id;
+ boardView();deployedView();endpointView();
 }
 async function refreshServices(){
  const seq=++revision;
@@ -567,6 +658,8 @@ async function refreshServices(){
   const r=await fetch('/services',{cache:'no-store',signal:AbortSignal.timeout(9000)});if(!r.ok)throw Error();
   const data=await r.json();if(seq!==revision)return;
   services=data.services;serviceTime=data.observed_at;operator=data.operator;fresh=true;
+  await loadBoard();
+  if(seq!==revision)return;
  }catch{if(seq!==revision)return;fresh=false}
  const y=window.scrollY,focused=document.activeElement;
  serviceView();syncSteps();presetStatus(current?.route||draftRoute);lamps();faultWatch();
@@ -625,7 +718,7 @@ function syncSteps(){
   if(plan.modality==='audio')required.push('asr');
   const missing=required.filter(k=>!ready(k,plan.route[k])||
    (ocrRoles.includes(k)||k==='asr')&&!isModel(k));
-  const blocked=missing.length?'未就绪，请在服务区启动或更换节点 / Not ready · '+missing.map(k=>labels[k]).join(' · '):
+  const blocked=missing.length?'未就绪，请在模型编排中启动或更换节点 / Not ready · '+missing.map(k=>labels[k]).join(' · '):
    side==='online'&&!plan.index?'请选择兼容索引 / Select compatible index':'';
   if(blocked){
    step.prepared=null;
@@ -968,25 +1061,26 @@ const modelColors={'bge-large-zh-v1.5':'#2563eb','bge-reranker-large':'#7c3aed',
  'PP-OCRv5 mobile rec':'#0891b2','PP-OCRv5 server rec':'#67e8f9','SigLIP2-base-patch16-224':'#ea580c',
  'Qwen3-VL-Embedding-2B':'#db2777','Qwen3-VL-Reranker-2B':'#f9a8d4','Qwen3.6-35B-A3B-AWQ':'#dc2626'};
 const modelColor=model=>modelColors[model.replace('BAAI/','')]||'#94a3b8';
-function hardwareBlocks(){
+function hardwareBlocks(shown){
  const gpus=detected.gpus||[],integrated=gpus.find(g=>g.integrated),cards=gpus.filter(g=>!g.integrated);
- const running=services.filter(s=>s.state!=='stopped');
  // A machine whose large model runs on the integrated GPU keeps it in the B70 column.
- const on=(...devices)=>running.filter(s=>devices.includes(s.device));
- const blocks=[{tag:'CPU',name:detected.cpu||site.cpu_short,models:on('CPU')}];
+ const on=devices=>({devices,models:shown.filter(s=>devices.includes(s.device))});
+ const blocks=[{tag:'CPU',name:detected.cpu||site.cpu_short,...on(['CPU'])}];
  if(integrated||site.llm_local)blocks.push({tag:'iGPU',name:integrated?.name||site.igpu,
-  models:on('UHD770',...site.llm_local?['B70']:[])});
- if(detected.npu)blocks.push({tag:'NPU',name:detected.npu,models:on('NPU')});
+  ...on(['UHD770',...site.llm_local?['B70']:[]])});
+ if(detected.npu)blocks.push({tag:'NPU',name:detected.npu,...on(['NPU'])});
  // Services are pinned to one card; any further card is shown as idle. A borrowed
  // model runs on another machine, so no card of this one may claim it.
  // A running vLLM takes TP×DP cards from the first one.
- const llm=running.find(s=>s.device==='B70'&&s.roles.includes('plan'));
+ const llm=shown.find(s=>isRunning(s)&&s.device==='B70'&&s.roles.includes('plan'));
  const spread=(llm?.settings?.tensor_parallel_size||1)*(llm?.settings?.data_parallel_size||1);
+ const local=!site.llm_local&&!site.llm_remote,none={devices:[],models:[]};
  let index=0;
  for(const g of cards)for(let n=0;n<g.count;n++,index++)blocks.push({tag:'dGPU',
-  name:cards.length>1||g.count>1?`${g.name} #${index+1}`:g.name,models:site.llm_local||site.llm_remote?[]:index?(llm&&index<spread?[llm]:[]):on('B70')});
- if((site.llm_remote||!cards.length&&!site.llm_local)&&on('B70').length)
-  blocks.push({tag:site.llm_remote?'远程':'dGPU',name:site.dgpu,models:on('B70'),remote:site.llm_remote});
+  name:cards.length>1||g.count>1?`${g.name} #${index+1}`:g.name,
+  ...!local?none:index?{devices:[],models:llm&&index<spread?[llm]:[]}:on(['B70'])});
+ if(site.llm_remote||!cards.length&&!site.llm_local)
+  blocks.push({tag:site.llm_remote?'远程':'dGPU',name:site.dgpu,...on(['B70']),remote:site.llm_remote});
  return blocks;
 }
 // How a deployed model is provisioned: cores for a CPU service, share of the card for vLLM.
@@ -1022,31 +1116,6 @@ function memoryText(s){
  const gb=v=>v==null?'N/A':`${num(v)}\u00a0GB`,m=s.memory||{};
  const card=m.vram_gb>0||(s.device==='B70'&&!site.llm_local);
  return (card?`显存 ${gb(m.vram_gb)} · `:'')+`内存 ${gb(m.host_gb)}`+(m.swap_gb>=.05?` · 换出 ${gb(m.swap_gb)}`:'');
-}
-function deployedView(){
- const root=$('#deployed');
- root.replaceChildren(...hardwareBlocks().map(block=>{
-  const box=el('div','','hw'),head=el('header'),chips=el('div','','chips');
-  head.append(el('b',block.tag),el('span',block.name),el('small',`${count(block.models.length)} 个模型`));
-  for(const s of block.models){
-   const chip=el('button','','model');chip.dataset.state=s.state;chip.style.setProperty('--model',modelColor(s.model));
-   chip.setAttribute('aria-pressed',s.id===endpointId);
-   chip.onclick=()=>{endpointId=s.id;serviceView()};
-   chip.append(el('strong',s.model.replace('BAAI/','')),
-    el('small',`${groupName(s).split(' ')[0]} · ${s.precision.replace(' mixed IR','')} · ${s.framework.replace('OpenVINO ','').split(' ')[0]}`
-     +(s.state==='online'?'':` · ${serviceStates[s.state]}`)));
-   const given=allocation(s);
-   if(given)chip.append(el('small',given));
-   chip.append(el('small',paramText(s)),el('small',weightText(s)));
-   const held=memoryText(s);
-   if(held)chip.append(el('small',held));
-   chips.append(chip);
-  }
-  if(block.remote)box.dataset.remote='';
-  box.append(head,block.models.length?chips:el('div','未部署模型 / Idle','idle'));
-  return box;
- }));
- root.hidden=!services.length;
 }
 async function machine(){
  const response=await fetch('platform');if(!response.ok)return;
@@ -1343,7 +1412,6 @@ async function init(){
  $('#reportLinks').hidden=!report;busy(true);info=await post('session');token=sessionStorage.workspace=info.token;
  setupEditor();routes();indexes(info.indexes);
  $('#checkServices').onclick=refreshServices;
- $('#serviceSearch').oninput=$('#serviceFilter').onchange=serviceView;
  $('#serviceDuration').oninput=endpointView; $('#serviceRole').onchange=e=>{testDocView(e.target.value);inputView()};
  $('#serviceInput').onchange=e=>{
   chosenInput[$('#serviceRole').value]=e.target.value;localStorage.setItem('testInput',JSON.stringify(chosenInput));inputView();

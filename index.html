@@ -107,48 +107,43 @@ h2 i{display:inline-block;font:600 13px/28px system-ui;text-align:center;backgro
 .console,.tasks{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;margin-top:12px}
 main>header,#services{grid-column:1/-1;margin:0}
 .console{grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:18px;align-items:start}
-#serviceList{overflow:auto;max-height:860px;overflow-anchor:none}
-.svcRow{display:grid;grid-template-columns:minmax(0,1.5fr) repeat(3,minmax(0,1fr));gap:6px;align-items:center;border-bottom:1px solid var(--line);padding:2px 4px}
-.svcHead{font-size:12px;font-weight:600;color:var(--muted)}
-.svcGroup{font-size:12px;line-height:1.4;font-weight:600;color:var(--accent);background:var(--tint);padding:1px 6px}
-.svcModel{min-width:0;overflow-wrap:anywhere;line-height:1.3}.svcModel small{font-size:11px;margin-left:8px}
 #services .toolbar{margin:2px 0;align-items:center}#services .toolbar h2{margin:0}#services .toolbar button,#services .toolbar input,#services .toolbar select{min-height:0;padding:4px 10px}
-.svcCell{display:flex;align-items:center;flex-wrap:wrap;min-width:0}.svcMem{flex-basis:100%;font-size:11px;color:var(--muted);line-height:1.3}
-#services .svcCell button{margin:1px;padding:2px 7px;font-size:12px;min-height:26px}
-#services .svcCell .svcPick{background:var(--card);color:var(--muted);border:1px solid var(--line)}
-#services .svcCell .svcPick[data-state=online]{color:var(--accent)}
-#services .svcCell .svcPick[data-state=loading]{color:#8a5a00}
-#services .svcCell .svcPick[data-state=fault]{color:var(--alert)}
-#services .svcCell .svcPick[aria-pressed=true]{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
 #machine{flex-basis:100%;display:flex;flex-wrap:wrap;gap:7px;margin:3px 0 0}#machine[hidden]{display:none}
 #machine>div{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 11px}
 #machine dt{font-size:12px;color:var(--muted)}#machine dd{margin:0;font-size:14px;font-weight:600;color:var(--ink)}
 /* Same cards, group bars and buttons as the machine strip and the service table. */
-#deployed{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));align-items:stretch;gap:7px;margin-top:12px}#deployed[hidden]{display:none}
-.hw{background:var(--card);border:1px solid var(--line);border-radius:8px;min-width:0}
-.hw header{justify-content:flex-start;gap:8px;margin:0;padding:5px 9px;background:var(--tint);border-radius:7px 7px 0 0;font-size:12px}
-.hw header b{color:var(--accent);font-weight:600}.hw header span{color:var(--ink);font-weight:600}.hw header small{margin-left:auto}
 /* Orange: the model is borrowed from another machine or a cloud, not running here. */
-.hw[data-remote] header{background:rgba(240,140,0,.18)}.hw[data-remote] header b{color:#c96a05}
-.hw .chips{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,150px),1fr));gap:6px;padding:8px}
-#deployed .model{display:block;text-align:left;padding:5px 9px;min-width:0;min-height:0}
-#deployed .model[aria-pressed=true]{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
-#deployed .model strong,#deployed .model small{display:block;overflow-wrap:anywhere}#deployed .model strong{font-size:12px;font-weight:600}#deployed .model small{font-size:11px}
 #testDoc{margin:6px 0;font-size:12px}#testDoc h4{margin:8px 0 2px;font-size:12px}#testDoc dl{display:grid;grid-template-columns:max-content 1fr;gap:2px 8px;margin:0}
 #testDoc dt{color:var(--muted)}#testDoc dd{margin:0;overflow-wrap:anywhere}#testDoc ul{margin:2px 0;padding-left:16px}
-#filters{display:flex;flex-wrap:wrap;gap:4px 16px;margin:6px 0 8px}
-#filters>div{display:flex;flex-wrap:wrap;align-items:center;gap:4px}#filters small{margin-right:2px}
-#filters button{font-size:12px;padding:2px 9px;min-height:26px}
-#filters button[aria-pressed=true]{background:var(--tint);color:var(--accent);border-color:var(--accent)}
+#boards{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 16px;margin-top:10px}
+#boards>div{display:flex;flex-wrap:wrap;align-items:center;gap:5px}#boards button{font-size:12px;padding:3px 11px;min-height:28px}
+#boards .combo{border-radius:14px}#boards .combo[aria-pressed=true]{background:#103449;border-color:#103449;color:#fff}#boards .add{border-style:dashed}
+#serviceList{display:flex;flex-direction:column;gap:8px;overflow:auto;overflow-anchor:none;container-type:inline-size}#serviceList[hidden]{display:none}
+.hw{background:var(--card);border:1px solid var(--line);border-radius:8px;min-width:0;flex:none}
+.hw header{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-start;gap:8px;margin:0;padding:4px 9px;background:var(--tint);border-radius:7px 7px 0 0;font-size:12px}
+.hw header b{color:var(--accent);font-weight:600}.hw header span{color:var(--ink);font-weight:600}
+#services .hw header select{margin-left:auto;min-height:28px;padding:2px 8px;font-size:12px;width:13em}
+.hw[data-remote] header{background:rgba(240,140,0,.18)}.hw[data-remote] header b{color:#c96a05}
+.hw .idle{display:block;padding:8px 9px;font-size:12px;color:var(--muted)}.hw .idle[hidden]{display:none}
+.svcRow{display:grid;grid-template-columns:minmax(0,2.4fr) minmax(0,.7fr) minmax(0,1fr) minmax(0,1.1fr) minmax(0,.9fr) minmax(0,1.5fr) 6.2em 3.6em 3.4em;gap:3px 8px;align-items:center;padding:3px 9px;font-size:12px;border-top:1px solid var(--line);cursor:pointer;line-height:1.3}
+.svcRow>*{min-width:0;overflow-wrap:anywhere}.svcRow[data-selected]{box-shadow:inset 3px 0 0 var(--accent);background:var(--tint)}
+.svcModel span{font-weight:600}.svcModel small{display:block;font-size:11px;color:var(--muted)}
 /* A square marks which model; round dots are for the running state. */
-#deployed .model strong::before,.svcModel span::before{content:"";display:inline-block;width:9px;height:9px;margin-right:6px;border-radius:2px;background:var(--model)}
-#deployed .model[data-state=loading]{border-style:dashed}#deployed .model[data-state=fault]{border-color:var(--alert)}
-.hw .idle{display:block;padding:8px 9px;font-size:12px;color:var(--muted)}
+.svcModel span::before{content:"";display:inline-block;width:9px;height:9px;margin-right:6px;border-radius:2px;background:var(--model)}
+.svcRow[data-run=stopped] .svcModel span{font-weight:400}
+.svcMem{font-size:11px;color:var(--muted)}.svcTools{display:flex;justify-content:flex-end;gap:2px}.svcTools [hidden]{display:none}
+.svcNote{grid-column:1/-1;color:var(--alert);font-size:11px}.svcNote[hidden]{display:none}
+#services .svcRow button{margin:0;padding:2px 6px;font-size:12px;min-height:26px;max-width:100%}
+#services .svcRow .svcPick{background:var(--card);color:var(--muted);border:1px solid var(--line);white-space:nowrap}
+#services .svcRow .svcPick[data-state=online]{color:var(--accent)}
+#services .svcRow .svcPick[data-state=loading]{color:#8a5a00}
+#services .svcRow .svcPick[data-state=fault]{color:var(--alert)}
+#services .svcRow .svcPick[aria-pressed=true]{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
 /* The state dot; only a running service's dot lights up, like an indicator lamp. */
-#services .svcCell .svcPick::before{content:"";display:inline-block;width:7px;height:7px;margin-right:5px;border-radius:50%;background:currentColor;vertical-align:1px}
-#services .svcCell .svcPick[data-state=online]::before{background:#22c55e;box-shadow:0 0 6px 2px rgba(34,197,94,.75)}
-#endpoint{max-height:720px;overflow:auto}
-#serviceSearch{flex:1;min-width:min(100%,190px)}
+#services .svcRow .svcPick::before{content:"";display:inline-block;width:7px;height:7px;margin-right:5px;border-radius:50%;background:currentColor;vertical-align:1px}
+#services .svcRow .svcPick[data-state=online]::before{background:#22c55e;box-shadow:0 0 6px 2px rgba(34,197,94,.75)}
+@container (max-width:680px){.svcRow{display:flex;flex-wrap:wrap}.svcModel{flex-basis:100%}.svcModel small{display:inline;margin-left:8px}.svcTools{margin-left:auto}}
+#endpoint{position:sticky;top:8px;max-height:calc(100vh - 16px);overflow:auto}
 #services label,#services input,#services select,#services button{max-width:calc(100% - 6px)}
 #services input[type=number],#duration{width:85px}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,119px),1fr));gap:7px;margin:8px 0}
@@ -185,7 +180,7 @@ main>header,#services{grid-column:1/-1;margin:0}
 .prepare-results{font-size:13px}
 td:nth-child(4),th:nth-child(n+4){text-align:right}
 @media(max-width:1150px){.tasks{grid-template-columns:minmax(0,1fr)}}
-@media(max-width:840px){.console{grid-template-columns:minmax(0,1fr);gap:12px}#serviceList{max-height:420px}#endpoint{padding:10px;max-height:none}.svcRow{grid-template-columns:repeat(3,minmax(0,1fr))}.svcRow>:first-child{grid-column:1/-1}.svcHead>:first-child{display:none}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:840px){.console{grid-template-columns:minmax(0,1fr);gap:12px}#endpoint{padding:10px;max-height:none}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:980px){#services{order:-3}#overview{order:-3}aside{order:1}#flows{order:-1}main{gap:8px}}
 @media(max-width:750px){td:nth-child(4),td:nth-child(5){text-align:left}td:nth-child(4):before{content:"客户端 ms · "}td:nth-child(5):before{content:"内部 · "}}
 .prepare-actions{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
@@ -194,7 +189,7 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 #plots .hardware{margin:8px 0;padding:6px 8px 2px;border:1px solid #ffffff26;border-radius:8px}#plots h3{margin:0;font-size:14px;color:#e6f2ff;display:flex;flex-wrap:wrap;gap:8px;align-items:baseline}#plots h3 small{font-size:12px;font-weight:400;color:#9fc0d8}#plots .charts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 12px}#plots .charts figure:last-child:nth-child(odd){grid-column:1/-1}#plots figure{min-width:0;margin:4px 0}#plots .cards{font-size:12px;font-variant-numeric:tabular-nums}#plots .cards div{padding:1px 0}#plots h3{cursor:pointer;user-select:none}#plots h3::before{content:"▾";width:10px;color:#9fc0d8}#plots .folded h3::before{content:"▸"}#plots .folded{padding-bottom:6px}#plots .folded>div{display:none}
 #plots figcaption{font-size:13px;flex-wrap:wrap}#plots strong{font-size:16px}
 @media(min-width:981px){main{grid-template-columns:minmax(0,1fr) clamp(420px,31vw,600px)}main>header{grid-row:1}main>#services{grid-column:1;grid-row:2}main>div{grid-column:1;grid-row:3}main>aside{grid-column:2;grid-row:2/span 2}main:has(aside[hidden]){grid-template-columns:minmax(0,1fr)}}
-@media(max-width:1750px){.console{grid-template-columns:minmax(0,1fr)}#endpoint{max-height:none}}
+@media(max-width:1500px){.console{grid-template-columns:minmax(0,1fr)}#endpoint{position:static;max-height:none}}
 #platforms{order:-1;flex-basis:100%;display:flex;flex-wrap:wrap;gap:8px;min-height:36px}#platforms[hidden]{display:none}
 #platforms a{display:inline-flex;align-items:center;min-height:36px;padding:0 18px;border:1px solid var(--line);border-radius:18px;background:var(--card);color:inherit;text-decoration:none}
 #platforms a[aria-current]{background:#103449;border-color:#103449;color:#fff}#platforms a.add{border-style:dashed;background:none}#platforms a[draggable=true]{cursor:grab}
@@ -228,16 +223,10 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <nav id="reportLinks" hidden><a href="/report" target="_blank" rel="noopener">历史实测报告</a>　<a href="/download" download>下载报告 HTML</a></nav>
 <dl id="machine" aria-label="平台资源 / Platform resources" hidden></dl></header>
 <section id="services">
-<div class="toolbar"><h2><i>01</i><span data-site="name">P1</span> 模型服务 / Services</h2><span id="serviceCounts" role="status">探测中 / Checking</span><label id="autoRefreshLabel" title="取消勾选后，本机停止采集资源指标、页面停止查询状态；对所有打开本机页面的人生效"><input type="checkbox" id="autoRefresh" checked> 监控采集与刷新 / Monitoring</label><button id="checkServices">刷新 / Check</button></div>
-<div id="deployed" aria-label="硬件上的模型 / Models per device" hidden></div>
+<div class="toolbar"><h2><i>01</i><span data-site="name">P1</span> 模型编排 / Model Orchestrator</h2><span id="serviceCounts" role="status">探测中 / Checking</span><label id="autoRefreshLabel" title="取消勾选后，本机停止采集资源指标、页面停止查询状态；对所有打开本机页面的人生效"><input type="checkbox" id="autoRefresh" checked> 监控采集与刷新 / Monitoring</label><button id="checkServices">刷新 / Check</button></div>
+<div id="boards" aria-label="模型组合 / Model sets"></div>
 <div class="console">
-<div>
-<div class="toolbar"><input type="search" id="serviceSearch" placeholder="搜索模型、角色、设备 / Search" aria-label="搜索服务 / Search services">
-<select id="serviceFilter" aria-label="状态 / Status"><option value="">全部状态 / All</option><option value="online">在线 / Online</option><option value="stopped">已停止 / Stopped</option><option value="loading">加载中 / Loading</option><option value="fault">故障 / Fault</option></select>
-<span id="serviceMatches"></span></div>
-<div id="filters" aria-label="筛选 / Filters"></div>
-<div class="svcRow svcHead" aria-hidden="true"><div>模型 · 精度 · 引擎</div><div>CPU</div><div data-site="igpu">UHD 770</div><div data-site="third">B70</div></div>
-<div id="serviceList" aria-label="模型服务 / Model services"></div></div>
+<div id="serviceList" aria-label="模型编排 / Model orchestrator" hidden></div>
 <div id="endpoint" hidden>
 <h3 id="endpointName"></h3><div id="endpointState"></div><code id="endpointUrl"></code>
 <small id="endpointInfo"></small><small id="timings"></small><div id="endpointError"></div>

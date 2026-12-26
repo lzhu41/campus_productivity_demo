@@ -19,6 +19,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from services import Demo, External, Extractive
 from ingest import InputError
 import library
+import boards
 import std_ocr
 import metrics_export
 import resources
@@ -192,6 +193,8 @@ class Handler(BaseHTTPRequestHandler):
             except InputError:
                 data = None
             return self.send(200, data, "image/jpeg") if data else self.send(404)
+        if self.path == "/board":
+            return self.respond(200, **boards.read(self.server.boards))
         if self.path == "/results":
             return self.respond(200, now=int(time.time()*1000), rows=load_results(self.server.desk.results, 200))
         if self.path == "/results.csv":
@@ -322,6 +325,11 @@ class Handler(BaseHTTPRequestHandler):
                 flag = pause_flag(srv.samples)
                 flag.touch() if data["paused"] else flag.unlink(missing_ok=True)
             return self.respond(200, paused=data["paused"])
+        if self.path == "/board":
+            # the listed models and saved combinations; nothing here starts or stops a service
+            if self.headers.get("X-Campus-UI") != "1":
+                return self.respond(403, error="仅允许工作台页面 / Workbench page only")
+            return self.respond(200, **boards.change(srv.boards, data))
         if self.path == "/library":
             return self.library_action(data)
         if self.path == "/service":
@@ -839,13 +847,13 @@ class Handler(BaseHTTPRequestHandler):
         if self.operator and not local_request(self.headers, True):
             return self.respond(403, error="仅允许同源 SSH 操作 / Local same-origin requests only")
         if self.path not in ("/session", "/service", "/deployment", "/preview", "/trial", "/prepare", "/start", "/poll",
-                             "/stop", "/refresh", "/export", "/sampling", "/upload", "/library"):
+                             "/stop", "/refresh", "/export", "/sampling", "/upload", "/library", "/board"):
             return self.send(404)
         if self.headers.get_content_type() != "application/json":
             return self.send(415)
         try:
             size = int(self.headers.get("Content-Length", "0"))
-            if not 0 < size <= {"/start": 7000000, "/upload": 5600000, "/library": 5600000}.get(self.path, 2048):
+            if not 0 < size <= {"/start": 7000000, "/upload": 5600000, "/library": 5600000, "/board": 32000}.get(self.path, 2048):
                 return self.send(413)
             data = json.loads(self.rfile.read(size).decode("utf-8"))
             return self.work(data)
@@ -892,6 +900,7 @@ if __name__ == "__main__":
         server.desk.results = args.workspaces.parent/"probe-results.jsonl"
         testdata.UPLOADS = args.workspaces.parent/"testdata"
         server.libraries = args.workspaces.parent/"libraries"
+        server.boards = args.workspaces.parent/"boards.json"
         server.datasets = args.workspaces.resolve().parent.parent/"datasets"
         server.builder = library.Builder()
         server.report, server.samples = args.report, args.samples

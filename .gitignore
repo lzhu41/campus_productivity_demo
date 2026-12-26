@@ -14,6 +14,8 @@
 !/presets.py
 !/report.py
 !/web.py
+!/boards.py
+!/test_boards.py
 !/workbench.py
 !/routing.py
 !/catalog.py
