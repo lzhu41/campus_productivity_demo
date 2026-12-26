@@ -476,14 +476,18 @@ function members(){
  if(!board.active)for(const s of services)if(isRunning(s)||kept.has(s.id))ids.add(s.id);
  return ids;
 }
+// An answer asked for before the latest change is out of date and is dropped.
+let boardRevision=0;
 async function loadBoard(){
+ const asked=boardRevision;
  try{
   const r=await fetch('/board',{cache:'no-store',signal:AbortSignal.timeout(9000)});if(!r.ok)throw Error();
-  board=await r.json();
+  const data=await r.json();if(asked===boardRevision)board=data;
  }catch{}
 }
 async function changeBoard(data){
- try{board=await post('board',data)}catch(e){error(e);return false}
+ boardRevision++;
+ try{board=await post('board',data);boardRevision++}catch(e){error(e);return false}
  if(data.action==='load'){kept.clear();failures.clear();if(!board.list.includes(endpointId))endpointId=board.list[0]}
  serviceView();return true;
 }
@@ -624,7 +628,9 @@ function deployedView(){
   box.toggleAttribute('data-remote',!!block.remote);
   text(counts,`${count(block.models.length)} 个模型 · ${count(block.models.filter(s=>s.state==='online').length)} 在线`);
   const choices=services.filter(s=>block.devices.includes(s.device)&&!block.models.includes(s));
-  select.hidden=!block.devices.length;
+   // A device this platform has no service for (an NPU) offers nothing to add.
+  const usable=services.some(s=>block.devices.includes(s.device));
+  select.hidden=!usable;
   const signature=JSON.stringify(choices.map(s=>s.id));
   if(select.dataset.choices!==signature&&document.activeElement!==select){
    select.dataset.choices=signature;
@@ -640,7 +646,7 @@ function deployedView(){
   arrange(rows,[...block.models].sort((a,b)=>order.indexOf(groupName(a))-order.indexOf(groupName(b))).map(s=>{
    const row=modelRow(key+'|'+s.id);fillRow(row,s);return row;
   }));
-  text(idle,!block.devices.length?'未部署模型 / Idle':'清单中没有模型，用右上角下拉框添加 / Add a model');
+  text(idle,!usable?'未部署模型 / Idle':'清单中没有模型，用右上角下拉框添加 / Add a model');
   idle.hidden=!!block.models.length;
   return box;
  }));
