@@ -57,6 +57,12 @@ class PauseTests(unittest.TestCase):
             busy.touch()
             now = busy.stat().st_mtime
             self.assertEqual((monitor.service_period(busy, now+1), monitor.service_period(busy, now+11)), (.5, 1))
+            self.assertEqual((monitor.highest(0.0, 86.0), monitor.highest(None, 0.0), monitor.highest(None, None)), (86.0, 0.0, None))
+            for name, value in (("drm/card1/gt_act_freq_mhz", 1600), ("tile0/gt0/freq0/act_freq", 900)):
+                path = Path(folder)/"igpu"/name  # a PCI address is no file name on Windows
+                path.parent.mkdir(parents=True)
+                path.write_text(f"{value}\n")
+                self.assertEqual(monitor.actual_mhz("igpu", Path(folder)), 1600)
             flag = monitor.pause_flag(Path(folder)/"host.jsonl")
             stop, sessions = threading.Event(), []
 

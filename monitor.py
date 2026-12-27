@@ -271,6 +271,23 @@ def busy_percent(before, after):
     return round(min(100, max(100*busy[e]/span[e] for e in busy)), 2) if busy else None
 
 
+def highest(*readings):
+    """The highest of the sources that answered, or None."""
+    return max((r for r in readings if r is not None), default=None)
+
+
+def actual_mhz(pci, root=Path("/sys/bus/pci/devices")):
+    """The clock the driver reports now: i915 keeps one per card, xe one per GT."""
+    found = []
+    for pattern in ("drm/card*/gt_act_freq_mhz", "tile*/gt*/freq0/act_freq"):
+        for path in (root/pci).glob(pattern):
+            try:
+                found.append(int(path.read_text()))
+            except (OSError, ValueError):
+                continue
+    return highest(*found)
+
+
 def vram_total_gb(device):
     try:
         raw = subprocess.check_output(["xpu-smi", "discovery", "-d", str(device), "-j"],
@@ -322,14 +339,18 @@ def gpu(out, device, stop, name=""):
                                           timeout=5, stderr=subprocess.DEVNULL)
             values = gpu_values(json.loads(raw))
             # Bus 00 holds the integrated GPU, which shares system memory.
-            if str(values.get("pci")).startswith("0000:00:"):
+            integrated = str(values.get("pci")).startswith("0000:00:")
+            if integrated:
                 values.update(gb=shared_gb(values["pci"]), total_gb=None)
             else:
                 values.update(total_gb=total, name=name)
-            # Some drivers and xpu-smi versions report no utilization.
-            if values.get("percent") is None and values.get("pci"):
+            # Some drivers and xpu-smi versions report no utilization, and for an iGPU on i915 xpu-smi
+            # reports zero while it is fully busy: there the clients' own counters are read as well.
+            if values.get("pci") and (integrated or values.get("percent") is None):
                 previous, cycles = cycles, engine_cycles(values["pci"])
-                values["percent"] = busy_percent(previous, cycles) if cycles else None
+                values["percent"] = highest(values.get("percent"), busy_percent(previous, cycles))
+            if integrated:
+                values["mhz"] = highest(values.get("mhz"), actual_mhz(values["pci"]))
         except (OSError, subprocess.SubprocessError, ValueError):
             values = dict(error="xpu-smi unavailable")
         now = time.monotonic()
