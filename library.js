@@ -339,11 +339,31 @@ function compareView(){
  for(const name of new Set(list.flatMap(r=>(r.resources||[]).map(x=>x.name))))add(name,r=>r.resources?.find(x=>x.name===name)?.mean??null);
  $('#libCompare').replaceChildren(...lines);
 }
+// What one recorded build ran: its pipeline step by step, with the model and device of each.
+const opened=new Set();
+function runDetail(r){
+ const official=r.impl==='official',whole=r.deploy==='whole',light=(r.pipeline||'light')==='light';
+ const model=(name,key)=>{const [m,precision,device]=(r.models[key]||'').split(' · ');return [name,m||'未记录',precision||'—',device||'—']};
+ const tool=(name,what)=>[name,what,'—','CPU'];
+ const ocr=whole?[model('整条 OCR 服务（含前后处理）',official?'ocr_std':'ocr_own')]
+  :official?stdKinds.map(([kind,name])=>model(name,kind)):[model('文字检测','det'),model('文字识别','rec')];
+ const steps=[tool('文件解析','Python / pdfinfo'),
+  ...official?whole?[]:[tool('页面渲染','pypdfium2 放大 2 倍')]:[...r.pdf==='ocr'?[]:[tool('文字层抽取','pdftotext')],tool('页面渲染','pdftoppm'),...r.pdf!=='ocr'||light?[tool('插图提取','pdfimages')]:[]],
+  ...ocr,tool('分块',`${chunkName(r)} · 每块 ${sizeOf(r)[0]} 字 · 重叠 ${sizeOf(r)[1]} 字`),
+  model('文本向量','doc'),...light?[model('图像向量','image')]:[],tool('索引与清单','FAISS + JSON')];
+ const box=el('div','','run-detail');
+ box.append(el('p',`流水线：${pipelineNames[r.pipeline||'light']} · OCR 部署：${deployName(r.deploy)} · OCR 实现：${implName(r.impl)} · PDF：${pdfName(r)} · ${modeName(r)} · 目录：${r.dirs.join('、')}`));
+ for(const [i,cells] of [['步骤','模型 / 工具','精度','设备'],...steps].entries()){
+  const line=el('div','',i?'run-step':'run-step head');
+  line.append(...cells.map(c=>el('span',c)));box.append(line);
+ }
+ return box;
+}
 function runsView(){
  const box=$('#libRunsBox');box.hidden=!data.runs.length;
  box.querySelector('summary').textContent=`建库记录 / Build history（${count(data.runs.length)}，清库后保留）`;
  const device=v=>v?.split(' · ').pop()||'—';
- $('#libRuns').replaceChildren(...data.runs.map(r=>{
+ $('#libRuns').replaceChildren(...data.runs.flatMap(r=>{
   const line=el('tr',''),pick=el('input',''),first=el('td','');
   pick.type='checkbox';pick.checked=chosen.has(r.ts);pick.setAttribute('aria-label','加入对比');
   pick.onchange=()=>{pick.checked?chosen.add(r.ts):chosen.delete(r.ts);compareView()};
@@ -351,7 +371,15 @@ function runsView(){
   for(const cell of [new Date(r.ts).toLocaleString(),r.name,pipelineName(r),modeName(r),statuses[r.status]||r.status,
     `${count(r.files)} / ${count(r.failed)}`,count(r.chunks),count(r.images),num(r.seconds),
     rate(r.stages,'ocr'),rate(r.stages,'doc'),rate(r.stages,'image'),`${device(r.models.doc)} / ${device(r.models.image)}`])line.append(el('td',cell));
-  return line;
+  // The pipeline cell opens what this build ran.
+  const cell=line.children[3],show=el('button',`${opened.has(r.ts)?'▾':'▸'} ${cell.textContent}`,'run-open');
+  show.type='button';show.title='查看流水线与模型部署';show.setAttribute('aria-expanded',opened.has(r.ts));
+  show.onclick=()=>{if(!opened.delete(r.ts))opened.add(r.ts);runsView()};
+  cell.replaceChildren(show);
+  if(!opened.has(r.ts))return [line];
+  const detail=el('tr',''),wide=el('td','');
+  wide.colSpan=line.children.length;wide.append(runDetail(r));detail.append(wide);
+  return [line,detail];
  }));
  compareView();
 }
