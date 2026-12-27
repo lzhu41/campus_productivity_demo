@@ -732,7 +732,7 @@ function syncSteps(){
   for(const id of ['Preview','Trial','Warm'])gate(side+id,lock);
   if(side==='offline'){text($('#offlineNext'),lock||(step.prepared?'链路正常，可在下方建库 / Chain OK':''));continue}
   gate(side+'Run',next);
-  text($('#'+side+'Next'),next||`已就绪，请执行 / Run · ${Math.ceil((step.until-Date.now())/1000)} s`);
+  text($('#'+side+'Next'),next||`已就绪，请执行 / Run · 预热结果还有 ${count(Math.ceil((step.until-Date.now())/1000))} s 有效`);
  }
 }
 // What warming or trying the chain measured, said in words and folded away.
@@ -1262,7 +1262,10 @@ function answerView(job,row){
  if(job.kind!=='ask'&&job.kind!=='bench')return;
  const box=$('#onlineAnswer'),running=job.status==='running',failed=!running&&(job.problem||row?.error);
  box.hidden=false;
- $('#onlineAnswerState').textContent=running?'回答生成中… / Answering':failed?'没有得到回答 / Failed'
+ const s=job.summary,bench=job.kind==='bench';
+ $('#onlineAnswerState').textContent=bench?(running?`并发基准进行中 · 已完成 ${count(s.ok+s.failed)} / ${count(job.options.total)}`
+   :`并发基准结果 · 并发 ${count(job.options.parallel)} · 成功 ${count(s.ok)} / ${count(job.options.total)} · 总耗时 ${val(s.wall_ms)} ms · QPS ${val(s.rps)} · 单次耗时 P50 ${val(s.p50)} ms / P95 ${val(s.p95)} ms${s.ttft_ms!=null?` · 首字平均 ${val(s.ttft_ms)} ms`:''}`)
+  :running?'回答生成中… / Answering':failed?'没有得到回答 / Failed'
   :`回答 / Answer${row?.ms?.total!=null?` · 全程 ${val(row.ms.total)} ms`:''}${row?.ms?.ttft!=null?` · 首字 ${val(row.ms.ttft)} ms`:''}`;
  $('#onlineAnswerText').textContent=running?'':job.problem||row?.answer||row?.error||'';
  const thread=job.options?.thread||[],earlier=$('#onlineThread');
@@ -1502,6 +1505,8 @@ async function start(kind,role,timed=false,probe){
   else{
    const bench=kind==='bench',audio=$('#onlineMode').value==='audio',wav=audio&&$('#wav').files[0];
    if(audio&&!wav)throw Error('请选择录音 / Select WAV');
+   if(bench&&!($('#parallel').validity.valid&&$('#total').validity.valid&&+$('#parallel').value&&+$('#total').value>=+$('#parallel').value))
+    throw Error('并发数 1–64，总请求数 1–256 且不小于并发数 / Check bench numbers');
    if(kind==='ask'&&chat&&chat.index===$('#index').value)data.follow=chat.id;
    Object.assign(data,{question:audio?'语音提问 / Audio':$('#q').value,index:$('#index').value,total:bench?+$('#total').value:1,
     parallel:bench?+$('#parallel').value:1,warm:0});
@@ -1627,7 +1632,8 @@ async function init(){
   }
   catch(e){error(e)}finally{busy(false)}
  };
- for(const c of [1,2,4])if(c<=info.limit)$('#parallel').add(new Option(c,c));$('#parallel').value=Math.min(4,info.limit);
+ // more in flight than requests would not mean anything
+ $('#parallel').addEventListener('change',()=>{if(+$('#total').value<+$('#parallel').value)$('#total').value=$('#parallel').value});
  for(let n=1;n<=info.limit;n++)$('#workers').add(new Option(n,n));
  $('#metric').onchange=()=>{
   const single=$('#metric').value==='latency';

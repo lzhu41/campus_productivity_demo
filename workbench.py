@@ -142,6 +142,9 @@ async def llm_report(api, trace, before):
     return dict(question=question, question_tokens=tokens, cached=cached, calls=calls)
 
 
+BENCH_PARALLEL, BENCH_TOTAL = 64, 256
+
+
 def next_thread(previous):
     """The turns a follow-up continues: those of the previous answer and that answer itself."""
     row = (previous.get("rows") or [{}])[0]
@@ -284,8 +287,8 @@ def validate(data, indexes, limit):
     if not isinstance(text, str) or not 1 <= len(text.strip()) <= 200:
         raise InputError("问题长度 1–200 / Question length")
     n, w, c = data["total"], data["warm"], data["parallel"]
-    if (any(type(x) is not int for x in (n, w, c)) or c not in (1, 2, 4) or c > limit
-            or not 1 <= n <= 24 or w != 0 or (kind == "ask" and (n, w, c) != (1, 0, 1))):
+    if (any(type(x) is not int for x in (n, w, c)) or not 1 <= c <= BENCH_PARALLEL
+            or not 1 <= n <= BENCH_TOTAL or w != 0 or (kind == "ask" and (n, w, c) != (1, 0, 1))):
         raise InputError("请求或并发越界 / Request limit")
     if "wav" in data:
         try:
@@ -642,7 +645,7 @@ class Workbench:
                 job.phase = "校验服务 / Preflight"
                 await guard()
             job.phase = "执行 / Inference"
-            await asyncio.wait_for(job.execute(api, session, text, files), 600)
+            await asyncio.wait_for(job.execute(api, session, text, files), 1800 if job.kind == "bench" else 600)
             job.end = job.end or time.monotonic()
             if guard:
                 try:

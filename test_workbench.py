@@ -210,7 +210,7 @@ class DeskTests(unittest.IsolatedAsyncioTestCase):
         for name in ("../test.txt", "a.exe", "a/b.md"):
             with self.assertRaises(InputError):
                 decode_files([dict(name=name, data="YQ==")])
-        for patch in (dict(parallel=4), dict(warm=-1), dict(total=25), dict(wav="invalid")):
+        for patch in (dict(parallel=65), dict(parallel=0), dict(warm=-1), dict(total=257), dict(wav="invalid")):
             with self.assertRaises(InputError):
                 validate(dict(self.query, kind="bench", **patch), {}, 2)
         with self.desk.slot, self.assertRaises(BlockingIOError):

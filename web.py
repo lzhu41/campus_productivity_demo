@@ -51,12 +51,12 @@ def live_point(point):
     return result
 
 
-async def office(mode, config, operation):
+async def office(mode, config, operation, timeout=30):
     if mode == "demo":
         return await operation(Demo())
     import httpx
     cls = Extractive if mode == "extract" else External
-    async with httpx.AsyncClient(timeout=30, trust_env=False) as client:
+    async with httpx.AsyncClient(timeout=timeout, trust_env=False) as client:
         try:
             return await operation(cls(deepcopy(config), client))
         except httpx.HTTPError as exc:
@@ -439,7 +439,8 @@ class Handler(BaseHTTPRequestHandler):
                     async def bound(api):
                         services.bind(api, dict(route, **alone), instances)
                         return await fn(api)
-                    return await office(srv.mode, config, bound)
+                    # queued requests of a concurrent bench wait for the model server before their first byte
+                    return await office(srv.mode, config, bound, 600 if kind == "bench" else 30)
 
                 deployment = {}
                 for ident, instance in instances.items():
