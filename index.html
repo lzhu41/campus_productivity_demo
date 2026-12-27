@@ -247,6 +247,8 @@ section.collapsed>:not(.foldHead),section.collapsed>.presets>:not(h2){display:no
 .ocrState[data-state=loading],.lib-loading,#services .svcRow .svcPick[data-state=loading]{color:var(--idle)}
 @keyframes loading{to{rotate:360deg}}
 @media(prefers-reduced-motion:reduce){.lamp[data-lamp=loading],.ocrState[data-state=loading]:before,.lib-loading:before,#services .svcRow .svcPick[data-state=loading]::before{animation:none}}
+#onlineAnswer{display:flex;flex-direction:column;gap:4px;margin:8px 0}#onlineAnswer[hidden]{display:none}#onlineAnswerText{white-space:pre-wrap;overflow:auto;max-height:420px;border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--card)}#onlineAnswerText:empty{display:none}
+.chainResult details table{width:auto;margin:6px 0}.chainResult details td,.chainResult details th{padding:2px 14px 2px 0;text-align:left}.chainResult details td+td,.chainResult details th+th{text-align:right}.chainResult summary{cursor:pointer}
 </style>
 <main>
 <header>
@@ -383,7 +385,8 @@ section.collapsed>:not(.foldHead),section.collapsed>.presets>:not(h2){display:no
 <input id="q" aria-label="会议问题" maxlength="200" required value="2030-04-08 的项目评审会议几点开始，需要准备什么？">
 <div id="audioOptions" hidden><label>语音 <input id="wav" type="file" accept=".wav"></label><small>16 kHz PCM16 · 单声道 ≤30 s</small></div>
 <div id="benchOptions" hidden><label>并发 <select id="parallel"></select></label> <label>请求 <input type="number" id="total" value="4" min="1" max="24"></label></div>
-<button class="primary" id="onlineRun" disabled>执行问答 / Ask</button></div></div></div></section>
+<button class="primary" id="onlineRun" disabled>执行问答 / Ask</button>
+<div id="onlineAnswer" role="status" hidden><b id="onlineAnswerState"></b><div id="onlineAnswerText" tabindex="0"></div></div></div></div></div></section>
 <section id="historyPanel" style="grid-column:1/-1"><h2><i>05</i>任务记录 / History</h2><label>类型 <select id="historyKind"><option value="online">在线问答 / 基准测试</option><option value="probe">单模型测速</option></select></label>
 <select id="history" aria-label="任务记录"></select>
 <button id="export" disabled>下载 JSON</button>

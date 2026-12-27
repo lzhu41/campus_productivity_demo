@@ -735,9 +735,25 @@ function syncSteps(){
   text($('#'+side+'Next'),next||`已就绪，请执行 / Run · ${Math.ceil((step.until-Date.now())/1000)} s`);
  }
 }
+// What warming or trying the chain measured, said in words and folded away.
+function chainReport(ms,counts,internal,warm){
+ const box=el('details',''),native=Object.values(internal||{}).some(v=>v!=null);
+ box.append(el('summary',`用内置示例问题把链路${warm?'预热':'试跑'}了一遍，全程 ${val(ms.total)} ms · 点开看各环节`));
+ box.append(el('small','这只用来确认各环节能跑通；这里的耗时不是你下面那个问题的耗时。'));
+ const table=el('table',''),head=el('tr','');
+ for(const name of ['环节',  '耗时 ms',...native?['服务内部 ms']:[]])head.append(el('th',name));
+ table.append(head);
+ for(const [k,v] of Object.entries(ms)){
+  const row=el('tr',''),times=counts?.[k]!=null?`（${count(counts[k])} 条）`:'';
+  for(const value of [k==='total'?'合计':(labels[k]||k)+times,val(v),...native?[val(internal?.[k])]:[]])row.append(el('td',value));
+  table.append(row);
+ }
+ box.append(table);return box;
+}
 async function prepare(side,action){
  const step=steps[side],plan=requestPlan(side),status=$('#'+side+'Prep'),list=$('#'+side+'Selection');
  const preview=action==='preview',warm=action==='prepare',output=$('#'+side+'Result');
+ let report=null;
  if(warm)step.prepared=null;
  step.plan=plan;busy(true);$('#stop').disabled=true;
  if(preview){step.preview=null;list.replaceChildren()}
@@ -757,10 +773,12 @@ async function prepare(side,action){
   list.replaceChildren(...(result.services||step.preview.services).map(s=>el('li',`${s.name} · ${serviceStates[s.state]}`)));
   if(result.problem)throw Error(result.problem);
   const {ms,counts,internal_ms}=result.chain;
-  output.textContent='客户端 / 原生内部 · Client / Internal (ms)\n'+Object.entries(ms).map(([k,v])=>
-   `${k==='total'?'总计 / Total':labels[k]||k} · ${val(v)} / ${val(internal_ms?.[k])}${counts?.[k]!=null?' · ×'+count(counts[k]):''}`).join('\n');
+  report=chainReport(ms,counts,internal_ms,warm);
+  output.replaceChildren(report);
   if(warm){step.prepared=result.token;step.until=Date.now()+result.ttl*1000}
-  status.textContent=warm?(result.reused?'复用预热 / Reused':'预热完成 / Prepared'):'试跑完成 / Trial complete';
+  status.textContent=(warm?(result.reused?'复用预热 / Reused':'预热完成 / Prepared'):'试跑完成 / Trial complete')
+   +` · ${list.childElementCount} 个模型服务在线`;
+  report.append(list.cloneNode(true));list.replaceChildren();
  }catch(e){status.textContent=e.message}
  finally{busy(false);refreshServices()}
 }
@@ -1196,6 +1214,15 @@ function resultCards(root,job,row){
  root.replaceChildren(config,grid);
  if(job.problem||row?.error)root.append(el('div',job.problem||row.error,'issue'));
 }
+// The answer of a question, shown under the button that asked it.
+function answerView(job,row){
+ if(job.kind!=='ask')return;
+ const box=$('#onlineAnswer'),running=job.status==='running',failed=!running&&(job.problem||row?.error);
+ box.hidden=false;
+ $('#onlineAnswerState').textContent=running?'回答生成中… / Answering':failed?'没有得到回答 / Failed'
+  :`回答 / Answer${row?.ms?.total!=null?` · 全程 ${val(row.ms.total)} ms`:''}${row?.ms?.ttft!=null?` · 首字 ${val(row.ms.ttft)} ms`:''}`;
+ $('#onlineAnswerText').textContent=running?'':job.problem||row?.answer||row?.error||'';
+}
 function render(job){
  retained=null;
  current=job;
@@ -1212,6 +1239,7 @@ function render(job){
   $('#probeProgress').max=duration;$('#probeProgress').value=Math.min(duration,s.seconds||0);
  }
  $('output').textContent=job.problem||row?.answer||row?.error||'';
+ answerView(job,row);
  $('#rows').replaceChildren(...rows.map((r,i)=>{
   const b=el('button',`${r.warm?'预热':'#'}${i+1} · ${r.error||(r.ok?'成功':'运行中')} · ${val(r.ms.total)} ms`);
   b.onclick=()=>{selected=i;render(job)};return b;
