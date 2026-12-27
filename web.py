@@ -265,9 +265,10 @@ class Handler(BaseHTTPRequestHandler):
         """GET /load?task=<id> or ?run=<time>: the curves and timeline of one record."""
         srv = self.server
         query = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
-        data = None
+        data = deployment = None
         if re.fullmatch(r"[0-9a-f]{20}", query.get("task", "")):
-            data = srv.desk.load_of(query["task"])
+            view = srv.desk.recall(query["task"])
+            data, deployment = srv.desk.load_of(query["task"], view), (view or {}).get("deployment")
         elif query.get("run", "").isdigit() and getattr(srv, "libraries", None) and srv.desk.history:
             runs = library.runs(srv.libraries.parent/"library-runs.jsonl", 100000)
             record = next((r for r in runs if r.get("ts") == int(query["run"])), None)
@@ -277,7 +278,7 @@ class Handler(BaseHTTPRequestHandler):
                                    {"run-%s" % r.get("ts") for r in runs if r.get("pinned")})
         if not data:
             return self.respond(404, error="没有这条记录的时间信息 / No timing for this record")
-        return self.respond(200, load=data)
+        return self.respond(200, load=data, deployment=deployment)
 
     def export_metrics(self):
         """The last N minutes of samples as a zip; one at a time, since it reads a lot."""

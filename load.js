@@ -57,7 +57,7 @@ async function showLoad(kind,id,title,reveal=false){
   const reply=await fetch(`/load?${kind}=${id}`,{cache:'no-store'}),body=await reply.json();
   if(loadShown.id!==id)return;
   if(!reply.ok)throw Error(body.error);
-  loadData=body.load;
+  loadData=body.load;loadData.deployment=body.deployment;
   if(!loadData.charts.length){$('#loadRange').textContent='这段时间没有采样数据（采样记录只保留约一天，或监控当时已暂停）';loadData=null;return}
   loadView=[loadData.start,loadData.end];loadCursor=null;buildLoad();
  }catch(e){if(loadShown?.id===id)$('#loadRange').textContent=e.message}
@@ -65,7 +65,7 @@ async function showLoad(kind,id,title,reveal=false){
 // A stage as the page names it elsewhere: a step of the answer chain or of a build.
 const stageLabel=key=>(labels[key]||(typeof stageNames!=='undefined'&&stageNames[key])||key).split(' ')[0];
 function buildLoad(){
- const record=current||retained;
+ const record=loadData.deployment?loadData:current||retained;
  const rows=[{title:'任务时间轴',lanes:loadData.lanes},...loadRows(record)];
  $('#loadToggles').replaceChildren(...rows.map(row=>{
   const label=el('label',''),box=el('input','');box.type='checkbox';box.checked=!loadHidden.has(row.title);
@@ -126,13 +126,17 @@ function wireLoad(canvas){
  canvas.onpointerleave=()=>{loadCursor=null;$('#loadTip').hidden=true;drawLoad()};
  canvas.ondblclick=()=>{loadView=[loadData.start,loadData.end];drawLoad()};
 }
+// About four steps up an axis, of 1, 2, 2.5 or 5 times a power of ten; 2.5 only where it stays whole.
+function niceStep(top){
+ const rough=top/4,power=10**Math.floor(Math.log10(rough));
+ return [1,2,2.5,5,10].filter(m=>m!==2.5||power>=10).map(m=>m*power).find(v=>v>=rough);
+}
 // Seconds from the start of the task: what one compares runs by.
 const sinceTask=t=>num((t-loadData.task[0])/1000);
 function drawLoad(){
  if(!loadData)return;
  const [from,to]=loadView,style=getComputedStyle($('#loadPanel')),ink=style.getPropertyValue('--muted'),grid=style.getPropertyValue('--line');
- $('#loadRange').textContent=`${new Date(loadData.task[0]).toLocaleString('zh-CN',{hour12:false})} 开始 · 任务 ${num((loadData.task[1]-loadData.task[0])/1000)} s · 当前显示 ${sinceTask(from)} – ${sinceTask(to)} s`
-  +(loadCursor!=null?` · 光标 ${sinceTask(loadCursor)} s`:'');
+ $('#loadRange').textContent=`${new Date(loadData.task[0]).toLocaleString('zh-CN',{hour12:false})} 开始 · 任务 ${num((loadData.task[1]-loadData.task[0])/1000)} s · 当前显示 ${sinceTask(from)} – ${sinceTask(to)} s`;
  for(const row of loadData.rows){
   if(row.node.hidden)continue;
   const canvas=row.canvas,width=canvas.clientWidth,height=+(canvas.dataset.h||(canvas.dataset.h=canvas.height)),ratio=devicePixelRatio||1;
@@ -165,9 +169,18 @@ function drawLoad(){
    const first=Math.max(0,Math.floor((from-loadData.start)/loadData.step)-1),last=Math.min(loadData.size-1,Math.ceil((to-loadData.start)/loadData.step)+1);
    for(const line of row.lines)for(let i=first;i<=last;i++)if(line.filled[i]>top)top=line.filled[i];
    for(let i=first;bands.length&&i<=last;i++)top=Math.max(top,bands.reduce((n,l)=>n+(l.filled[i]||0),0));
-   top=row.title.includes('利用率')&&!row.title.includes('逐核')&&!row.title.includes('服务')?100:top*1.1||1;
-   const y=v=>4+(1-v/top)*(bottom-4);
-   g.textAlign='right';g.fillText(num(top),LOAD_LEFT-4,12);g.fillText('0',LOAD_LEFT-4,bottom);
+   const percent=row.title.includes('利用率')&&!row.title.includes('逐核')&&!row.title.includes('服务');
+   // room above the highest value, but a utilisation that stays within 100 ends there
+   const want=percent?100:row.title.includes('利用率按服务')&&top<=100?Math.min(100,top*1.05||1):top*1.05||1;
+   const step=niceStep(want);
+   top=percent?100:Math.ceil(want/step)*step;
+   const y=v=>8+(1-v/top)*(bottom-8);
+   g.textAlign='right';g.textBaseline='middle';
+   for(let v=0;v<=top+step/2;v+=step){
+    g.fillText(v?num(v):'0',LOAD_LEFT-4,y(v));
+    g.beginPath();g.moveTo(LOAD_LEFT,y(v));g.lineTo(width-LOAD_RIGHT,y(v));g.stroke();
+   }
+   g.textBaseline='alphabetic';
    g.beginPath();g.rect(LOAD_LEFT,0,plot,bottom+1);g.clip();
    // a band under the chart for each stage; several requests at once would only blur them
    const stageBars=loadData.lanes.length===1?loadData.lanes[0].bars:[],keys=loadData.rows[0].keys;
@@ -202,7 +215,9 @@ function drawLoad(){
      row.values[n].textContent=value==null?'—':num(value);
     }else{
      const found=loadStats(line,[loadData.task]);
-     row.values[n].textContent=found?`均 ${num(found.mean)} · 峰 ${num(found.peak)}`:'—';
+     const slot=row.values[n];slot.style.minWidth='';
+     slot.textContent=found?`均 ${num(found.mean)} · 峰 ${num(found.peak)}`:'—';
+     slot.style.minWidth=slot.getBoundingClientRect().width+'px';
     }
    });
   }
