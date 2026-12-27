@@ -362,15 +362,17 @@ function runDetail(r){
 function runsView(){
  const box=$('#libRunsBox');box.hidden=!data.runs.length;
  box.querySelector('summary').textContent=`建库记录 / Build history（${count(data.runs.length)}，清库后保留）`;
- const device=v=>v?.split(' · ').pop()||'—';
+ const device=v=>v?.split(' · ').pop().replace(/^Intel (Core .+ (?=CPU$))?/,'')||'—';
  $('#libRuns').replaceChildren(...data.runs.flatMap(r=>{
   const line=el('tr',''),pick=el('input',''),first=el('td','');
   pick.type='checkbox';pick.checked=chosen.has(r.ts);pick.setAttribute('aria-label','加入对比');
   pick.onchange=()=>{pick.checked?chosen.add(r.ts):chosen.delete(r.ts);compareView()};
   first.append(pick);line.append(first);
-  for(const cell of [new Date(r.ts).toLocaleString(),r.name,pipelineName(r),modeName(r),statuses[r.status]||r.status,
+  const when=new Date(r.ts),short=when.toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false});
+  for(const cell of [short,r.name,pipelineName(r),modeName(r),statuses[r.status]||r.status,
     `${count(r.files)} / ${count(r.failed)}`,count(r.chunks),count(r.images),num(r.seconds),
     rate(r.stages,'ocr'),rate(r.stages,'doc'),rate(r.stages,'image'),`${device(r.models.doc)} / ${device(r.models.image)}`])line.append(el('td',cell));
+  line.children[1].title=when.toLocaleString();
   // The pipeline cell opens what this build ran.
   const cell=line.children[3],show=el('button',`${opened.has(r.ts)?'▾':'▸'} ${cell.textContent}`,'run-open');
   show.type='button';show.title='查看流水线与模型部署';show.setAttribute('aria-expanded',opened.has(r.ts));

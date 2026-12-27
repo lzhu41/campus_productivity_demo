@@ -223,6 +223,15 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 #libChips{display:flex;flex-wrap:wrap;gap:6px}.lib-chip{display:inline-flex}.lib-chip button{border-radius:14px 0 0 14px;padding:5px 10px}.lib-chip button+button{border-radius:0;border-left:0;color:var(--muted);padding:5px 8px;font-size:12px}.lib-chip button:last-child{border-radius:0 14px 14px 0}.lib-chip button[aria-pressed="true"]{border-color:var(--accent);color:var(--accent);font-weight:600}.lib-chip small{margin-left:6px}
 #libHistory:not([hidden]){color:#b45309;font-size:12px;margin:4px 0}
 .tasks.single{grid-template-columns:minmax(0,1fr)}
+/* Build history: one line per value, numbers right-aligned under their headings, text left-aligned. */
+#libRunsTable th,#libRunsTable td{text-align:left;padding:6px 5px;vertical-align:middle}
+#libRunsTable th{white-space:nowrap;vertical-align:bottom;line-height:1.35}
+#libRunsTable>tbody>tr>td:not([colspan]){white-space:nowrap}
+#libRunsTable th:nth-child(n+7):nth-child(-n+13),#libRunsTable>tbody>tr>td:not([colspan]):nth-child(n+7):nth-child(-n+13){text-align:right;font-variant-numeric:tabular-nums}
+#libRunsTable>tbody>tr>td:not([colspan]):nth-child(3){white-space:normal;min-width:9em;overflow-wrap:anywhere}
+#libRunsTable>tbody>tr>td:not([colspan]):nth-child(4){white-space:normal;min-width:15em}
+#libRunsTable>tbody>tr>td:not([colspan]):nth-child(5),#libRunsTable>tbody>tr>td:not([colspan]):nth-child(14){white-space:normal;min-width:8em}
+#libRunsTable .run-open{text-align:left}#libRunsTable td:before{content:none}
 #libTexts li{margin:6px 0}#libTexts div{white-space:pre-wrap;overflow-wrap:anywhere}
 </style>
 <main>
@@ -337,7 +346,7 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <div class="scroll"><table class="libNumbers"><thead><tr><th>指标</th><th>空闲</th><th>平均</th><th>峰值</th></tr></thead><tbody id="libLoad"></tbody></table></div></div></div>
 <details id="libRunsBox" hidden><summary></summary><button id="libCsv" type="button">下载 CSV</button>
 <small>勾选两条以上记录即可逐项对比，每项最好值加粗</small>
-<div class="scroll"><table><thead><tr><th>对比</th><th>时间</th><th>名称</th><th>流水线</th><th>执行方式</th><th>状态</th><th>文件 / 失败</th><th>文本块</th><th>图片</th><th>总耗时 s</th><th>OCR 张图/s</th><th>文本向量 块/s</th><th>图像向量 张/s</th><th>设备（文本 / 图像）</th></tr></thead><tbody id="libRuns"></tbody></table></div>
+<div class="scroll"><table id="libRunsTable"><thead><tr><th>对比</th><th>时间</th><th>名称</th><th>流水线</th><th>执行方式</th><th>状态</th><th>文件<br>/ 失败</th><th>文本块</th><th>图片</th><th>总耗时<br>s</th><th>OCR<br>张图/s</th><th>文本向量<br>块/s</th><th>图像向量<br>张/s</th><th>设备<br>（文本 / 图像）</th></tr></thead><tbody id="libRuns"></tbody></table></div>
 <div id="libCompareBox" hidden><h3>方案对比 / Comparison</h3><div class="scroll"><table class="libNumbers" id="libCompare"></table></div></div></details>
 <details id="offlineCheck"><summary>链路自检（合成样例，可选）：不读目录，只检查文本向量和 OCR 能否调用</summary>
 <div id="offlineTask" tabindex="-1">
