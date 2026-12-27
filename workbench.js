@@ -1523,6 +1523,15 @@ const host=p=>p.source==='cpu',npu=p=>p.source==='npu';
 // One block per piece of hardware, each headed by the device it measures.
 // Each hardware card folds away by its title; this browser remembers which ones.
 const folded=new Set(JSON.parse(localStorage.getItem('foldedCards')||'[]'));
+// How many charts sit side by side; the panel widens with it. This browser remembers the choice.
+function loadLayout(){
+ const columns=['1','2','3'].includes(localStorage.loadColumns)?localStorage.loadColumns:'2';
+ $('#loadCols').value=columns;
+ $('main').dataset.loadCols=columns;
+ $('aside').style.setProperty('--load-cols',columns);
+}
+$('#loadCols').onchange=()=>{localStorage.loadColumns=$('#loadCols').value;loadLayout();if(windowData)plots()};
+loadLayout();
 const groups=Object.fromEntries([['cpu','CPU',site.cpu_short],['mem','系统内存',''],['igpu','核显',site.igpu],['npu','NPU',''],['dgpu','独显',site.dgpu]].map(([key,title,device])=>{
  const box=el('div','','hardware'),head=el('h3',title),body=el('div','','charts');
  box.dataset.hw=key;if(device&&device!==title)head.append(el('small',device));

@@ -66,7 +66,7 @@ td:last-child,td:nth-last-child(2){text-align:right}td,th{border-color:var(--lin
 #flows h2{display:flex;justify-content:space-between;align-items:center;font-size:16px}#flows h2 small{font-weight:400}
 #runPanel{background:var(--tint);padding:10px;border-radius:8px;white-space:pre-line}progress{width:100%;accent-color:var(--accent)}
 aside details{margin-top:10px;border-top:1px solid #476074;padding-top:8px;white-space:pre-line}
-aside summary{color:#e6f2ff}aside h2{margin:0}#metricsExport{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:8px 0;font-size:13px}#metricsExport input{width:5em}#plots figure{margin:6px 0}#plots figcaption{display:flex;justify-content:space-between;align-items:baseline}
+#loadColsBox{display:block;font-size:13px;margin:6px 0}aside summary{color:#e6f2ff}aside h2{margin:0}#metricsExport{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:8px 0;font-size:13px}#metricsExport input{width:5em}#plots figure{margin:6px 0}#plots figcaption{display:flex;justify-content:space-between;align-items:baseline}
 #plots strong{font-size:19px}#plots canvas{height:68px;display:block;background:transparent;cursor:crosshair}
 #cursor{display:block;min-height:24px;font-size:12px;color:#fff}#band{display:block;height:21px;background:transparent}
 @media(max-width:1200px){.chain{grid-template-columns:repeat(4,minmax(0,1fr))}.task{grid-template-columns:1fr 1fr}.task .actions{grid-area:1/2;justify-self:end}}
@@ -187,9 +187,9 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 .prepare-actions{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
 .prepare-actions button{min-height:44px}
 .prepare-results{margin:6px 0;padding-inline-start:20px;overflow-wrap:anywhere}
-#plots .hardware{margin:8px 0;padding:6px 8px 2px;border:1px solid #ffffff26;border-radius:8px}#plots h3{margin:0;font-size:14px;color:#e6f2ff;display:flex;flex-wrap:wrap;gap:8px;align-items:baseline}#plots h3 small{font-size:12px;font-weight:400;color:#9fc0d8}#plots .charts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 12px}#plots .charts figure:last-child:nth-child(odd){grid-column:1/-1}#plots figure{min-width:0;margin:4px 0}#plots .cards{font-size:12px;font-variant-numeric:tabular-nums}#plots .cards div{padding:1px 0}#plots h3{cursor:pointer;user-select:none}#plots h3::before{content:"▾";width:10px;color:#9fc0d8}#plots .folded h3::before{content:"▸"}#plots .folded{padding-bottom:6px}#plots .folded>div{display:none}
+#plots .hardware{margin:8px 0;padding:6px 8px 2px;border:1px solid #ffffff26;border-radius:8px}#plots h3{margin:0;font-size:14px;color:#e6f2ff;display:flex;flex-wrap:wrap;gap:8px;align-items:baseline}#plots h3 small{font-size:12px;font-weight:400;color:#9fc0d8}#plots .charts{display:flex;flex-wrap:wrap;gap:2px 12px}#plots .charts figure{flex:1 1 calc((100% - (var(--load-cols,2) - 1) * 12px) / var(--load-cols,2))}#plots figure{min-width:0;margin:4px 0}#plots .cards{font-size:12px;font-variant-numeric:tabular-nums}#plots .cards div{padding:1px 0}#plots h3{cursor:pointer;user-select:none}#plots h3::before{content:"▾";width:10px;color:#9fc0d8}#plots .folded h3::before{content:"▸"}#plots .folded{padding-bottom:6px}#plots .folded>div{display:none}
 #plots figcaption{font-size:13px;flex-wrap:wrap}#plots strong{font-size:16px}
-@media(min-width:981px){main{grid-template-columns:minmax(0,1fr) clamp(420px,31vw,600px)}main>header{grid-row:1}main>#services{grid-column:1;grid-row:2}main>div{grid-column:1;grid-row:3}main>aside{grid-column:2;grid-row:2/span 2}main:has(aside[hidden]){grid-template-columns:minmax(0,1fr)}}
+@media(min-width:981px){main{grid-template-columns:minmax(0,1fr) clamp(420px,31vw,600px)}main>header{grid-row:1}main>#services{grid-column:1;grid-row:2}main>div{grid-column:1;grid-row:3}main[data-load-cols="1"]{grid-template-columns:minmax(0,1fr) clamp(300px,22vw,380px)}main[data-load-cols="3"]{grid-template-columns:minmax(0,1fr) clamp(600px,46vw,900px)}main>aside{grid-column:2;grid-row:2/span 2}main:has(aside[hidden]){grid-template-columns:minmax(0,1fr)}}
 @media(max-width:1500px){.console{grid-template-columns:minmax(0,1fr)}#endpoint{position:static;max-height:none}}
 #platforms{order:-1;flex-basis:100%;display:flex;flex-wrap:wrap;gap:8px;min-height:36px}#platforms[hidden]{display:none}
 #platforms a{display:inline-flex;align-items:center;min-height:36px;padding:0 18px;border:1px solid var(--line);border-radius:18px;background:var(--card);color:inherit;text-decoration:none}
@@ -203,7 +203,7 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 #results tr[hidden]{display:none}#results .resultDetail>td{background:var(--paper);white-space:normal}
 .lib-grid{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:14px;margin-top:8px}
 @media(max-width:750px){.lib-grid{grid-template-columns:minmax(0,1fr)}}
-.lib-grid>div{min-width:0}#libImage{max-width:100%}
+.lib-grid>div{min-width:0}.lib-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;align-content:start}.lib-form>*{grid-column:1/-1;margin:0;min-width:0}.lib-form>.half{grid-column:span 1}.lib-form>.field{display:flex;flex-direction:column;justify-content:flex-end;gap:2px}.lib-form>.field>select,.lib-form>.field>input{width:100%;box-sizing:border-box;margin:0}.lib-form>[hidden]{display:none}@media(max-width:600px){.lib-form>.half{grid-column:1/-1}}#libImage{max-width:100%}
 #libFolders{max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:6px 8px;margin-bottom:8px}
 .lib-folder{display:flex;gap:6px;align-items:baseline;flex-wrap:wrap}
 .lib-models{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px}.lib-on:before{content:"● ";color:#22c55e}.lib-off{color:var(--muted)}.lib-off:before{content:"○ "}
@@ -285,23 +285,25 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <small>勾选测试机上的目录（可多选，含子目录）；自有数据请复制到 <code id="libRoot"></code>。系统按内容分流：TXT/MD 和 PDF 文字页直接分块；图片、PDF 扫描页和插图做 OCR；轻量多模态流水线还给图片做图像向量。</small>
 <div id="libError" role="alert"></div>
 <div class="lib-grid">
-<div><h3>建库 / Build</h3>
-<label>流水线 <select id="libPipeline"><option value="text">文本型 · OCR + 文本向量 + 重排</option><option value="light" selected>轻量多模态 · 文本向量 + SigLIP2 图像向量</option></select></label>
-<label title="整条：整条 OCR 流水线起一个服务；拆分：每个模型单独起服务">OCR 部署 <select id="libDeploy"><option value="split" selected>拆分成多个模型服务</option><option value="whole">整条流水线一个服务</option></select></label>
-<label title="官方：PaddleOCR 通用 OCR 流水线的渲染、前后处理和步骤；本项目：此前自行实现的 OCR">OCR 实现 <select id="libImpl"><option value="official" selected>官方 PaddleOCR 流水线</option><option value="own">本项目实现</option></select></label>
-<label id="libStdBox">OCR 设备 <select id="libStd"></select></label>
+<div class="lib-form"><h3>建库 / Build</h3>
+<label class="field">流水线 <select id="libPipeline"><option value="text">文本型 · OCR + 文本向量 + 重排</option><option value="light" selected>轻量多模态 · 文本向量 + SigLIP2 图像向量</option></select></label>
+<label class="field half" title="整条：整条 OCR 流水线起一个服务；拆分：每个模型单独起服务">OCR 部署 <select id="libDeploy"><option value="split" selected>拆分成多个模型服务</option><option value="whole">整条流水线一个服务</option></select></label>
+<label class="field half" title="官方：PaddleOCR 通用 OCR 流水线的渲染、前后处理和步骤；本项目：此前自行实现的 OCR">OCR 实现 <select id="libImpl"><option value="official" selected>官方 PaddleOCR 流水线</option><option value="own">本项目实现</option></select></label>
+<label class="field half" id="libStdBox">OCR 设备 <select id="libStd"></select></label>
 <small id="libImplNote"></small>
-<label title="用于比较两种读法：直接读 PDF 文字层，或把每页渲染成图做 OCR">PDF 处理 <select id="libPdf"><option value="ocr" selected>全部页面做 OCR（pdftoppm 渲染 + PP-OCRv5）</option><option value="text">读文字层（pdftotext），扫描页和插图做 OCR</option></select></label>
+<label class="field" title="用于比较两种读法：直接读 PDF 文字层，或把每页渲染成图做 OCR">PDF 处理 <select id="libPdf"><option value="ocr" selected>全部页面做 OCR（pdftoppm 渲染 + PP-OCRv5）</option><option value="text">读文字层（pdftotext），扫描页和插图做 OCR</option></select></label>
 <small id="libPdfNote"></small>
-<label>分块 <select id="libChunk"><option value="paragraph" selected>按空行分段，不合并</option><option value="merge">同页短段落合并到一块</option></select></label>
-<div class="toolbar"><label>每块最多 <input id="libSize" type="number" min="100" max="500" value="400"> 字（100–500）</label><label>相邻重叠 <input id="libOverlap" type="number" min="0" max="250" value="40"> 字（<span id="libOverlapRange">0–200</span>）</label></div>
+<label class="field">分块 <select id="libChunk"><option value="paragraph" selected>按空行分段，不合并</option><option value="merge">同页短段落合并到一块</option></select></label>
+<label class="field half">每块最多字数（100–500）<input id="libSize" type="number" min="100" max="500" value="400"></label>
+<label class="field half"><span>相邻重叠字数（<span id="libOverlapRange">0–200</span>）</span><input id="libOverlap" type="number" min="0" max="250" value="40"></label>
 <div id="libCutError" role="alert"></div>
 <small id="libCutNote"></small>
 <div id="libFolders"></div>
 <div id="libHistory" class="lib-note" hidden>02 现在显示的是一条历史任务的配置；这里按当前编排草稿执行。<button id="libDraft" type="button">02 返回当前草稿</button></div>
 <div class="lib-models" id="libModels"></div>
 <small>检测、识别、文本向量用链路编排中当前选中的模型</small>
-<div class="toolbar"><label>名称 <input id="libName" maxlength="40" value="dataset1"></label><label id="libImageBox">图像向量 <select id="libImage"></select></label></div>
+<label class="field half">名称 <input id="libName" maxlength="40" value="dataset1"></label>
+<label class="field half" id="libImageBox">图像向量 <select id="libImage"></select></label>
 <div class="toolbar"><label>执行方式 <select id="libMode"><option value="serial">串行 / Serial</option><option value="parallel">并行 / Parallel</option></select></label>
 <span id="libWorkers" hidden><label>解析+OCR 并发 <select data-stage-workers="ocr"><option>1</option><option>2</option><option selected>4</option></select></label> <label>文本向量并发 <select data-stage-workers="doc"><option>1</option><option selected>2</option><option>4</option></select></label> <label id="libImageWorkers">图像向量并发 <select data-stage-workers="image"><option>1</option><option selected>2</option><option>4</option></select></label></span></div>
 <label title="默认每个文件都走完整流水线，用于测性能"><input type="checkbox" id="libReuse"> 沿用缓存（只处理新增或改动的文件）</label>
@@ -360,6 +362,7 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <div class="scroll"><table><thead><tr><th>时间</th><th>模型 · 精度</th><th>引擎 · 设备</th><th>配置</th><th>测试</th><th>成功 / 失败</th><th>P50 ms</th><th>P95 ms</th><th>QPS</th><th>业务吞吐</th><th>其他指标</th></tr></thead><tbody id="resultRows"></tbody></table></div></section>
 </div>
 <aside hidden><h2>实时负载 / <span data-site="name">P1</span> · 30 s</h2><small id="sampleClock">等待采样 / Waiting</small>
+<label id="loadColsBox">面板布局 <select id="loadCols"><option value="1">窄 · 1 列</option><option value="2" selected>宽 · 2 列</option><option value="3">更宽 · 3 列</option></select></label>
 <form id="metricsExport" action="/metrics.zip" method="get">下载指标 最近 <input type="number" name="minutes" min="1" max="120" step="1" value="5" required aria-label="分钟数 / Minutes"> 分钟 <button type="submit">下载 / Download</button></form>
 <div id="plots"></div>
 <canvas id="band" aria-label="阶段时间轴"></canvas><span id="cursor"></span>
