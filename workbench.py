@@ -121,6 +121,22 @@ def results_csv(rows):
     return out.getvalue().encode("utf-8-sig")  # the mark lets Excel read the Chinese text
 
 
+async def llm_report(api, trace, before):
+    """What one question sent to the language model and got back, stage by stage."""
+    calls = {name: dict(trace.usage.get(name, {}), text=sent["text"], reply=sent["reply"])
+             for name, sent in trace.sent.items()}
+    question = next((sent["question"] for sent in trace.sent.values() if sent["question"]), None)
+    cached, tokens = None, None
+    if hasattr(api, "prompt_cache"):
+        after = await api.prompt_cache()
+        total = [c.get("prompt_tokens") for c in calls.values()]
+        # the totals are the whole server's: trust the difference only if nothing else was sent meanwhile
+        if before and after and None not in total and after["queries"]-before["queries"] == sum(total):
+            cached = int(after["hits"]-before["hits"])
+        tokens = await api.token_count(question) if question else None
+    return dict(question=question, question_tokens=tokens, cached=cached, calls=calls)
+
+
 def history_group(kind):
     return "online" if kind in ("ask", "bench") else kind
 
@@ -321,7 +337,7 @@ class Job:
         for row in rows:
             trace = row["trace"]
             details.append(dict(warm=row["warm"], ok=row["ok"], finished=row["finished"],
-                                error=row.get("error"), answer=row.get("answer"),
+                                error=row.get("error"), answer=row.get("answer"), llm=row.get("llm"),
                                 internal_ms=trace.internal.copy(),
                                 ms=trace.copy(), ts=trace.timestamps.copy(), counts=trace.counts.copy(),
                                 nodes=snapshot(trace, keys, row["finished"])))
@@ -368,6 +384,8 @@ class Job:
                 trace.skipped.add("ttft")
             row = dict(trace=trace, warm=warm, finished=False, ok=False)
             self.rows.append(row)
+            # read outside the timed stages; only a single question can be told apart in the server's totals
+            before = await api.prompt_cache() if self.kind == "ask" and hasattr(api, "prompt_cache") else None
             try:
                 with stage(trace, "total"):
                     answer = await ask(args, api, search, trace)
@@ -378,6 +396,8 @@ class Job:
             except (ValueError, RuntimeError, OSError, KeyError, TypeError, IndexError) as exc:
                 row["error"] = type(exc).__name__
             finally:
+                if self.kind == "ask" and getattr(trace, "sent", None):
+                    row["llm"] = await llm_report(api, trace, before)
                 row["finished"] = True
 
         pending = iter(range(self.options["total"]))

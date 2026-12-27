@@ -281,6 +281,10 @@ main section[id]>.foldHead{min-height:49px}
 .run-rename.record-pin{opacity:.35;filter:grayscale(1)}.run-rename.record-pin[aria-pressed=true]{opacity:1;filter:none}
 :is(.recordTools,#libRunsTable) .run-rename{border:0;background:none;color:var(--muted);min-height:0;margin:0;padding:0 4px;font-size:13px;cursor:pointer}
 #results td:first-child>b,#results td:first-child>span{display:block}#results td:first-child>.recordTools{display:flex;margin:0}#results td:first-child{white-space:nowrap}
+.llmStats{display:flex;flex-direction:column;gap:2px}.llmStats table{display:table;width:auto;margin:2px 0;font-size:12px;font-variant-numeric:tabular-nums}
+.llmStats thead{display:table-header-group}.llmStats tbody{display:table-row-group}.llmStats tbody tr{display:table-row;border:0}
+.llmStats table :is(th,td){display:table-cell;text-align:right;white-space:nowrap;padding:3px 10px;border-bottom:1px solid var(--line)}
+.llmStats table :is(th,td):first-child{text-align:left;grid-column:auto;font-weight:600}.llmStats table td:before,.llmStats table td:after{content:none}
 </style>
 <nav id="platforms" aria-label="平台 / Platform" hidden></nav>
 <header id="pageHead"><h1>Campus Productivity Solution Demo　<small>{{label}}</small></h1>
@@ -416,7 +420,7 @@ main section[id]>.foldHead{min-height:49px}
 <div id="audioOptions" hidden><label>语音 <input id="wav" type="file" accept=".wav"></label><small>16 kHz PCM16 · 单声道 ≤30 s</small></div>
 <div id="benchOptions" hidden><label>并发 <select id="parallel"></select></label> <label>请求 <input type="number" id="total" value="4" min="1" max="24"></label></div>
 <button class="primary" id="onlineRun" disabled>执行问答 / Ask</button>
-<div id="onlineAnswer" role="status" hidden><b id="onlineAnswerState"></b><div id="onlineAnswerText" tabindex="0"></div></div></div></div></div></section>
+<div id="onlineAnswer" role="status" hidden><b id="onlineAnswerState"></b><div id="onlineAnswerText" tabindex="0"></div><div id="onlineStats"></div></div></div></div></div></section>
 <section id="historyPanel" style="grid-column:1/-1"><h2><i>05</i>任务记录 / History</h2><label>类型 <select id="historyKind"><option value="online">在线问答 / 基准测试</option><option value="probe">单模型测速</option></select></label>
 <select id="history" aria-label="任务记录"></select><span id="historyTools" class="recordTools"></span>
 <button id="export" disabled>下载 JSON</button>

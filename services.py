@@ -16,6 +16,15 @@ except ImportError:  # Standard-library demo and mock clients
 active_stage = ContextVar("active_stage", default=None)
 
 
+def record_sent(messages, reply, question):
+    """Keep the text of one language-model call beside its token counts, so a page can count its words."""
+    current = active_stage.get()
+    if current:
+        trace, name = current
+        getattr(trace, "sent", {})[name] = dict(text="\n".join(m["content"] for m in messages),
+                                                reply=reply, question=question)
+
+
 def record_usage(data):
     current = active_stage.get()
     usage = data.get("usage")
@@ -132,6 +141,7 @@ class External:
                     if body == "[DONE]":
                         if not chunks:
                             raise ValueError("空回答")
+                        record_sent(messages, "".join(chunks), context.get("question"))
                         return "".join(chunks)
                     packet = json.loads(body)
                     record_usage(packet)
@@ -149,7 +159,38 @@ class External:
         text = data["choices"][0]["message"]["content"].strip()
         if not text:
             raise ValueError("LLM 返回为空")
+        record_sent(messages, text, context.get("question"))
         return text
+
+    async def llm_side(self, path, body=None):
+        """A side endpoint of the language-model server (vLLM), or None where it has none."""
+        url = self.config["llm"]["url"].removesuffix("/v1/chat/completions")+path
+        key = os.getenv("P1_LLM_KEY")
+        headers = {"Authorization": "Bearer " + key} if key else {}
+        try:
+            reply = await (self.client.get(url, headers=headers, timeout=5) if body is None
+                           else self.client.post(url, headers=headers, json=body, timeout=5))
+            reply.raise_for_status()
+            return reply
+        except TransportError:
+            return None
+
+    async def prompt_cache(self):
+        """vLLM's running totals of prompt tokens looked up in its prefix cache, and found there."""
+        reply = await self.llm_side("/metrics")
+        if reply is None:
+            return None
+        found = {kind: [float(line.rsplit(" ", 1)[1]) for line in reply.text.splitlines()
+                        if line.startswith("vllm:prefix_cache_%s_total{" % kind)] for kind in ("queries", "hits")}
+        return {kind: sum(values) for kind, values in found.items()} if all(found.values()) else None
+
+    async def token_count(self, text):
+        reply = await self.llm_side("/tokenize", dict(model=self.config["llm"]["model"], prompt=text,
+                                                      add_special_tokens=False))
+        try:
+            return None if reply is None else reply.json()["count"]
+        except (ValueError, KeyError, TypeError):
+            return None
 
     async def plan(self, question):
         return json.loads(await self.chat(

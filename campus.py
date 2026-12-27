@@ -128,6 +128,7 @@ class Trace(dict):
         super().__init__()
         self.timestamps = {}
         self.usage = {}
+        self.sent = {}  # what each language-model stage was sent and wrote back
         self.internal = {}
         self.counts = {}
         self.failed = None

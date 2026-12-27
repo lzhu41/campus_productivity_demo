@@ -1215,6 +1215,35 @@ function resultCards(root,job,row){
  root.replaceChildren(config,grid);
  if(job.problem||row?.error)root.append(el('div',job.problem||row.error,'issue'));
 }
+// What the question cost the language model: lengths in tokens and words, first-token time and output rate.
+const words=text=>[...new Intl.Segmenter('zh',{granularity:'word'}).segment(text||'')].filter(s=>s.isWordLike).length;
+function llmStats(row){
+ const llm=row?.llm,box=el('div','','llmStats');
+ if(!llm)return box;
+ const names={answer:'回答',plan:'日期解析',terms:'检索词'},keys=Object.keys(names).filter(k=>llm.calls[k]);
+ const length=(tokens,wordCount)=>`${tokens==null?'N/A':count(tokens)} token · ${wordCount==null?'—':count(wordCount)} 词`;
+ const sum=list=>list.some(x=>x==null)?null:list.reduce((a,b)=>a+b,0);
+ // With no cache hit at all every call was read in full; with some, the server only totals them.
+ const hits=(prompt,wordCount,all)=>llm.cached===0?[length(0,0),length(prompt,wordCount)]
+  :llm.cached==null?['N/A','N/A']:all?[length(llm.cached,null),length(prompt==null?null:prompt-llm.cached,null)]:['见合计','见合计'];
+ const lines=keys.map(k=>{
+  const c=llm.calls[k],n=row.nodes?.[k],prompt=words(c.text);
+  return {name:names[k],prompt:c.prompt_tokens,promptWords:prompt,output:c.completion_tokens,outputWords:words(c.reply),ms:n?.ms,
+   cells:[length(0,0),length(c.prompt_tokens,prompt),...hits(c.prompt_tokens,prompt),length(c.completion_tokens,words(c.reply)),
+    k==='answer'?val(row.ms?.ttft):'—',val(n?.rate)]};
+ });
+ const all=key=>sum(lines.map(l=>l[key])),ms=all('ms'),output=all('output');
+ lines.push({name:'合计',cells:[length(0,0),length(all('prompt'),all('promptWords')),...hits(all('prompt'),all('promptWords'),true),
+  length(output,all('outputWords')),'—',val(output==null||!ms?null:output/ms*1000)]});
+ const table=el('table',''),head=el('tr',''),body=el('tbody',''),thead=el('thead','');
+ head.append(...['模型调用','历史','新 prompt','缓存命中','需 prefill','输出','TTFT ms','输出 token/s'].map(x=>el('th',x)));
+ for(const line of lines){const tr=el('tr','');tr.append(...[line.name,...line.cells].map(x=>el('td',x)));body.append(tr)}
+ thead.append(head);table.append(thead,body);
+ const scroll=el('div','','scroll');scroll.append(table);
+ box.append(el('small',`你的问题 ${length(llm.question_tokens,llm.question==null?null:words(llm.question))}（已包含在新 prompt 里）`),scroll,
+  el('small','每次提问独立、不带之前的对话，所以历史为 0。新 prompt = 系统指令 + 问题 + 日程 + 检索到的资料。token 数和缓存命中来自服务端；词数由浏览器对发送和生成的文字分词得出，不含对话模板标记。输出 token/s 含首字等待，和 05 一致。'));
+ return box;
+}
 // The answer of a question, shown under the button that asked it.
 function answerView(job,row){
  if(job.kind!=='ask'&&job.kind!=='bench')return;
@@ -1223,6 +1252,7 @@ function answerView(job,row){
  $('#onlineAnswerState').textContent=running?'回答生成中… / Answering':failed?'没有得到回答 / Failed'
   :`回答 / Answer${row?.ms?.total!=null?` · 全程 ${val(row.ms.total)} ms`:''}${row?.ms?.ttft!=null?` · 首字 ${val(row.ms.ttft)} ms`:''}`;
  $('#onlineAnswerText').textContent=running?'':job.problem||row?.answer||row?.error||'';
+ $('#onlineStats').replaceChildren(...running?[]:[llmStats(row)]);
 }
 function render(job){
  retained=null;
