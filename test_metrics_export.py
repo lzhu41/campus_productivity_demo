@@ -52,6 +52,11 @@ class ExportTests(unittest.TestCase):
 class PauseTests(unittest.TestCase):
     def test_nothing_is_collected_while_the_flag_exists(self):
         with tempfile.TemporaryDirectory() as folder:
+            busy = monitor.busy_flag(Path(folder)/"host.jsonl")
+            self.assertEqual(monitor.service_period(busy, 0), 1)
+            busy.touch()
+            now = busy.stat().st_mtime
+            self.assertEqual((monitor.service_period(busy, now+1), monitor.service_period(busy, now+11)), (.5, 1))
             flag = monitor.pause_flag(Path(folder)/"host.jsonl")
             stop, sessions = threading.Event(), []
 

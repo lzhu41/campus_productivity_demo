@@ -462,8 +462,22 @@ def gpu_cycles(pids, root=Path("/proc")):
     return cards
 
 
-def services(out, stop):
-    """Processor and GPU time of each model service every second; memory every fifth, being dearer."""
+def busy_flag(samples):
+    """The web service keeps touching this file while it runs a task."""
+    return Path(samples).with_suffix(".busy")
+
+
+def service_period(flag, now):
+    """Seconds between service samples: a task is followed closely, an idle machine cheaply."""
+    try:
+        return .5 if flag and now - flag.stat().st_mtime < 10 else 1
+    except OSError:
+        return 1
+
+
+def services(out, stop, flag=None):
+    """Processor and GPU time of each model service every second, or every half while a task runs;
+    memory every fifth sample, being dearer."""
     names, groups, memory, before, count = {}, {}, {}, {}, 0
     while not stop.is_set():
         begin = time.monotonic()
@@ -490,7 +504,9 @@ def services(out, stop):
             found[name] = entry
         before, count = now, count+1
         out.put(dict(source="svc", ts=time.time_ns()//1000000, groups=found))
-        stop.wait(max(0, 1-(time.monotonic()-begin)))
+        # waits in short steps, so that a task starting is noticed at once
+        while not stop.is_set() and time.monotonic()-begin < service_period(flag, time.time()):
+            stop.wait(.1)
 
 
 def rotate(log, path, limit):
@@ -544,7 +560,7 @@ def collect(args, names, flag, stop):
     jobs.extend(threading.Thread(target=gpu, args=(rows, n, done, names.get(n, "")))
                 for n in (args.gpu or sorted(names) or [0]))
     jobs.extend(threading.Thread(target=npu, args=(rows, device, done)) for device in npu_devices()[:1])
-    jobs.append(threading.Thread(target=services, args=(rows, done)))
+    jobs.append(threading.Thread(target=services, args=(rows, done, busy_flag(args.output))))
     groups = topology()
     before = counters()
     prev = time.monotonic()

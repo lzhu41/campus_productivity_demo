@@ -95,6 +95,22 @@ def same_instances(observations, frozen):
                for id, (state, inode) in observations.items()) and observations.keys() == frozen.keys()
 
 
+def mark_busy(server, stopping):
+    """Tell the sampler when a task runs, by keeping a file beside its samples fresh."""
+    flag, touched = Path(server.samples).with_suffix(".busy"), 0
+    while not stopping.wait(.2):
+        try:
+            if not server.desk.slot.locked():
+                if touched:
+                    flag.unlink(missing_ok=True)
+                    touched = 0
+            elif time.monotonic()-touched > 2:
+                flag.touch()
+                touched = time.monotonic()
+        except OSError:
+            touched = 0
+
+
 def cleanup_idle(server, stopping):
     while not stopping.wait(30):
         if not server.desk.slot.acquire(blocking=False):
@@ -993,6 +1009,8 @@ if __name__ == "__main__":
             stopping = threading.Event()
             cleaner = threading.Thread(target=cleanup_idle, args=(server, stopping), daemon=True)
             cleaner.start()
+            if server.samples:
+                threading.Thread(target=mark_busy, args=(server, stopping), daemon=True).start()
             try:
                 server.serve_forever()
             finally:
