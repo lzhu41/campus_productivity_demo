@@ -23,6 +23,7 @@ import threading
 import time
 
 import affinity
+import bline
 import monitor
 import ovms_extra
 import vllm_pooling
@@ -86,6 +87,9 @@ def units(prefix="case1", offset=0, igpu_llm=False, weights=None):
         result["UHD770/llm"] = Unit("UHD770", "llm", port, "llm", LLM, f"{prefix}-llm-{port}")
     else:
         result["B70/llm"] = Unit("B70", "llm", port, LLM, LLM, f"{prefix}-b70-35-{port}")
+        if weights and bline.present(weights):
+            own = bline.PORT+offset
+            result[bline.BROKER] = Unit("B70", bline.ROLE, own, bline.FOLDER, bline.MODEL, f"{prefix}-bline-{own}")
     return result
 
 
@@ -99,6 +103,13 @@ def is_vllm(unit):
 def kind(unit):
     """Which settings a unit takes: vLLM arguments, CPU binding, or none for a GPU."""
     return "B70" if is_vllm(unit) else "CPU" if unit.device == "CPU" else "UHD770"
+
+
+def is_bline(unit):
+    return unit.role == bline.ROLE
+
+
+TAKEN = bline.TAKEN
 
 
 class Refused(Exception):
@@ -196,6 +207,8 @@ def nodes(unit, settings):
     """(node, gid) of every GPU a container maps."""
     if unit.device == "CPU":
         return []
+    if is_bline(unit):  # one or two cards, as many as the machine has
+        return [card[:2] for card in renders("B70")[:2]]
     need = parallel(settings) if is_vllm(unit) else 1
     if need == 1:
         return [render(unit.device)[:2]]
@@ -221,7 +234,7 @@ def base_dir(root, unit):
         return ovms_extra.folder(root, unit.role, unit.device)
     if is_pooling(unit):
         return root/"vllm"/unit.folder
-    return (root if unit.device == "CPU" or is_vllm(unit) else root/"uhd")/unit.folder
+    return (root if unit.device == "CPU" or is_vllm(unit) or is_bline(unit) else root/"uhd")/unit.folder
 
 
 def model_dir(root, unit):
@@ -233,6 +246,8 @@ def model_dir(root, unit):
             "Unsafe model tree")
     if is_pooling(unit):
         require(vllm_pooling.present(root, unit.role), "Missing model weights")
+    elif is_bline(unit):
+        require(any(folder.glob("*.safetensors")), "Missing model weights")
     elif is_vllm(unit):
         config = json.loads((folder/"config.json").read_text())
         q = config["quantization_config"]
@@ -272,6 +287,8 @@ def cpulist(text):
 
 def command(unit, settings):
     """Container arguments after the image, identical to deploy.sh."""
+    if is_bline(unit):
+        return bline.COMMAND
     if is_pooling(unit):
         return ["/model", "--served-model-name", unit.model, "--runner", "pooling", "--dtype", "float16",
                 "--enforce-eager", "--max-model-len", "512",
@@ -321,15 +338,15 @@ def verify(info, cpus):
                 "CPU binding mismatch")
 
 
-def ready(unit):
-    llm = is_vllm(unit) or is_pooling(unit)
+def ready(unit, headers=None):
+    llm = is_vllm(unit) or is_pooling(unit) or is_bline(unit)
     ocr = is_classic(unit)
     path = "/v2/models/"+unit.model if ocr else ("/v1/models" if llm else "/v3/models")
     try:
         for endpoint in ("/health" if llm else "/v2/health/ready", path):
             conn = http.client.HTTPConnection("127.0.0.1", unit.port, timeout=.6)
             try:
-                conn.request("GET", endpoint)
+                conn.request("GET", endpoint, headers=headers or {})
                 response = conn.getresponse()
                 if response.status != 200:
                     return False
@@ -352,7 +369,7 @@ def age(info):
     return (datetime.now(timezone.utc)-started).total_seconds()
 
 
-def gpu_free(node, own, shared=()):
+def gpu_free(node, own, shared=(), message="GPU in use by another container"):
     """Refuse to start while another running container already maps this GPU."""
     ids = (docker("ps", "-q", "--no-trunc") or "").split()
     for cid in ids:
@@ -364,7 +381,7 @@ def gpu_free(node, own, shared=()):
         if name == "/"+own or name[1:] in shared:
             continue
         require(not any(d["PathOnHost"] == str(node) for d in json.loads(devices) or []),
-                "GPU in use by another container")
+                message)
 
 
 class Broker:
@@ -381,8 +398,20 @@ class Broker:
     def folder(self, unit):
         return base_dir(self.root, unit)
 
+    def bline_matches(self, unit, info):
+        host = info["HostConfig"]
+        mounts = {m["Destination"]: (m["Source"], m["RW"]) for m in info["Mounts"]}
+        cards = [str(node) for node, _ in nodes(unit, {})]
+        return (info["Image"] == bline.IMAGE_ID and info["Config"]["Cmd"] == bline.COMMAND
+                and host["PortBindings"] == {"8000/tcp": [{"HostIp": "127.0.0.1", "HostPort": str(unit.port)}]}
+                and mounts == {bline.MOUNT: (str(self.folder(unit)), False),
+                               bline.KEY_MOUNT: (str(bline.key_file(self.root)), False)}
+                and [d["PathOnHost"] for d in host.get("Devices") or []] == cards)
+
     def matches(self, unit, info):
         try:
+            if is_bline(unit):
+                return self.bline_matches(unit, info)
             host = info["HostConfig"]
             mounts = [m for m in info["Mounts"] if m["Destination"] == "/model"]
             devices = [d["PathOnHost"] for d in host.get("Devices") or []]
@@ -396,13 +425,24 @@ class Broker:
         except (Refused, *LOCAL_ERRORS):
             return False
 
+    def without_bline(self):
+        other = next((u for u in self.units.values() if is_bline(u)), None)
+        if other:
+            info = inspect(other.name)
+            require(not info or info["State"]["Status"] != "running", TAKEN)
+
     def startable(self, unit, settings=None):
         if unit.device == "B70":
             require(self.allow_b70, "B70 disabled by operator")
+            if not is_bline(unit):
+                self.without_bline()
             if is_vllm(unit):  # Foreign users of the card still block it; our small models do not.
-                ours = {u.name for u in self.units.values() if u.device == "B70"}
+                ours = {u.name for u in self.units.values() if u.device == "B70" and not is_bline(u)}
                 for node, _ in nodes(unit, settings or defaults("B70")):
                     gpu_free(node, unit.name, ours)
+            elif is_bline(unit):  # it needs all of the memory: nothing else may hold a card
+                for node, _ in nodes(unit, {}):
+                    gpu_free(node, unit.name, message=TAKEN)
         model_dir(self.root, unit)
 
     def prepare(self, unit, settings):
@@ -411,7 +451,17 @@ class Broker:
                 "--label", LABEL+"="+json.dumps(settings, separators=(",", ":")),
                 "--user", f"{os.getuid()}:{os.getgid()}", "--cap-drop=ALL",
                 "--security-opt=no-new-privileges", "-p", f"127.0.0.1:{unit.port}:8000",
-                "--mount", f"type=bind,src={folder},dst=/model,readonly"]
+                "--mount", f"type=bind,src={folder},dst={bline.MOUNT if is_bline(unit) else '/model'},readonly"]
+        if is_bline(unit):
+            mapped = nodes(unit, settings)
+            for node, _ in mapped:
+                args += ["--device", str(node)]
+            for gid in sorted({gid for _, gid in mapped}):
+                args += ["--group-add", str(gid)]
+            key = bline.ensure_key(self.root)
+            args += ["--ulimit", "memlock=-1", "--mount", f"type=bind,src={key},dst={bline.KEY_MOUNT},readonly",
+                     *bline.container_args(len(mapped)), bline.IMAGE_ID]
+            return args + command(unit, settings)
         if unit.device == "CPU":
             if settings != {"mode": "auto"}:
                 cpus = sorted(affinity.resolve(settings))
@@ -508,7 +558,12 @@ class Broker:
                 except Refused:
                     item.update(foreign=True, reason="端口被其他进程占用 / Port in use")
                     return item
-                self.startable(unit)
+                try:
+                    self.startable(unit)
+                except Refused as exc:
+                    # The other large model holds the card: that is stopped, not broken. A start says why.
+                    if str(exc) != TAKEN:
+                        raise
                 item["enabled"] = True
                 return item
             if not self.matches(unit, info):
@@ -523,7 +578,7 @@ class Broker:
             verify(info, cpus)
             item["cpus"] = cpus
             item["memory"] = monitor.container_memory(info["State"]["Pid"])
-            answer = ready(unit)
+            answer = ready(unit, bline.headers(bline.key_file(self.root)) if is_bline(unit) else None)
             # A probe that times out says nothing new about a container that has answered before.
             if answer or answer is None and self.answered.get(unit) == info["Id"]:
                 cid = self.answered[unit] = info["Id"]

@@ -10,6 +10,7 @@ import extra_models
 from monitor import process_memory
 import ovms_extra
 import vllm_pooling
+import bline
 from catalog import LLM
 from deployment_config import Broker, MTP_REASON, defaults
 from ingest import InputError
@@ -74,7 +75,7 @@ class Service:
                     model=self.profile[0], precision=self.profile[1], framework=self.profile[4],
                     roles=list(LLM if self.key == "answer" else (self.key,)), state=state)
 
-    async def observe(self, client, listeners):
+    async def observe(self, client, listeners, headers=None):
         import httpx
         u = urlsplit(self.url)
         base = f"{u.scheme}://{u.hostname}:{u.port}"
@@ -90,7 +91,7 @@ class Service:
                 path = u.path.removesuffix("/infer") if u.path.endswith("/infer") else "/v3/models"
                 ready = await client.get(base+"/v2/health/ready")
             ready.raise_for_status()
-            response = (await client.get(base+path)).raise_for_status().json()
+            response = (await client.get(base+path, headers=headers)).raise_for_status().json()
             if u.path.endswith("/infer"):
                 valid = response["name"] == self.model
             else:
@@ -142,6 +143,13 @@ class Services:
             if self.broker and key != "query_embedding" and not (key == "answer" and SITE["llm_remote"]):
                 llm = "UHD770/llm" if SITE["llm_local"] else "B70/llm"
                 self.managed[ident] = llm if key == "answer" else f"{device}/{key}"
+        option = catalog.options.get("answer", {}).get(bline.IDENT)
+        if option:
+            self.items[bline.IDENT] = Service(bline.IDENT, "answer", "B70",
+                                              bline.config(catalog.args.weights.resolve())["url"], bline.MODEL,
+                                              tuple(option["profile"]))
+            if self.broker:
+                self.managed[bline.IDENT] = bline.BROKER
         for ident, option in catalog.extra.items():
             if ident in catalog.native or ident in catalog.ovms:
                 continue
@@ -165,7 +173,7 @@ class Services:
     def device(self, ident):
         """The kind of settings a service takes; a local LLM occupies the B70 slot."""
         # Only vLLM has B70 settings. A GPU graph, on either GPU, takes none.
-        if (ident == "B70/vLLM" and SITE["llm_local"]
+        if (ident == bline.IDENT or ident == "B70/vLLM" and SITE["llm_local"]
                 or self.items[ident].device == "B70" and self.items[ident].key != "answer"):
             return "UHD770"
         return self.items[ident].device
@@ -202,7 +210,7 @@ class Services:
         elif ident in self.managed:
             info = self.broker_state.get(self.managed[ident], {})
             managed = info.get("enabled", False)
-            if ident in self.catalog.extra or ident in self.catalog.ovms:
+            if ident in self.catalog.extra or ident in self.catalog.ovms or ident == bline.IDENT:
                 choice = ident
             reason = info.get("reason") or ("" if info else "代理不可用，无法启停 / Broker unavailable")
             result.update(start_ms=info.get("start_ms"), memory=info.get("memory"))
@@ -269,7 +277,7 @@ class Services:
         api.native[key] = ovms_extra.Client(api.client, name, device, tokenizer)
 
     def resolve(self, key, choice):
-        if choice in self.catalog.native or choice in self.catalog.ovms:
+        if choice in self.catalog.native or choice in self.catalog.ovms or choice == bline.IDENT:
             return choice
         if key == "query_embedding" and choice in self.catalog.combined:
             key = "doc"
@@ -296,19 +304,25 @@ class Services:
                 states = {}
             self.broker_state = states
 
+        def see(ident):
+            if ident != bline.IDENT:
+                return self.items[ident].observe(client, before)
+            key = bline.key_file(self.catalog.args.weights.resolve())
+            return self.items[ident].observe(client, before, bline.headers(key))
+
         async def one(ident):
             managed = states.get(self.managed.get(ident), {})
             # Without a broker verdict the endpoint itself is still observed.
             if managed and not managed.get("foreign"):
                 if managed.get("state") != "online":
                     return managed.get("state", "fault"), None
-                state, socket_id = await self.items[ident].observe(client, before)
+                state, socket_id = await see(ident)
                 state = self.settle(ident, state, (socket_id, managed.get("instance")))
                 if not socket_id or not managed.get("instance"):
                     return "fault", None
                 return state, (socket_id, managed["instance"])
             if ident not in self.catalog.native:
-                state, socket_id = await self.items[ident].observe(client, before)
+                state, socket_id = await see(ident)
                 return self.settle(ident, state, socket_id), socket_id
             info = self.pool.state(ident)
             if info["state"] == "online" and not await asyncio.to_thread(self.pool.check, ident):

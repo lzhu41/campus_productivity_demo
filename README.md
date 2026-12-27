@@ -259,3 +259,8 @@ mkdir models && tar -xjf vits-melo-tts-zh_en.tar.bz2 -C models   # k2-fsa/sherpa
 ```
 
 在 CPU 上按需生成（每段单独进程，不占显存）。没装时页面提示“本机未安装语音合成”。
+
+## B-Line 版 Qwen4-35B（第二个大模型，仅 Arc Pro B70）
+
+`<root>/models/qwen4-35b-a3b-bline/`（权重，可从 `~/models` 硬链接）加本机 Docker 镜像 `bline:ad1405d-neo26.44` 即出现在 01。
+它独占 B70，和 vLLM 35B 二选一；先停一个再启动另一个。密钥由启停代理生成在 `<root>/private/bline-api-key`。

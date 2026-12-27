@@ -27,6 +27,7 @@ import std_ocr
 import metrics_export
 import resources
 import site_info
+import bline
 import testdata
 import tts
 import vram
@@ -525,11 +526,13 @@ class Handler(BaseHTTPRequestHandler):
     def fits(self, services, ident, settings):
         """Keep the large model and the small models within the B70's memory."""
         item = services.items[ident]
-        if item.device != "B70":
+        if item.device != "B70" or ident == bline.IDENT:  # the broker lets it start on an empty card only
             return
         running = asyncio.run(services.observe(tuple(services.items)))
         if running[ident][0] in ("online", "loading"):
             return
+        if running.get(bline.IDENT, ("",))[0] in ("online", "loading"):
+            raise InputError(bline.TAKEN)
         if item.key == "answer":
             cards = settings["tensor_parallel_size"]*settings["data_parallel_size"]
             for card in range(cards):  # xpu-smi numbers the cards from 0, ahead of the integrated GPU.

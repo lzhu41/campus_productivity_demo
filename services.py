@@ -6,6 +6,9 @@ import time
 from contextlib import nullcontext
 from contextvars import ContextVar
 from datetime import date
+from pathlib import Path
+
+import bline
 
 try:
     from httpx import HTTPError as TransportError
@@ -14,6 +17,12 @@ except ImportError:  # Standard-library demo and mock clients
 
 
 active_stage = ContextVar("active_stage", default=None)
+
+
+def json_object(text):
+    """The JSON object of a reply; some models put it in a code fence or add a word around it."""
+    found = re.search(r"\{.*\}", text, re.S)
+    return json.loads(found[0] if found else text)
 
 
 def brief(history):
@@ -82,11 +91,18 @@ class External:
         """One call at a time for an in-process worker; a server takes calls side by side."""
         return nullcontext() if getattr(self.native[role], "concurrent", False) else self.native_lock
 
+    def authorization(self, role):
+        """A key from the service's own file, else from the environment."""
+        kept = self.config[role].get("key_file")
+        if kept:
+            return bline.headers(Path(kept))
+        key = os.getenv(f"P1_{role.upper()}_KEY")
+        return {"Authorization": "Bearer "+key} if key else {}
+
     async def post(self, role, **payload):
         import httpx
         service = self.config[role]
-        key = os.getenv(f"P1_{role.upper()}_KEY")
-        headers = {"Authorization": f"Bearer {key}"} if key else {}
+        headers = self.authorization(role)
         if "files" in payload:
             kwargs = {"data": {"model": service["model"]}, **payload}
         else:
@@ -144,8 +160,7 @@ class External:
         service = self.config["llm"]
         params = dict(temperature=0, messages=messages, chat_template_kwargs={"enable_thinking": False})
         if ms is not None and service.get("stream"):
-            key = os.getenv("P1_LLM_KEY")
-            headers = {"Authorization": "Bearer " + key} if key else {}
+            headers = self.authorization("llm")
             start = time.perf_counter()
             async with self.client.stream("POST", service["url"], headers=headers,
                                           json=dict(params, model=service["model"], stream=True,
@@ -183,8 +198,7 @@ class External:
     async def llm_side(self, path, body=None):
         """A side endpoint of the language-model server (vLLM), or None where it has none."""
         url = self.config["llm"]["url"].removesuffix("/v1/chat/completions")+path
-        key = os.getenv("P1_LLM_KEY")
-        headers = {"Authorization": "Bearer " + key} if key else {}
+        headers = self.authorization("llm")
         try:
             reply = await (self.client.get(url, headers=headers, timeout=5) if body is None
                            else self.client.post(url, headers=headers, json=body, timeout=5))
@@ -221,7 +235,7 @@ class External:
 
     async def plan(self, question, history=None):
         more = {"history": brief(history)} if history else {}
-        return json.loads(await self.chat(
+        return json_object(await self.chat(
             '确定查询日期，严格只输出 JSON：{"tool":"calendar","date":"YYYY-MM-DD"}。'
             + ("history 是之前的对话，追问里省略的日期从中找。" if history else ""),
             today=date.today().isoformat(), question=question, **more))

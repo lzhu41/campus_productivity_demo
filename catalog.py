@@ -4,6 +4,7 @@ from copy import deepcopy
 from filecmp import cmp
 from urllib.parse import urlsplit
 
+import bline
 import extra_models
 import ovms_extra
 import std_ocr
@@ -153,6 +154,7 @@ class Catalog:
                     device_label("B70")])
         if args.weights and args.mode != "demo":
             self.discover_ovms(args.weights.resolve())
+            self.discover_bline(args.weights.resolve())
         if args.vl_root:
             for role in ("Embedding", "Reranker"):
                 name = f"Qwen3-VL-{role}-2B"
@@ -253,6 +255,16 @@ class Catalog:
                     self.add(item.key, ident, device, meta, "start", True)
             self.inventory[f"{item.title} · {item.precision}"] = "可启动 / On demand"
 
+    def discover_bline(self, weights):
+        """A second large model, on machines whose own B70 serves the first one."""
+        if not (card_present() and "B70" in self.remote.get("answer", ()) and bline.present(weights)):
+            return
+        size = sum(p.stat().st_size for p in (weights/bline.FOLDER).glob("*.safetensors"))
+        meta = [bline.TITLE, "INT4", "35B · A3B (nominal)", round(size/1e9, 3), "B-Line (Xenithium)",
+                device_label("B70")]
+        for key in LLM:
+            self.add(key, bline.IDENT, "B70", list(meta), "start", True)
+
     def discover_ocr(self, root, prefix="ppocrv5", label=None, precision="FP16"):
         try:
             runtime, targets = version("openvino"), hardware()
@@ -321,6 +333,8 @@ class Catalog:
             raise InputError("规划、检索词与回答必须复用同一个 LLM / Select one shared LLM")
         meta["ttft"] = meta["answer"]
         cfg = freeze(self.config, self.remote, remote, self.args.uhd_port_offset)
+        if route["answer"] == bline.IDENT:
+            cfg["llm"] = bline.config(self.args.weights.resolve())
         query = route["query_embedding"]
         if query in self.combined:
             # Query and document devices may differ. Never borrow the current doc route.
