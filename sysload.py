@@ -91,13 +91,12 @@ def task_lanes(rows, labels=("total", "ttft")):
         return [dict(name="预热" if rows[n-1].get("warm") else f"请求 {n}", bars=parts) for n, parts in bars]
     lanes = []
     for n, parts in sorted(bars, key=lambda b: b[1][0][0]):
-        whole = [parts[0][0], max(p[1] for p in parts), parts[0][2]]
-        lane = next((l for l in lanes if l[-1][1] <= whole[0]), None)
+        lane = next((l for l in lanes if l[0] <= parts[0][0]), None)
         if lane is None:
-            lanes.append([whole])
-        else:
-            lane.append(whole)
-    return [dict(name=f"在途 {i}", bars=lane) for i, lane in enumerate(lanes[:16], 1)]
+            lanes.append(lane := [0, []])
+        lane[0] = max(p[1] for p in parts)
+        lane[1].extend(parts)
+    return [dict(name=f"在途 {i}", bars=lane[1]) for i, lane in enumerate(lanes, 1)]
 
 
 def cut(samples, start, end, lanes):

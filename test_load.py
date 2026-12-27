@@ -36,6 +36,10 @@ class LoadTests(unittest.TestCase):
         rows = [dict(ts={"rerank": 1000+i*10}, ms={"rerank": 25}) for i in range(100)]
         lanes = load.task_lanes(rows)
         self.assertEqual((len(lanes), sum(len(l["bars"]) for l in lanes)), (3, 100))
+        # a packed request keeps its stages, and no lane is dropped from the figures
+        rows = [dict(ts={"plan": 1000, "answer": 1100}, ms={"plan": 100, "answer": 400}) for _ in range(20)]
+        lanes = load.task_lanes(rows)
+        self.assertEqual((len(lanes), {b[2] for l in lanes for b in l["bars"]}), (20, {"plan", "answer"}))
 
 
 if __name__ == "__main__":

@@ -47,7 +47,10 @@ function loadRows(record){
   return {...c,title:serviceTitle(c.title),lines,stacked};
  });
 }
-function hideLoad(){loadShown=loadData=null;$('#loadPanel').hidden=true}
+// There is one panel: its home is 05, and the open row of 06 borrows it.
+const loadHome=document.createComment('load panel');$('#loadPanel').before(loadHome);
+function parkLoad(){const panel=$('#loadPanel');if(panel.closest('#results')){panel.hidden=true;loadHome.after(panel)}}
+function hideLoad(){loadShown=loadData=null;$('#loadPanel').hidden=true;loadHome.after($('#loadPanel'))}
 // A service is named after its model where the record says which port it served.
 function loadName(name,record){
  const port=/-(\d{5})$/.exec(name)?.[1];
@@ -55,25 +58,30 @@ function loadName(name,record){
  return found?`${found.model} · ${found.device}`
   :{'ir_worker.py':'推理子进程','std_ocr.py':'OCR 子进程'}[name]||name.replace(/^case1-/,'');
 }
-async function showLoad(kind,id,title,reveal=false){
+async function showLoad(kind,id,title,reveal=false,host=null){
+ if(!host&&openResults.size){openResults.clear();resultTable()}
  const same=loadShown?.kind===kind&&loadShown.id===id;
  loadShown={kind,id,title};
  const panel=$('#loadPanel');panel.hidden=false;
+ if(host)host.append(panel);else loadHome.after(panel);
  if(reveal){unfold(panel);panel.scrollIntoView({block:'start'})}
- if(same&&loadData){$('#loadTitle').textContent=`系统负载 · ${title}`;return}
+ if(same&&loadData){$('#loadTitle').textContent=`系统负载 · ${title}`;drawLoad();return}
  loadData=null;$('#loadTitle').textContent=`系统负载 · ${title}`;$('#loadRange').textContent='读取中…';
  $('#loadToggles').replaceChildren();$('#loadCharts').replaceChildren();$('#loadStages').replaceChildren();
  try{
   const reply=await fetch(`/load?${kind}=${id}`,{cache:'no-store'}),body=await reply.json();
   if(loadShown.id!==id)return;
   if(!reply.ok)throw Error(body.error);
-  loadData=body.load;loadData.deployment=body.deployment;
+  loadData=body.load;loadData.deployment=body.deployment;loadData.probe=body.probe;
   if(!loadData.charts.length){$('#loadRange').textContent='这段时间没有采样数据（采样记录只保留约一天，或监控当时已暂停）';loadData=null;return}
   loadView=[loadData.start,loadData.end];loadCursor=null;buildLoad();
  }catch(e){if(loadShown?.id===id)$('#loadRange').textContent=e.message}
 }
 // A stage as the page names it elsewhere: a step of the answer chain or of a build.
 const stageLabel=key=>(labels[key]||(typeof stageNames!=='undefined'&&stageNames[key])||key).split(' ')[0];
+// A single-model test is that model at work, not a step of the answer chain.
+const loadStage=key=>loadData.probe&&loadData.lanes.every(l=>l.bars.every(b=>b[2]===key))?loadData.probe:stageLabel(key);
+const LOAD_LANES=16;  // more in flight than this are counted but not drawn
 function buildLoad(){
  const record=loadData.deployment?loadData:current||retained;
  const rows=[{title:'任务时间轴',lanes:loadData.lanes},...loadRows(record)];
@@ -91,7 +99,7 @@ function buildLoad(){
    const item=el('span',''),mark=el('i',''),value=el('span','');mark.style.background=line.color;
    item.append(mark,line.name+' ',value);head.append(item);row.values.push(value);
   }
-  canvas.height=row.lanes?Math.max(1,row.lanes.length)*20+20:row.stacked?140:110;
+  canvas.height=row.lanes?Math.max(1,Math.min(LOAD_LANES,row.lanes.length))*20+20:row.stacked?140:110;
   // the timeline stays in sight while the charts scroll under it, unless it is too tall for that
   if(row.lanes&&row.lanes.length<=6)node.classList.add('pinned');
   node.append(head,canvas);node.hidden=loadHidden.has(row.title);row.node=node;row.canvas=canvas;
@@ -102,8 +110,11 @@ function buildLoad(){
  timeline.keys=[...new Set(bars.map(b=>b[2]))];
  timeline.node.firstChild.append(...timeline.keys.map((key,i)=>{
   const item=el('span',''),mark=el('i','');mark.style.background=loadColors[i%loadColors.length];
-  item.append(mark,`${stageLabel(key)} ${num(bars.filter(b=>b[2]===key).reduce((n,b)=>n+b[1]-b[0],0))} ms`);return item;
+  const spent=bars.filter(b=>b[2]===key).map(b=>b[1]-b[0]),total=spent.reduce((a,b)=>a+b,0);
+  // a build's pieces are busy stretches, not requests
+  item.append(mark,`${loadStage(key)} ${loadShown.kind==='task'&&spent.length>1?`${count(spent.length)} 次 · 平均 ${num(total/spent.length)}`:num(total)} ms`);return item;
  }));
+ if(timeline.lanes.length>LOAD_LANES)timeline.node.firstChild.append(el('small',`另有 ${count(timeline.lanes.length-LOAD_LANES)} 条并发泳道未画出（汇总表包含它们）`));
  // say why a whole kind of curve is missing, rather than leave a gap
  if(!loadData.charts.some(c=>c.title.includes('按服务')))
   $('#loadToggles').append(el('small','这个任务运行时还没有记录分服务数据，所以只有整机曲线（没有按模型服务拆分的 CPU、内存、显存和 GPU 曲线）。重新执行一次任务就能看到。','loadNote'));
@@ -163,12 +174,12 @@ function drawLoad(){
   g.save();
   if(row.lanes){
    g.textAlign='right';g.fillStyle=ink;
-   row.lanes.forEach((lane,i)=>g.fillText((lane.name.startsWith('请求')||lane.name.startsWith('在途')?lane.name:stageLabel(lane.name)).slice(0,6),LOAD_LEFT-4,i*20+14));
+   row.lanes.slice(0,LOAD_LANES).forEach((lane,i)=>g.fillText((lane.name.startsWith('请求')||lane.name.startsWith('在途')?lane.name:stageLabel(lane.name)).slice(0,6),LOAD_LEFT-4,i*20+14));
    g.beginPath();g.rect(LOAD_LEFT,0,plot,bottom);g.clip();g.textAlign='left';
-   row.lanes.forEach((lane,i)=>{
+   row.lanes.slice(0,LOAD_LANES).forEach((lane,i)=>{
     for(const [a,b,key] of lane.bars){
      if(b<from||a>to)continue;
-     const left=x(a),w=Math.max(1,x(b)-left),name=stageLabel(key);
+     const left=x(a),w=Math.max(1,x(b)-left),name=loadStage(key);
      g.fillStyle=loadColors[row.keys.indexOf(key)%loadColors.length];g.fillRect(left,i*20+3,w,15);
      if(g.measureText(name).width+6<w){g.fillStyle='#fff';g.fillText(name,left+3,i*20+14)}
     }
@@ -244,7 +255,7 @@ function loadTip(canvas,e){
  const tip=$('#loadTip'),row=loadData?.rows.find(r=>r.canvas===canvas);
  if(!row||loadCursor==null){tip.hidden=true;return}
  const i=Math.floor((loadCursor-loadData.start)/loadData.step);
- const stage=[...new Set(loadData.lanes.flatMap(l=>l.bars).filter(([a,b])=>a<=loadCursor&&loadCursor<=b).map(b=>stageLabel(b[2])))];
+ const stage=[...new Set(loadData.lanes.flatMap(l=>l.bars).filter(([a,b])=>a<=loadCursor&&loadCursor<=b).map(b=>loadStage(b[2])))];
  const found=(row.lines||[]).map(l=>[l,l.filled[i]]).filter(([,v])=>v!=null).sort((a,b)=>b[1]-a[1]);
  tip.replaceChildren(el('b',`${sinceTask(loadCursor)} s${stage.length?' · '+stage.join('、'):''}`),...found.map(([line,v])=>{
   const item=el('div',''),mark=el('i','');mark.style.background=line.color;
@@ -262,7 +273,7 @@ function stageTable(){
   const last=out[out.length-1];
   last&&a<=last[1]?last[1]=Math.max(last[1],b):out.push([a,b]);return out;
  },[]);
- const stages=[['整个任务',[loadData.task]],...loadData.rows[0].keys.map(key=>[stageLabel(key),union(bars.filter(b=>b[2]===key).map(b=>[b[0],b[1]]))])];
+ const stages=[['整个任务',[loadData.task]],...loadData.rows[0].keys.map(key=>[loadStage(key),union(bars.filter(b=>b[2]===key).map(b=>[b[0],b[1]]))])];
  const table=(title,columns)=>{
   if(!columns.length)return [];
   const node=el('table',''),head=el('tr','');

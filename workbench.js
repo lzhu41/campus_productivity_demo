@@ -1060,7 +1060,7 @@ function details(list,row){
 function busy(active){
  working=active;
  for(const b of document.querySelectorAll('.run,#history'))b.disabled=active;
- for(const id of ['historyKind','offlineKind','onlineKind','onlineMode','index','wav','q','parallel','total','draft','resumeDraft','copy']){
+ for(const id of ['offlineKind','onlineKind','onlineMode','index','wav','q','parallel','total','draft','resumeDraft','copy']){
   $('#'+id).disabled=active;
  }
  gate('stop',active?'':'无运行任务 / No active job');
@@ -1285,7 +1285,8 @@ function render(job){
  flow(offline,build||offline.includes(o.role)?row?.nodes:job.offline?.nodes,job.reused);
  flow(online,build?{}:row?.nodes);
  $('#runPanel').hidden=!o.mode;
- resultCards($('#summary'),job,row);
+ const probe=job.kind==='probe';
+ if(probe)$('#summary').replaceChildren();else resultCards($('#summary'),job,row);
  if(o.mode){
   const duration=o.duration_s??60;
   $('#minuteStats').textContent=`${labels[o.role]} · ${o.mode} ×${o.parallel} · ${val(s.seconds)} / ${duration} s · 在途 ${count(s.inflight)??'N/A'} · 尾时 ${val(s.tail_s)} s`;
@@ -1293,14 +1294,14 @@ function render(job){
  }
  if(status!=='running'&&(job.problem||row?.error))$('#error').textContent=job.problem||row.error;
  answerView(job,row);
- $('#rows').replaceChildren(...rows.map((r,i)=>{
+ $('#rows').replaceChildren(...(probe?[]:rows).map((r,i)=>{
   const b=el('button',`${r.warm?'预热':'#'}${i+1} · ${r.error||(r.ok?'成功':'运行中')} · ${val(r.ms.total)} ms`);
   b.onclick=()=>{selected=i;render(job)};return b;
  }));
  if(job.offline){
   const b=el('button','建库 / Index');b.onclick=()=>details(offline,job.offline);$('#rows').prepend(b);
  }
- if(job.kind==='probe')details(Object.keys(row?.nodes||{}),row);
+ if(probe)$('#stageRows').replaceChildren();
  else if(job.offline&&!row)details(offline,job.offline);
  else details(build?offline:online,row);
  if(panelKey)panel();
@@ -1326,7 +1327,6 @@ async function watch(id,source,newRun=false,keepDraft=newRun){
    if(!$('#q').hidden)$('#q').value='';
   }
   indexes(info.indexes,built?id:null);
-  $('#historyKind').value=['ask','bench'].includes(data.job.kind)?'online':data.job.kind;
   historyList(id);chatView();
   if(data.job.kind==='probe')loadResults();
   const differs=Object.entries(data.job.route).some(([k,id])=>draftRoute[k]!==id);
@@ -1361,16 +1361,19 @@ async function changeRecord(list,id,change){
 }
 function recordActions(list,record,name){
  return {
-  chart:list==='test'?()=>showLoad('task',record.id,record.label||name,true):null,
   pin:()=>changeRecord(list,record.id,{pinned:!record.pinned}),
   rename:()=>{const to=prompt('记录名称（留空恢复默认）/ Name',record.label??'');if(to!==null)changeRecord(list,record.id,{label:to.trim()})},
   remove:()=>{if(confirm(`删除记录“${record.label||name}”？\n删除后无法恢复。`))changeRecord(list,record.id,{delete:true})}};
 }
+const kindNames={ask:'问答',bench:'并发基准'};
 function historyTools(){
  const record=jobs.find(j=>j.id===$('#history').value),box=$('#historyTools');
- box.replaceChildren(...record&&record.status!=='running'?recordTools(record.label||record.id.slice(0,6),record.pinned,recordActions('task',record,record.id.slice(0,6))):[]);
+ const title=record&&(record.label||`${kindNames[record.kind]} · ${record.id.slice(0,6)}`);
+ box.replaceChildren(...record&&record.status!=='running'?recordTools(record.label||record.id.slice(0,6),record.pinned,
+  {...recordActions('task',record,record.id.slice(0,6)),chart:()=>showLoad('task',record.id,title,true)}):[]);
+ if(openResults.size)return;  // the panel is under the open row of 06
  // the chosen task's load comes up with it
- if(record&&record.status!=='running')showLoad('task',record.id,record.label||`${record.kind} · ${record.id.slice(0,6)}`);
+ if(record&&record.status!=='running')showLoad('task',record.id,title);
  else if(loadShown?.kind==='task')hideLoad();
 }
 // Finished single-model tests, kept by the platform for every viewer.
@@ -1429,6 +1432,9 @@ function resultDetail(r){
 function resultTable(){
  const model=$('#resultModel').value,shown=results.filter(r=>!model||r.model===model);
  const value=v=>v==null?'—':num(v);
+ parkLoad();
+ if(!shown.some(r=>openResults.has(r.id)))openResults.clear();
+ let open=null;
  $('#resultRows').replaceChildren(...pinnedFirst(shown).map(r=>{
   const row=el('tr'),extra=[];
   if(r.ttft_ms!=null)extra.push(`TTFT ${num(r.ttft_ms)} ms`);
@@ -1446,29 +1452,50 @@ function resultTable(){
   tools.append(...recordTools(r.label||stamp,r.pinned,recordActions('test',r,stamp)));
   row.firstChild.replaceChildren(...r.label?[el('b',r.label)]:[],el('span',stamp),tools);
   if(r.failed>0||r.status!=='done')row.className='issue';
-  const detail=el('tr',''),cell=el('td','');
-  cell.colSpan=11;detail.className='resultDetail';detail.append(cell);
-  const show=()=>{
-   const open=openResults.has(r.id);
-   detail.hidden=!open;row.setAttribute('aria-expanded',open);
-   row.firstChild.dataset.mark=open?'▾':'▸';
-   if(open&&!cell.childElementCount)cell.append(resultDetail(r));
+  const detail=el('tr',''),cell=el('td',''),shownNow=openResults.has(r.id);
+  cell.colSpan=11;detail.className='resultDetail';detail.append(cell);detail.hidden=!shownNow;
+  row.setAttribute('aria-expanded',shownNow);row.firstChild.dataset.mark=shownNow?'▾':'▸';
+  if(shownNow){
+   const host=el('div','','resultOpen'),bar=el('div','','resultBar');
+   // the task record, and with it the curves, is kept for the newest 50 tests and the pinned ones
+   if(jobs.some(j=>j.id===r.id)){
+    const save=el('button','下载 JSON');save.type='button';
+    save.onclick=async()=>{try{downloadJob((await post('export',{id:r.id})).job)}catch(e){error(e)}};
+    bar.append(save);
+   }else bar.append(el('small','这条记录较早，只保留了指标，没有负载曲线和 JSON。'));
+   host.append(resultDetail(r),bar);cell.append(host);
+   open={host,row,r,title:r.label||`单模型测速 · ${r.model.replace('BAAI/','')} · ${r.id.slice(0,6)}`,kept:jobs.some(j=>j.id===r.id)};
+  }
+  row.tabIndex=0;row.title='点击查看详情和负载曲线';
+  row.onclick=()=>{
+   const was=openResults.has(r.id);openResults.clear();if(!was)openResults.add(r.id);
+   resultTable();
+   const again=$(`#resultRows tr[data-id="${r.id}"]`);again.focus({preventScroll:true});again.scrollIntoView({block:'nearest'});
+   if(was)historyTools();
   };
-  row.tabIndex=0;row.title='点击查看详情';
-  row.onclick=()=>{openResults.has(r.id)?openResults.delete(r.id):openResults.add(r.id);show()};
+  row.dataset.id=r.id;
   row.onkeydown=e=>{if(e.target===row&&(e.key==='Enter'||e.key===' ')){e.preventDefault();row.onclick()}};
-  show();
   return [row,detail];
  }).flat());
+ if(open){
+  // the table scrolls sideways; what is opened keeps to the width in view
+  open.host.style.width=$('#resultRows').closest('.scroll').clientWidth-24+'px';
+  if(open.kept)showLoad('task',open.r.id,open.title,false,open.host);
+ }
  if(!shown.length){const row=el('tr'),cell=el('td','暂无记录 / No results yet');cell.colSpan=11;row.append(cell);$('#resultRows').append(row)}
 }
 function historyList(id){
- const history=$('#history'),kind=$('#historyKind').value;
- const items=jobs.filter(j=>kind==='online'?['ask','bench'].includes(j.kind):j.kind===kind);
- history.replaceChildren(new Option(items.length?'选择记录 / Select result':'本次会话没有记录 / No records',''),...pinnedFirst(items).map(j=>new Option(`${j.pinned?'📌 ':''}${j.label?j.label+' · ':''}${j.ts?new Date(j.ts).toLocaleString()+' · ':''}${j.kind} · ${j.status} · ${j.id.slice(0,6)}`,j.id)));
+ const history=$('#history');
+ const items=jobs.filter(j=>['ask','bench'].includes(j.kind));
+ history.replaceChildren(new Option(items.length?'选择记录 / Select result':'本次会话没有记录 / No records',''),...pinnedFirst(items).map(j=>new Option(`${j.pinned?'📌 ':''}${j.label?j.label+' · ':''}${j.ts?new Date(j.ts).toLocaleString()+' · ':''}${kindNames[j.kind]} · ${states[j.status]||j.status} · ${j.id.slice(0,6)}`,j.id)));
  if(id&&items.some(j=>j.id===id))history.value=id;
  historyTools();
  return pinnedFirst(items);
+}
+function downloadJob(job){
+ const a=el('a','');a.download=`${job.kind}-${job.id}.json`;
+ a.href=URL.createObjectURL(new Blob([JSON.stringify(job)],{type:'application/json'}));
+ a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
 }
 function encoded(file){
  return new Promise((resolve,reject)=>{
@@ -1505,8 +1532,10 @@ async function start(kind,role,timed=false,probe){
   else{
    const bench=kind==='bench',audio=$('#onlineMode').value==='audio',wav=audio&&$('#wav').files[0];
    if(audio&&!wav)throw Error('请选择录音 / Select WAV');
+   // more in flight than requests would not mean anything
+   if(bench&&$('#total').validity.valid&&+$('#total').value<+$('#parallel').value)$('#total').value=$('#parallel').value;
    if(bench&&!($('#parallel').validity.valid&&$('#total').validity.valid&&+$('#parallel').value&&+$('#total').value>=+$('#parallel').value))
-    throw Error('并发数 1–64，总请求数 1–256 且不小于并发数 / Check bench numbers');
+    throw Error('并发数 1–64，总请求数 1–256 / Check bench numbers');
    if(kind==='ask'&&chat&&chat.index===$('#index').value)data.follow=chat.id;
    Object.assign(data,{question:audio?'语音提问 / Audio':$('#q').value,index:$('#index').value,total:bench?+$('#total').value:1,
     parallel:bench?+$('#parallel').value:1,warm:0});
@@ -1632,23 +1661,17 @@ async function init(){
   }
   catch(e){error(e)}finally{busy(false)}
  };
- // more in flight than requests would not mean anything
- $('#parallel').addEventListener('change',()=>{if(+$('#total').value<+$('#parallel').value)$('#total').value=$('#parallel').value});
  for(let n=1;n<=info.limit;n++)$('#workers').add(new Option(n,n));
  $('#metric').onchange=()=>{
   const single=$('#metric').value==='latency';
   $('#workers').disabled=single;$('#workers').value=single?1:Math.min(2,info.limit);
  };
  $('#resultModel').onchange=resultTable;$('#resultReload').onclick=loadResults;loadResults();
- $('#historyKind').onchange=()=>{const items=historyList();if(items.length)watch(items[0].id);else describe()};
- $('#history').onchange=e=>{historyTools();if(e.target.value)watch(e.target.value);else describe()};
+ $('#history').onchange=e=>{if(openResults.size){openResults.clear();resultTable()}historyTools();if(e.target.value)watch(e.target.value);else describe()};
  $('#stop').onclick=()=>{if(current)post('stop',{id:current.id}).catch(error)};
  $('#export').onclick=async()=>{
   try{
-   const {job}=await post('export',{id:(current||retained).id});
-   const a=el('a','');a.download=`${job.kind}-${job.id}.json`;
-   a.href=URL.createObjectURL(new Blob([JSON.stringify(job)],{type:'application/json'}));
-   a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+   downloadJob((await post('export',{id:(current||retained).id})).job);
   }catch(e){error(e)}
  };
  jobs=info.jobs;

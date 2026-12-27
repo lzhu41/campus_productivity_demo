@@ -297,6 +297,7 @@ main section[id]>.foldHead{min-height:49px}
 #loadTip div{display:flex;align-items:center;gap:6px}#loadTip div span{flex:1}#loadTip i{width:9px;height:9px;border-radius:2px}
 #loadStages h4{margin:12px 0 2px}#loadStages small{color:var(--muted)}.stageBox{overflow-x:auto;margin:8px 0;font-size:12px}.stageBox table{width:auto;border-collapse:collapse;font-variant-numeric:tabular-nums}.stageBox td,.stageBox th{border:1px solid var(--line);padding:3px 8px;text-align:right;white-space:nowrap}.stageBox td:first-child{text-align:left}.stageBox .rough{color:var(--muted)}
 .loadRow>div span span{display:inline-block}
+.resultOpen{position:sticky;left:0;text-align:left}.resultBar{margin:8px 0}#results .loadRow.pinned{position:static}
 .loadRow canvas{display:block;width:100%;background:none;cursor:crosshair;touch-action:none}
 </style>
 <nav id="platforms" aria-label="平台 / Platform" hidden></nav>
@@ -435,7 +436,7 @@ main section[id]>.foldHead{min-height:49px}
 <div id="benchOptions" hidden><label>并发数 <input type="number" id="parallel" value="4" min="1" max="64"></label> <label>总请求数 <input type="number" id="total" value="4" min="1" max="256"></label> <small>同一个问题共发“总请求数”次，同时在途最多“并发数”个；每次请求互相独立，不带对话历史。</small></div>
 <button class="primary" id="onlineRun" disabled>执行问答 / Ask</button><button type="button" id="newChat" hidden>新对话 / New chat</button>
 <div id="onlineAnswer" role="status" hidden><b id="onlineAsked"></b><b id="onlineAnswerState"></b><div id="onlineAnswerText" tabindex="0"></div><div id="onlineStats"></div></div></div></div></div></section>
-<section id="historyPanel" style="grid-column:1/-1"><h2><i>05</i>任务记录 / History</h2><label>类型 <select id="historyKind"><option value="online">在线问答 / 基准测试</option><option value="probe">单模型测速</option></select></label>
+<section id="historyPanel" style="grid-column:1/-1"><h2><i>05</i>任务记录 / History</h2><small>在线问答和并发基准的记录；单模型测试的记录在 06，建库记录在 03。</small>
 <select id="history" aria-label="任务记录"></select><span id="historyTools" class="recordTools"></span>
 <button id="export" disabled>下载 JSON</button>
 <div id="loadPanel" hidden>
@@ -447,7 +448,7 @@ main section[id]>.foldHead{min-height:49px}
 <div class="scroll"><table><thead><tr><th>阶段 / Stage</th><th>模型或算法 · 精度<br>参数量 · 权重 GB</th><th>引擎 / Device</th><th>客户端 / Client ms</th><th>原生内部 / Internal ms</th><th>吞吐 / Rate</th></tr></thead><tbody id="stageRows"></tbody></table></div></section>
 <section id="results" style="grid-column:1/-1"><h2><i>06</i>测试汇总 / Results</h2>
 <div class="toolbar"><label>模型 <select id="resultModel"><option value="">全部 / All</option></select></label> <button id="resultReload" type="button">刷新 / Reload</button> <a href="/results.csv" download>下载 CSV</a> <small id="resultNote"></small></div>
-<small>单模型快测、延迟、吞吐的结果保存在本平台，重启和换浏览器后仍在；所有访问者共用。点击某一行查看详情。页面显示最近 200 条，CSV 含全部。</small>
+<small>单模型快测、延迟、吞吐的结果保存在本平台，重启和换浏览器后仍在；所有访问者共用。点击某一行查看详情和负载曲线。页面显示最近 200 条，CSV 含全部。</small>
 <div class="scroll"><table><thead><tr><th>时间</th><th>模型 · 精度</th><th>引擎 · 设备</th><th>配置</th><th>测试</th><th>成功 / 失败</th><th>P50 ms</th><th>P95 ms</th><th>QPS</th><th>业务吞吐</th><th>其他指标</th></tr></thead><tbody id="resultRows"></tbody></table></div></section>
 </div>
 <aside hidden><h2>实时负载 / <span data-site="name">P1</span> · 30 s</h2><small id="sampleClock">等待采样 / Waiting</small>
