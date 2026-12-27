@@ -254,6 +254,10 @@ class Services:
 
     def bind_ovms(self, api, key, ident):
         name, device = self.catalog.ovms[ident]
+        if key == "asr":  # the chain posts audio to the configured address
+            api.config = dict(api.config, asr=dict(api.config["asr"], url=self.items[ident].url,
+                                                   model=ovms_extra.VARIANTS[name].model))
+            return
         if key in ("det", "rec"):
             api.config = dict(api.config, ocr=dict(api.config["ocr"], **{key: self.items[ident].url}))
             return

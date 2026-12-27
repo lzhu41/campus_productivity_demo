@@ -11,8 +11,8 @@ _lock = threading.Lock()
 FIELDS = dict(add={"id"}, remove={"id"}, load={"name"}, save={"name", "ids"},
               rename={"name", "to"}, delete={"name"})
 MAX_IDS, MAX_COMBOS = 100, 30
-# what a platform lists before anyone has changed it: speech on the CPU, embedding on the iGPU
-DEFAULT = ("CPU/OVMS/whisper", "UHD770/OVMS/embedding")
+# what a platform lists before anyone has changed it: INT8 speech on the CPU, embedding on the iGPU
+DEFAULT = ("ov_whisper:CPU", "UHD770/OVMS/embedding")
 
 
 def _ident(value):

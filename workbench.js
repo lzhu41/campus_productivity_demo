@@ -77,8 +77,11 @@ const ready=(k,id)=>{
 const route=()=>({...draftRoute});
 const peripheral=['det','rec','doc','asr','query_embedding','rerank'];
 const isModel=k=>Object.values(info.options[k]||{}).some(v=>v.model);
-const defaults=uhd=>Object.fromEntries(Object.entries(info.choices).map(([k,v])=>
- [k,uhd&&peripheral.includes(k)?'UHD770':v[0]]));
+// Speech uses the INT8 service on whichever device is picked, where the platform has it.
+const defaults=uhd=>Object.fromEntries(Object.entries(info.choices).map(([k,v])=>{
+ const device=uhd&&peripheral.includes(k)?'UHD770':v[0],int8=`ov_whisper:${device}`;
+ return [k,k==='asr'&&info.options[k][int8]?int8:device];
+}));
 const available=r=>Object.keys(info.options).every(k=>ready(k,r[k]));
 function presetStatus(r){
  const same=p=>Object.keys(p).every(k=>r[k]===p[k]);
@@ -149,7 +152,7 @@ function preset(saved,hybrid=false){
  describe();
  return true;
 }
-const firstChoice={asr:'CPU',doc:'UHD770',query_embedding:'UHD770',det:'UHD770',rec:'UHD770'};
+const firstChoice={doc:'UHD770',query_embedding:'UHD770',det:'UHD770',rec:'UHD770'};
 const firstRoute=()=>Object.fromEntries(Object.entries(defaults(false)).map(([k,v])=>
  [k,info.options[k][firstChoice[k]]?firstChoice[k]:v]));
 function routes(saved){
@@ -1469,6 +1472,7 @@ async function init(){
  $('#serviceLatency').onclick=()=>serviceProbe('latency');
  $('#serviceThroughput').onclick=()=>serviceProbe('throughput');
  for(let n=1;n<=info.limit;n++)$('#serviceN').add(new Option(n,n));
+ $('#serviceN').value=Math.min(4,info.limit);
  $('#resumeDraft').onclick=$('#draft').onclick=describe;
  for(const side of ['offline','online']){
   $('#'+side+'Preview').onclick=()=>prepare(side,'preview');
@@ -1508,7 +1512,7 @@ async function init(){
   }
   catch(e){error(e)}finally{busy(false)}
  };
- for(const c of [1,2,4])if(c<=info.limit)$('#parallel').add(new Option(c,c));
+ for(const c of [1,2,4])if(c<=info.limit)$('#parallel').add(new Option(c,c));$('#parallel').value=Math.min(4,info.limit);
  for(let n=1;n<=info.limit;n++)$('#workers').add(new Option(n,n));
  $('#metric').onchange=()=>{
   const single=$('#metric').value==='latency';

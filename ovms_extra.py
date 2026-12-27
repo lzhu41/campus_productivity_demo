@@ -30,7 +30,7 @@ class Variant:
 
 
 VARIANTS = {
-    "ov_whisper": Variant("whisper", "whisper-large-v3-turbo", "whisper-int8", "extra:whisper_int8", "whisper"),
+    "ov_whisper": Variant("asr", "whisper-large-v3-turbo", "whisper-int8", "extra:whisper_int8", "whisper"),
     "ov_rerank_base": Variant("rerank", "BAAI/bge-reranker-base", "bge-reranker-base-int8",
                               "ir:bge-reranker-base/int8", "rerank"),
     **{f"ov_{role}_{size}": Variant(role, f"PP-OCRv5 {size} {role}", f"ppocrv5_{size}_{role}_int8",
@@ -74,7 +74,7 @@ def url(name, device, offset=0):
     if not item.graph:
         path = f"/v2/models/{item.model}/infer"
     else:
-        path = "/v3/audio/transcriptions" if item.key == "whisper" else "/v3/rerank"
+        path = "/v3/audio/transcriptions" if item.key == "asr" else "/v3/rerank"
     return f"http://127.0.0.1:{port(name, device, offset)}{path}"
 
 
@@ -108,7 +108,7 @@ class Client:
     async def infer(self, *args):
         key = VARIANTS[self.name].key
         model = VARIANTS[self.name].model
-        if key == "whisper":
+        if key == "asr":
             data = await self.post(data=dict(model=model),
                                    files=dict(file=("clip.wav", base64.b64decode(args[0]), "audio/wav")))
             return data["text"]
