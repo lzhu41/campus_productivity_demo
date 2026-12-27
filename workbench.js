@@ -631,7 +631,8 @@ function deployedView(){
   const box=blockNodes.get(key),[head,rows,idle]=box.children,[,,counts,select]=head.children;
   box.toggleAttribute('data-remote',!!block.remote);
   text(counts,`${count(block.models.length)} 个模型 · ${count(block.models.filter(s=>s.state==='online').length)} 在线`);
-  const choices=services.filter(s=>block.devices.includes(s.device)&&!block.models.includes(s));
+  // OCR models are added and run from the OCR setup above, not from here.
+  const choices=services.filter(s=>block.devices.includes(s.device)&&!block.models.includes(s)&&!isOcr(s));
    // A device this platform has no service for (an NPU) offers nothing to add.
   const usable=services.some(s=>block.devices.includes(s.device));
   select.hidden=!usable;
@@ -656,11 +657,14 @@ function deployedView(){
  }));
  root.hidden=!services.length;
 }
+// library.js keeps the OCR rows of 01 in step with the services.
+let afterServices=()=>{};
+const isOcr=s=>s.roles.some(r=>r==='det'||r==='rec'||r.startsWith('std_')||r.startsWith('ocr_'));
 function serviceView(){
  const n=k=>services.filter(s=>s.state===k).length;
  $('#serviceCounts').textContent=fresh?`${n('online')}/${services.length} 在线 · ${n('loading')} 加载中 · ${n('fault')} 故障 · ${clock(serviceTime)}`+(paused?' · 监控已暂停':''):'状态不可用 / Stale';
  if(endpointId==null)endpointId=(services.find(isRunning)||services[0])?.id;
- boardView();deployedView();endpointView();
+ boardView();deployedView();endpointView();afterServices();
 }
 async function refreshServices(){
  const seq=++revision;
@@ -988,7 +992,7 @@ function flow(list,nodes={},reuse=false){
   // The OCR models are chosen with the rest of the OCR setup in 01.
   if(k==='ocr'&&!net&&!current&&buildState.pdf!==undefined){
    node.lastChild.textContent='✎ 在 01 选择';node.removeAttribute('aria-haspopup');
-   node.onclick=()=>{$('#ocrConfig').scrollIntoView({block:'center'});$('#ocrDet').focus({preventScroll:true})};
+   node.onclick=()=>{$('#ocrConfig').scrollIntoView({block:'center'});$('#ocrRows select')?.focus({preventScroll:true})};
    node.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();node.onclick()}};
   }
   return node;

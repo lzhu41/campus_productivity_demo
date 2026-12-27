@@ -208,7 +208,7 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 #results tr[hidden]{display:none}#results .resultDetail>td{background:var(--paper);white-space:normal}
 .lib-grid{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:14px;margin-top:8px}
 @media(max-width:750px){.lib-grid{grid-template-columns:minmax(0,1fr)}}
-.ocrConfig{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;border:1px solid var(--line);border-radius:8px;padding:6px 10px;margin:6px 0;font-size:13px}.ocrConfig>small,.ocrConfig>#ocrNeeds{flex-basis:100%}.ocrConfig>[hidden]{display:none}
+.ocrConfig{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;border:1px solid var(--line);border-radius:8px;padding:6px 10px;margin:6px 0;font-size:13px}.ocrConfig>small,.ocrConfig>#ocrRows{flex-basis:100%}.ocrActs{margin-left:auto}.ocrRow{display:grid;grid-template-columns:7em minmax(0,3fr) minmax(0,1.2fr) minmax(0,1.6fr) minmax(0,1.4fr) 5em 4.5em;gap:4px 8px;align-items:center;padding:3px 4px;border-top:1px solid var(--line);cursor:pointer}.ocrRow.head{color:var(--muted);cursor:default;border-top:0}.ocrRow[data-selected]{background:var(--tint)}.ocrRow[data-state=online] .ocrState{color:#16a34a}.ocrRow[data-state=fault] .ocrState{color:var(--alert)}.ocrRow select,.ocrRow button{width:100%;margin:0;padding:3px 6px}.ocrRow>*{min-width:0;overflow-wrap:anywhere}.ocrRow>small{grid-column:2/-1;color:var(--alert)}@media(max-width:750px){.ocrRow{grid-template-columns:1fr 1fr}.ocrRow.head{display:none}.ocrRow>small{grid-column:1/-1}}.ocrConfig>[hidden]{display:none}
 .lib-grid>div{min-width:0}.lib-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;align-content:start}.lib-form>*{grid-column:1/-1;margin:0;min-width:0}.lib-form>.half{grid-column:span 1}.lib-form>.field{display:flex;flex-direction:column;justify-content:flex-end;gap:2px}.lib-form>.field>select,.lib-form>.field>input{width:100%;box-sizing:border-box;margin:0}.lib-form>[hidden]{display:none}@media(max-width:600px){.lib-form>.half{grid-column:1/-1}}#libImage{max-width:100%}
 #libFolders{max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:6px 8px;margin-bottom:8px}
 .lib-folder{display:flex;gap:6px;align-items:baseline;flex-wrap:wrap}
@@ -236,9 +236,8 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <label title="整条：整条 OCR 流水线起一个服务；拆分：每个模型单独起服务">OCR 部署 <select id="libDeploy"><option value="split" selected>拆分成多个模型服务</option><option value="whole">整条流水线一个服务</option></select></label>
 <label title="官方：PaddleOCR 通用 OCR 流水线的渲染、前后处理和步骤；本项目：此前自行实现的 OCR">OCR 实现 <select id="libImpl"><option value="official" selected>官方 PaddleOCR 流水线</option><option value="own">本项目实现</option></select></label>
 <label id="libStdBox">OCR 设备 <select id="libStd"></select></label>
-<label id="ocrDetBox" hidden>检测模型 <select id="ocrDet"></select></label>
-<label id="ocrRecBox" hidden>识别模型 <select id="ocrRec"></select></label>
-<div id="ocrNeeds" class="lib-models"></div><button type="button" id="ocrStart" hidden></button>
+<div class="ocrActs"><button type="button" id="ocrStartAll">全部启动</button><button type="button" id="ocrStopAll">全部停止</button></div>
+<div id="ocrRows" role="table" aria-label="OCR 各步骤的模型服务"></div>
 <small id="libImplNote"></small></div>
 <div class="console">
 <div id="serviceList" aria-label="模型编排 / Model orchestrator" hidden></div>

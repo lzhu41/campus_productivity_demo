@@ -55,33 +55,77 @@ async function get(path){
  return r.json();
 }
 const imageServices=()=>services.filter(s=>s.roles.some(r=>imageRoles.includes(r)));
-// 01 holds the OCR setup; 02 and 03 follow it.
-let ocrWanted=[];
+// 01 holds the OCR setup, one row per step of the chosen pipeline; 02 and 03 follow it.
+let ocrNeeded=[],ocrShown='';
+const ocrFields=['model','precision','framework','device'];
 const deviceName=d=>d==='UHD770'?'iGPU '+site.igpu:d;
+const fieldText=(field,s)=>({model:shortModel(s),precision:shortPrecision(s),framework:shortEngine(s),device:deviceName(s.device)})[field];
+// [step name, its service, the services it may be changed to]
+function ocrSteps(){
+ const std=$('#libStd').value;
+ if(whole())return [['整条 OCR',stdService(wholeRole(),std),null]];
+ if(official())return stdKinds.map(([kind,name])=>[name,stdService(kind,std),null]);
+ return [['det','文字检测'],['rec','文字识别']].map(([role,name])=>
+  [name,endpointFor(role,draftRoute[role]),services.filter(s=>s.roles.includes(role)&&info.options[role]?.[s.choice]?.model&&endpointFor(role,s.choice)===s),role]);
+}
+function chooseStep(role,pool,current,field,value){
+ // the service with that value which keeps the most of the other choices
+ const kept=s=>ocrFields.filter(f=>f!==field&&s[f]===current?.[f]).length;
+ const next=pool.filter(s=>s[field]===value).sort((a,b)=>kept(b)-kept(a))[0];
+ if(!next)return;
+ endpointId=next.id;document.activeElement.blur();
+ preset({...draftRoute,[role]:next.choice});serviceView();modelView();chipView();
+}
 function ocrView(){
- const own=!whole()&&!official(),std=$('#libStd').value;
- for(const [role,box,select] of [['det','#ocrDetBox','#ocrDet'],['rec','#ocrRecBox','#ocrRec']]){
-  $(box).hidden=!own;
-  const found=Object.entries(info.options[role]||{}).filter(([,v])=>v.model),node=$(select),seen=found.map(([id])=>id).join();
-  if(node.dataset.choices!==seen){
-   node.dataset.choices=seen;
-   node.replaceChildren(...found.map(([id,v])=>new Option(`${v.profile[0]} · ${v.profile[1]} · ${deviceName(v.device)}`,id)));
-  }
-  if(document.activeElement!==node)node.value=draftRoute[role];
- }
- const needed=whole()?[['OCR 服务',stdService(wholeRole(),std)]]
-  :official()?stdKinds.map(([kind,name])=>[name,stdService(kind,std)])
-  :['det','rec'].map(k=>[labels[k].replace('↳ ','').split(' ')[0],endpointFor(k,draftRoute[k])]);
- $('#ocrNeeds').replaceChildren(...needed.map(([name,s])=>
-  el('span',`${name}：${s?`${s.device} · ${serviceStates[s.state]}${s.state==='stopped'&&failures.get(s.id)?`（${failures.get(s.id)}）`:''}`:'无此服务'}`,
-     s?.state==='online'?'lib-on':'lib-off')));
- ocrWanted=needed.map(([,s])=>s).filter(s=>s?.state==='stopped'&&s.managed);
- const button=$('#ocrStart');
- button.hidden=!ocrWanted.length&&!startingCombo;
- button.disabled=!fresh||working||!!startingCombo;
- button.textContent=startingCombo||`启动未启动的 OCR 服务（${ocrWanted.length}）`;
+ if(!info)return;
+ const steps=ocrSteps(),own=!whole()&&!official();
+ ocrNeeded=steps.map(([,s])=>s).filter(Boolean);
  $('#libOcrSummary').textContent=`OCR：${deployName(deploy())} · ${implName(impl())} · `
-  +(own?needed.map(([name,s])=>`${name} ${s?.device||'无'}`).join('、'):std||'无此服务');
+  +(own?steps.map(([name,s])=>`${name} ${s?.device||'无'}`).join('、'):$('#libStd').value||'无此服务');
+ $('#ocrStartAll').disabled=!fresh||working||!!startingCombo||!ocrNeeded.some(s=>s.state==='stopped'&&s.managed);
+ $('#ocrStartAll').textContent=startingCombo||'全部启动';
+ $('#ocrStopAll').disabled=!fresh||working||!!startingCombo||!ocrNeeded.some(s=>s.state!=='stopped'&&s.managed);
+ const root=$('#ocrRows');
+ if(root.contains(document.activeElement)&&document.activeElement.tagName==='SELECT')return;
+ const signature=JSON.stringify([fresh,working,endpointId,steps.map(([name,s,pool])=>[name,s?.id,s?.state,s?.busy,s&&actionBlock(s),s&&failures.get(s.id),pool?.length])]);
+ if(signature===ocrShown)return;
+ ocrShown=signature;
+ const head=el('div','','ocrRow head');
+ head.append(...['步骤','模型','精度','框架','设备','状态','操作'].map(t=>el('span',t)));
+ root.replaceChildren(head,...steps.map(([name,s,pool,role])=>{
+  const row=el('div','','ocrRow');
+  row.append(el('b',name));
+  for(const field of ocrFields){
+   if(!pool){row.append(el('span',s?fieldText(field,s):'—'));continue}
+   const select=el('select',''),values=[...new Map(pool.map(x=>[x[field],fieldText(field,x)]))];
+   select.setAttribute('aria-label',`${name} ${field}`);select.dataset.field=`${role}-${field}`;
+   select.replaceChildren(...values.map(([value,label])=>new Option(label,value)));
+   select.value=s?.[field]??'';
+   select.onchange=()=>chooseStep(role,pool,s,field,select.value);
+   row.append(select);
+  }
+  if(!s){row.append(el('span','无此服务'),el('span',''));return row}
+  row.dataset.state=s.state;row.toggleAttribute('data-selected',s.id===endpointId);
+  const act=el('button',actionOf(s)==='start'?'启动':'停止'),blocked=actionBlock(s);
+  act.type='button';act.disabled=!!blocked;act.title=blocked;act.style.visibility=s.managed?'':'hidden';
+  act.onclick=()=>{endpointId=s.id;serviceView();serviceAction(actionOf(s))};
+  row.append(el('span',serviceStates[s.state],'ocrState'),act);
+  if(s.state==='stopped'&&failures.get(s.id))row.append(el('small',failures.get(s.id)));
+  // the test panel below follows the row clicked
+  row.onclick=e=>{if(!e.target.closest('button,select')){endpointId=s.id;serviceView()}};
+  return row;
+ }));
+}
+async function stopAll(){
+ const running=ocrNeeded.filter(s=>s.state!=='stopped'&&s.managed);
+ if(!confirm(`确认停止 ${running.length} 个 OCR 服务？所有正在使用它们的人都会受影响。`))return;
+ failures.clear();busy(true);$('#stop').disabled=true;
+ try{
+  for(const s of running){
+   try{await post('service',{id:s.id,action:'stop',confirm:true})}catch(e){error(e)}
+   await refreshServices();
+  }
+ }finally{busy(false);await refreshServices()}
 }
 function modelView(){
  const list=imageServices(),select=$('#libImage'),signature=JSON.stringify(list.map(s=>[s.id,s.state]));
@@ -429,9 +473,9 @@ $('#libImpl').value=localStorage.libraryImpl==='own'?'own':'official';
 $('#libDeploy').value=localStorage.libraryDeploy==='whole'?'whole':'split';
 $('#libDeploy').onchange=()=>{localStorage.libraryDeploy=deploy();modelView();chipView()};
 $('#libImpl').onchange=()=>{localStorage.libraryImpl=impl();modelView();chipView()};
-for(const [role,select] of [['det','#ocrDet'],['rec','#ocrRec']])
- $(select).onchange=()=>{const id=$(select).value;$(select).blur();preset({...draftRoute,[role]:id});modelView();chipView()};
-$('#ocrStart').onclick=async()=>{await startAll(ocrWanted);modelView()};
+$('#ocrStartAll').onclick=async()=>{await startAll(ocrNeeded.filter(s=>s.state==='stopped'&&s.managed));ocrView()};
+$('#ocrStopAll').onclick=()=>stopAll();
+afterServices=ocrView;
 $('#libStd').onchange=()=>{localStorage.libraryStd=$('#libStd').value;modelView();chipView()};
 $('#libChunk').value=localStorage.libraryChunk==='merge'?'merge':'paragraph';
 try{[$('#libSize').value,$('#libOverlap').value]=JSON.parse(localStorage.libraryCut)}catch{}
