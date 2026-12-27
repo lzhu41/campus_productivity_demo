@@ -47,7 +47,7 @@ let draftRoute={},panelKey=null,working=false;
 // What library.js knows about a build: the stages at work and broken, and the picture model
 // of a multimodal pipeline (undefined when the pipeline has no picture stage).
 const buildState={active:[],errors:[],image:undefined,pdf:undefined,chunk:undefined,cut:undefined,impl:undefined,std:{},deploy:undefined,service:undefined};
-const lampNames={green:'运行中',yellow:'待命',grey:'未启动',red:'错误'};
+const lampNames={green:'运行中',yellow:'待命',grey:'未启动',loading:'加载中',red:'错误'};
 const steps={offline:{},online:{}};
 let services=[],serviceTime=null,operator=false,fresh=false,endpointId,revision=0,jobs=[];
 const llm=['plan','terms','answer'];
@@ -119,7 +119,7 @@ function describe(){
  if(current?.status==='running'){flowStatus(current);return}
  $('#runPanel').hidden=true;
  retained=null;$('#summary').textContent='';$('#rows').replaceChildren();$('output').textContent='';
- current=null;$('#export').disabled=true;$('#history').selectedIndex=-1;
+ current=null;$('#export').disabled=true;$('#history').selectedIndex=0;
  flow(online);flow(offline);details(online);flowStatus(null);syncSteps();
 }
 function preset(saved,hybrid=false){
@@ -775,7 +775,7 @@ function ocrNode(nodes,probe){
  return parent;
 }
 // Never deployed or simply stopped: nothing is wrong, it just has not been started.
-const notStarted=s=>fresh&&(!s||s.state==='stopped');
+const notStarted=s=>fresh&&(!s||s.state==='stopped'||s.state==='loading');
 function unreadyLabel(key){
  const s=endpointFor(key,draftRoute[key]);
  return `${ocrRoles.includes(key)?key+' · ':''}${fresh?serviceStates[s?.state]||'未部署':'待确认'} / Not ready`;
@@ -830,6 +830,7 @@ function lampState(node){
  const build=side==='offline';
  if(used.some(s=>s?.state==='fault')||build&&buildState.errors.includes(stage)||node.classList.contains('failed'))return 'red';
  if(build&&buildState.active.includes(stage)||current?.status==='running'&&node.classList.contains('running'))return 'green';
+ if(fresh&&used.some(s=>s?.state==='loading'))return 'loading';
  return used.every(s=>fresh&&s?.state==='online')?'yellow':'grey';
 }
 // What turned a lamp red stays readable after it has recovered; kept in this browser.
@@ -1342,7 +1343,7 @@ function resultTable(){
 function historyList(id){
  const history=$('#history'),kind=$('#historyKind').value;
  const items=jobs.filter(j=>kind==='online'?['ask','bench'].includes(j.kind):j.kind===kind);
- history.replaceChildren(new Option('选择记录 / Select result',''),...items.map(j=>new Option(`${j.kind} · ${j.status} · ${j.id.slice(0,6)}`,j.id)));
+ history.replaceChildren(new Option(items.length?'选择记录 / Select result':'本次会话没有记录 / No records',''),...items.map(j=>new Option(`${j.kind} · ${j.status} · ${j.id.slice(0,6)}`,j.id)));
  if(id)history.value=id;
  return items;
 }

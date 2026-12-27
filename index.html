@@ -232,7 +232,7 @@ main[data-load-cols="3"] #plots .charts:has(>:nth-child(4 of figure:not([hidden]
 #libRunsTable>tbody>tr>td:not([colspan]):nth-child(4){white-space:normal;min-width:15em}
 #libRunsTable>tbody>tr>td:not([colspan]):nth-child(5),#libRunsTable>tbody>tr>td:not([colspan]):nth-child(14){white-space:normal;min-width:8em}
 #libRunsTable .run-open{text-align:left}#libRunsTable .run-rename{border:0;background:none;color:var(--muted);min-height:0;margin:0 0 0 4px;padding:0 4px;font-size:13px;cursor:pointer}#libRunsTable .run-rename:hover{color:var(--accent)}#libRunsTable td:before{content:none}
-#libTexts li{margin:6px 0}#libTexts div{white-space:pre-wrap;overflow-wrap:anywhere}
+.lib-search{display:flex;flex-direction:column}.lib-results{flex:1;position:relative;min-height:360px;margin-top:6px}#libResults{position:absolute;inset:0;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:0 10px}#libTexts li{margin:6px 0}#libTexts div{white-space:pre-wrap;overflow-wrap:anywhere}
 .foldTitle{cursor:pointer;user-select:none}.foldTitle:before{content:'▾';color:var(--muted);margin-right:6px}.collapsed .foldTitle:before{content:'▸'}
 section.collapsed>:not(.foldHead),section.collapsed>.presets>:not(h2){display:none!important}
 #flows h2{justify-content:flex-start}#flows h2 small{margin-left:8px}section.collapsed>.presets{border:0;padding:0}section.collapsed>.presets h2{margin:0}
@@ -242,6 +242,11 @@ section.collapsed>:not(.foldHead),section.collapsed>.presets>:not(h2){display:no
 .issue.idle,.ocrState[data-state=stopped],.lib-off,#services .svcRow .svcPick[data-state=stopped]{color:var(--idle)}
 .lib-off:before,.ocrState[data-state=stopped]:before,#services .svcRow .svcPick[data-state=stopped]::before{content:"";display:inline-block;box-sizing:border-box;width:9px;height:9px;margin-right:5px;border:2px solid var(--idle);border-radius:50%;background:none}
 .lamp[data-lamp=grey]{box-sizing:border-box;background:none;border:2px solid var(--idle)}
+.lamp[data-lamp=loading],.ocrState[data-state=loading]:before,.lib-loading:before,#services .svcRow .svcPick[data-state=loading]::before{box-sizing:border-box;border:2px solid var(--idle);border-radius:50%;background:linear-gradient(90deg,var(--idle) 50%,transparent 50%);box-shadow:none;animation:loading 1.2s linear infinite}
+.ocrState[data-state=loading]:before,.lib-loading:before,#services .svcRow .svcPick[data-state=loading]::before{content:"";display:inline-block;width:10px;height:10px;margin-right:5px;vertical-align:-1px}
+.ocrState[data-state=loading],.lib-loading,#services .svcRow .svcPick[data-state=loading]{color:var(--idle)}
+@keyframes loading{to{rotate:360deg}}
+@media(prefers-reduced-motion:reduce){.lamp[data-lamp=loading],.ocrState[data-state=loading]:before,.lib-loading:before,#services .svcRow .svcPick[data-state=loading]::before{animation:none}}
 </style>
 <main>
 <header>
@@ -297,7 +302,7 @@ section.collapsed>:not(.foldHead),section.collapsed>.presets>:not(h2){display:no
 <div id="migration" role="status"></div>
 <details><summary id="preset"></summary><div id="inventory"></div></details></div>
 <div class="toolbar"><span id="flowMode"></span><button id="draft" hidden>返回草稿 / Draft</button><button id="copy" hidden>复制配置到草稿 / Copy</button>
-<span class="legend"><span><i class="lamp" data-lamp="green"></i>运行中</span><span><i class="lamp" data-lamp="yellow"></i>待命</span><span><i class="lamp" data-lamp="grey"></i>未启动</span><span><i class="lamp" data-lamp="red"></i>错误</span></span></div>
+<span class="legend"><span><i class="lamp" data-lamp="green"></i>运行中</span><span><i class="lamp" data-lamp="yellow"></i>待命</span><span><i class="lamp" data-lamp="grey"></i>未启动</span><span><i class="lamp" data-lamp="loading"></i>加载中</span><span><i class="lamp" data-lamp="red"></i>错误</span></span></div>
 <details id="errorBox" hidden><summary></summary><ul id="errorList"></ul><button type="button" id="errorClear">清除记录</button></details>
 <div><h2>离线建库 / Offline <small id="offProgress"></small></h2><div class="chain" id="offline"></div></div>
 <div><h2>在线问答 / Online <small id="onProgress"></small></h2><div class="chain" id="online"></div></div>
@@ -339,13 +344,13 @@ section.collapsed>:not(.foldHead),section.collapsed>.presets>:not(h2){display:no
 <div class="toolbar"><button class="primary" id="libBuild" type="button" disabled>执行建库 / Build</button><button id="libCancel" type="button" hidden>取消 / Cancel</button><button id="libClear" type="button" disabled title="删除全部资料库；原始文件和建库记录保留">清库 / Clear all</button></div>
 <progress id="libProgress" aria-label="建库进度" hidden></progress><div id="libSummary" role="status"></div>
 <details id="libProblems" hidden><summary></summary><ul></ul></details></div>
-<div><h3>检索 / Search</h3>
+<div class="lib-search"><h3>检索 / Search</h3>
 <div class="toolbar"><label>资料库 <select id="libSelect"></select></label><button id="libDelete" type="button" disabled>删除 / Delete</button></div>
 <small id="libInfo"></small>
 <div class="lib-models" id="libSearchModels"></div>
 <small id="libSearchNote"></small>
 <div class="toolbar"><input id="libQuery" maxlength="200" aria-label="检索内容" placeholder="输入文字，同时搜文本和图片"><button class="primary" id="libSearch" type="button" disabled>搜索 / Search</button><button id="libPictureButton" type="button" disabled>以图搜图 / By picture</button><input id="libPicture" type="file" accept=".png,.jpg,.jpeg" hidden></div>
-<small id="libNote" role="status"></small><div id="libImages"></div><ol id="libTexts"></ol></div>
+<small id="libNote" role="status"></small><div class="lib-results"><div id="libResults" tabindex="0" aria-label="检索结果 / Results"><div id="libImages"></div><ol id="libTexts"></ol></div></div></div>
 </div>
 <div id="libPerfBox" hidden><h3>流水线性能 / Pipeline performance <small id="libPerfOf"></small></h3>
 <div class="scroll"><table><thead><tr><th>阶段 / Stage</th><th>模型 · 精度 · 设备</th><th>数量</th><th title="各次调用耗时之和，并行时相互重叠">累计耗时 s</th><th title="该阶段至少有一个调用在进行的时间">活跃时长 s</th><th title="累计耗时 ÷ 数量">单项 ms</th><th>吞吐 /s</th><th>占比</th></tr></thead><tbody id="libPerf"></tbody></table></div>

@@ -95,12 +95,16 @@ function searchModels(rows){
  root.replaceChildren(...rows.map(({name,service,pool,pick})=>{
   const row=el('div','','searchModel'),select=el('select','');
   select.setAttribute('aria-label',name);
-  select.replaceChildren(...pool.map(s=>new Option(`${shortModel(s)} · ${shortPrecision(s)} · ${deviceName(s.device)}`,s.id)));
+  // The same model can be deployed by more than one service; list it once, preferring the one in use or running.
+  const label=s=>`${shortModel(s)} · ${shortPrecision(s)} · ${deviceName(s.device)}`,rank=s=>s.id===service?.id?2:s.state==='online'?1:0;
+  const listed=new Map();
+  for(const s of pool)if(!listed.has(label(s))||rank(s)>rank(listed.get(label(s))))listed.set(label(s),s);
+  select.replaceChildren(...[...listed].map(([name,s])=>new Option(name,s.id)));
   select.value=service?.id||'';
   select.onchange=()=>{const next=pool.find(s=>s.id===select.value);select.blur();if(next)pick(next)};
   row.append(el('b',name),select);
   if(!service){row.append(el('span','未部署','lib-off'));return row}
-  row.append(el('span',serviceStates[service.state],service.state==='online'?'lib-on':service.state==='stopped'?'lib-off':'issue'));
+  row.append(el('span',serviceStates[service.state],service.state==='online'?'lib-on':service.state==='stopped'?'lib-off':service.state==='loading'?'lib-loading':'issue'));
   if(service.state==='stopped'&&service.managed){
    const start=el('button','启动'),blocked=actionBlock(service);
    start.type='button';start.disabled=!!blocked;start.title=blocked;
@@ -533,6 +537,7 @@ async function poll(){
  clearTimeout(timer);timer=setTimeout(poll,job.status==='running'||job.active?.length?1000:5000);
 }
 function results(found){
+ $('#libResults').scrollTop=0;
  const steps={text:'文本检索',rerank:'重排',image:'图像检索'};
  $('#libNote').textContent=[...found.notes,...Object.entries(found.ms).map(([k,v])=>`${steps[k]} ${num(v)} ms`)].join(' · ');
  const name=encodeURIComponent($('#libSelect').value);
