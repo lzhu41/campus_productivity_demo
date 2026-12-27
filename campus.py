@@ -176,12 +176,15 @@ async def ask(args, api, search, ms):
             question = await asyncio.to_thread(recognize, args.ocr, api.config["ocr"])
     if not question.strip():
         raise ValueError("输入为空")
+    # earlier turns of the conversation; a single question has none
+    history = getattr(args, "history", None) or []
+    more = {"history": history} if history else {}
     with stage(ms, "plan"):
-        plan = await api.plan(question)
+        plan = await api.plan(question, **more)
     with stage(ms, "calendar"):
         events = await asyncio.to_thread(calendar, args.calendar, plan)
     with stage(ms, "terms"):
-        terms = await api.terms(question, events)
+        terms = await api.terms(question, events, **more)
     with stage(ms, "query_embedding"):
         vector, = await api.embed("query", [terms])
     with stage(ms, "recall"):
@@ -192,9 +195,14 @@ async def ask(args, api, search, ms):
         order = await api.rank(terms, [d["text"] for d in hits])
         selected = {str(n): hits[i] for n, i in enumerate(order, 1)}
     with stage(ms, "answer"):
-        answer = await api.answer(question, events, {k: v["text"] for k, v in selected.items()}, ms)
+        answer = await api.answer(question, events, {k: v["text"] for k, v in selected.items()}, ms, **more)
         refs = list(dict.fromkeys(re.findall(r"\[(\d+)\]", answer)))
-        if any(k not in selected for k in refs) or (not refs and "[日程]" not in answer):
+        if history:
+            # a follow-up may only rework what was already said, so it is kept and marked, not thrown away
+            refs = [k for k in refs if k in selected]
+            if not refs and "[日程]" not in answer:
+                answer += "\n（这一轮的回答没有引用本次检索到的资料）"
+        elif any(k not in selected for k in refs) or (not refs and "[日程]" not in answer):
             raise ValueError("回答缺少有效引用")
         for key in refs:
             item = selected[key]

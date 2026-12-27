@@ -12,7 +12,7 @@ from monitor import average, busy_percent, discovered, engine_cycles, low_power,
 from ingest import InputError, decode_files
 from routing import freeze
 from services import Demo, record_usage
-from workbench import Job, Workbench, profile, snapshot, validate
+from workbench import Job, Workbench, fit_history, next_thread, profile, snapshot, validate
 
 
 class DeskTests(unittest.IsolatedAsyncioTestCase):
@@ -236,6 +236,16 @@ class DeskTests(unittest.IsolatedAsyncioTestCase):
         job.cancel.set()
         with self.assertRaises(InterruptedError):
             trace.check()
+
+    async def test_follow_up_carries_earlier_turns(self):
+        row = dict(ok=True, llm=dict(question="上线做什么", calls=dict(answer=dict(reply="冒烟测试 [1]。"))))
+        thread = next_thread(dict(kind="ask", rows=[row], options={}))
+        self.assertEqual(thread, [["上线做什么", "冒烟测试 [1]。"]])
+        self.assertEqual(await fit_history(Demo(), thread), [("上线做什么", "冒烟测试。")])
+        self.assertEqual(await fit_history(Demo(), [["问", "答"*4000], ["后", "短"]]), [("后", "短")])
+        self.assertEqual(len(await fit_history(Demo(), [["问", "答"]]*9)), 6)
+        with self.assertRaises(InputError):
+            next_thread(dict(kind="ask", rows=[dict(row, ok=False)], options={}))
 
     async def test_request_isolation(self):
         class Flaky(Demo):

@@ -1215,6 +1215,17 @@ function resultCards(root,job,row){
  root.replaceChildren(config,grid);
  if(job.problem||row?.error)root.append(el('div',job.problem||row.error,'issue'));
 }
+let chat=null;
+function chatView(){
+ const on=!!chat&&chat.index===$('#index').value&&$('#onlineKind').value==='ask';
+ $('#newChat').hidden=!on;
+ if($('#onlineKind').value==='ask')$('#onlineRun').textContent=on?'追问 / Follow up':'执行问答 / Ask';
+ $('#q').placeholder=on?'接着问…':'';
+}
+function newChat(){
+ chat=null;$('#onlineThread').replaceChildren();$('#onlineThread').hidden=true;
+ $('#onlineAnswer').hidden=true;$('#onlineStats').replaceChildren();chatView();syncSteps();
+}
 // What the question cost the language model: lengths in tokens and words, first-token time and output rate.
 const words=text=>[...new Intl.Segmenter('zh',{granularity:'word'}).segment(text||'')].filter(s=>s.isWordLike).length;
 function llmStats(row){
@@ -1227,13 +1238,15 @@ function llmStats(row){
  const hits=(prompt,wordCount,all)=>llm.cached===0?[length(0,0),length(prompt,wordCount)]
   :llm.cached==null?['N/A','N/A']:all?[length(llm.cached,null),length(prompt==null?null:prompt-llm.cached,null)]:['见合计','见合计'];
  const lines=keys.map(k=>{
-  const c=llm.calls[k],n=row.nodes?.[k],prompt=words(c.text);
-  return {name:names[k],prompt:c.prompt_tokens,promptWords:prompt,output:c.completion_tokens,outputWords:words(c.reply),ms:n?.ms,
-   cells:[length(0,0),length(c.prompt_tokens,prompt),...hits(c.prompt_tokens,prompt),length(c.completion_tokens,words(c.reply)),
+  const c=llm.calls[k],n=row.nodes?.[k],past=words(c.history),pastTokens=c.history_tokens??(c.history?null:0);
+  const prompt=words(c.text),fresh=c.prompt_tokens==null||pastTokens==null?null:c.prompt_tokens-pastTokens;
+  return {name:names[k],past:pastTokens,pastWords:past,fresh,prompt:c.prompt_tokens,freshWords:prompt,allWords:past+prompt,
+   output:c.completion_tokens,outputWords:words(c.reply),ms:n?.ms,
+   cells:[length(pastTokens,past),length(fresh,prompt),...hits(c.prompt_tokens,past+prompt),length(c.completion_tokens,words(c.reply)),
     k==='answer'?val(row.ms?.ttft):'—',val(n?.rate)]};
  });
  const all=key=>sum(lines.map(l=>l[key])),ms=all('ms'),output=all('output');
- lines.push({name:'合计',cells:[length(0,0),length(all('prompt'),all('promptWords')),...hits(all('prompt'),all('promptWords'),true),
+ lines.push({name:'合计',cells:[length(all('past'),all('pastWords')),length(all('fresh'),all('freshWords')),...hits(all('prompt'),all('allWords'),true),
   length(output,all('outputWords')),'—',val(output==null||!ms?null:output/ms*1000)]});
  const table=el('table',''),head=el('tr',''),body=el('tbody',''),thead=el('thead','');
  head.append(...['模型调用','历史','新 prompt','缓存命中','需 prefill','输出','TTFT ms','输出 token/s'].map(x=>el('th',x)));
@@ -1241,7 +1254,7 @@ function llmStats(row){
  thead.append(head);table.append(thead,body);
  const scroll=el('div','','scroll');scroll.append(table);
  box.append(el('small',`你的问题 ${length(llm.question_tokens,llm.question==null?null:words(llm.question))}（已包含在新 prompt 里）`),scroll,
-  el('small','每次提问独立、不带之前的对话，所以历史为 0。新 prompt = 系统指令 + 问题 + 日程 + 检索到的资料。token 数和缓存命中来自服务端；词数由浏览器对发送和生成的文字分词得出，不含对话模板标记。输出 token/s 含首字等待，和 05 一致。'));
+  el('small',`本轮带了 ${count(llm.turns??0)} 轮历史（最多 6 轮，且不超过上下文上限的 40%）。新 prompt = 系统指令 + 问题 + 日程 + 检索到的资料；需 prefill = 历史 + 新 prompt − 缓存命中。token 数和缓存命中来自服务端；词数由浏览器对发送和生成的文字分词得出，不含对话模板标记。输出 token/s 含首字等待，和 05 一致。`));
  return box;
 }
 // The answer of a question, shown under the button that asked it.
@@ -1252,6 +1265,12 @@ function answerView(job,row){
  $('#onlineAnswerState').textContent=running?'回答生成中… / Answering':failed?'没有得到回答 / Failed'
   :`回答 / Answer${row?.ms?.total!=null?` · 全程 ${val(row.ms.total)} ms`:''}${row?.ms?.ttft!=null?` · 首字 ${val(row.ms.ttft)} ms`:''}`;
  $('#onlineAnswerText').textContent=running?'':job.problem||row?.answer||row?.error||'';
+ const thread=job.options?.thread||[],earlier=$('#onlineThread');
+ earlier.hidden=!thread.length;
+ earlier.replaceChildren(...thread.flatMap(([q,a],n)=>[el('b',`第 ${n+1} 轮 · 问：${q}`),el('div',a)]));
+ earlier.scrollTop=earlier.scrollHeight;
+ const asked=row?.llm?.question;
+ $('#onlineAsked').textContent=asked?`第 ${thread.length+1} 轮 · 问：${asked}`:'';
  $('#onlineStats').replaceChildren(...running?[]:[llmStats(row)]);
 }
 function render(job){
@@ -1299,9 +1318,13 @@ async function watch(id,source,newRun=false,keepDraft=newRun){
   const session=await post('session');
   jobs=session.jobs;info.index_models=session.index_models;info.indexes=session.indexes;
   const built=newRun&&data.job.kind==='build'&&data.job.status==='done';
+  if(newRun&&data.job.kind==='ask'&&data.job.status==='done'){
+   chat={id,index:data.job.options.index};
+   if(!$('#q').hidden)$('#q').value='';
+  }
   indexes(info.indexes,built?id:null);
   $('#historyKind').value=['ask','bench'].includes(data.job.kind)?'online':data.job.kind;
-  historyList(id);
+  historyList(id);chatView();
   if(data.job.kind==='probe')loadResults();
   const differs=Object.entries(data.job.route).some(([k,id])=>draftRoute[k]!==id);
   if(newRun&&data.job.status==='done'&&data.job.kind!=='probe'||keepDraft&&differs){
@@ -1475,6 +1498,7 @@ async function start(kind,role,timed=false,probe){
   else{
    const bench=kind==='bench',audio=$('#onlineMode').value==='audio',wav=audio&&$('#wav').files[0];
    if(audio&&!wav)throw Error('请选择录音 / Select WAV');
+   if(kind==='ask'&&chat&&chat.index===$('#index').value)data.follow=chat.id;
    Object.assign(data,{question:audio?'语音提问 / Audio':$('#q').value,index:$('#index').value,total:bench?+$('#total').value:1,
     parallel:bench?+$('#parallel').value:1,warm:0});
    if(wav){if(wav.size>1000000)throw Error('WAV 过大');data.wav=await encoded(wav)}
@@ -1569,12 +1593,13 @@ async function init(){
  $('#offlineKind').onchange=syncSteps;
  $('#onlineKind').onchange=()=>{
   const bench=$('#onlineKind').value==='bench';$('#benchOptions').hidden=!bench;
-  $('#onlineRun').textContent=bench?'执行基准 / Bench':'执行问答 / Ask';syncSteps();
+  $('#onlineRun').textContent=bench?'执行基准 / Bench':'执行问答 / Ask';chatView();syncSteps();
  };
  $('#onlineMode').onchange=()=>{
   $('#audioOptions').hidden=$('#onlineMode').value==='text';$('#q').hidden=!$('#audioOptions').hidden;syncSteps();
  };
- for(const id of ['index','wav'])$('#'+id).onchange=syncSteps;
+ for(const id of ['index','wav'])$('#'+id).onchange=()=>{if(id==='index'&&chat&&chat.index!==$('#index').value)newChat();syncSteps()};
+ $('#newChat').onclick=newChat;
  $('#q').oninput=syncSteps;
  // Sampling and status queries cost the machine CPU, so a measurement can pause both.
  $('#autoRefresh').onchange=async e=>{

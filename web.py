@@ -34,7 +34,7 @@ from deployment_config import defaults, plan, validate_settings
 from monitor import card_memory, pause_flag
 from operator_access import allowed, local_request, operator_socket
 from readiness import ROUTE_KEYS, TTL, Services, modality
-from workbench import Workbench, profile, validate, load_results, results_csv
+from workbench import Workbench, profile, validate, load_results, results_csv, next_thread
 
 
 def live_point(point):
@@ -381,6 +381,13 @@ class Handler(BaseHTTPRequestHandler):
                     instances = self.instances(services, (ident,))
                 else:
                     prep_id = data.pop("prepared", None)
+                    follow, thread = data.pop("follow", None), None
+                    if follow is not None:
+                        earlier = next((j for j in session.jobs if j.id == follow and j.status != "running"), None)
+                        earlier = earlier.view(export=True) if earlier else desk.recall(follow)
+                        if kind != "ask" or not earlier:
+                            raise InputError("上一轮对话不存在，请点“新对话” / Start a new chat")
+                        thread = next_thread(earlier)
                     validate(data, session.indexes, desk.limit)
                     saved = session.prepared.get(kind)
                     if (not saved or prep_id != saved["token"] or route != saved["route"]
@@ -417,7 +424,8 @@ class Handler(BaseHTTPRequestHandler):
                         "model", "settings", "cpus", "verified",
                         "start_ms", "load_ms") if k in record}
                 job_id = desk.start(session, data, operation, route, metadata, locked=True,
-                                    guard=guard, release=services.release, deployment=deployment)
+                                    guard=guard, release=services.release, deployment=deployment,
+                                    thread=thread if kind == "ask" else None)
                 transferred = True
             finally:
                 if not transferred:

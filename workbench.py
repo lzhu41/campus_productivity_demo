@@ -123,7 +123,8 @@ def results_csv(rows):
 
 async def llm_report(api, trace, before):
     """What one question sent to the language model and got back, stage by stage."""
-    calls = {name: dict(trace.usage.get(name, {}), text=sent["text"], reply=sent["reply"])
+    calls = {name: dict(trace.usage.get(name, {}), text=sent["text"], reply=sent["reply"],
+                        history=sent.get("history", ""), history_tokens=0)
              for name, sent in trace.sent.items()}
     question = next((sent["question"] for sent in trace.sent.values() if sent["question"]), None)
     cached, tokens = None, None
@@ -134,7 +135,34 @@ async def llm_report(api, trace, before):
         if before and after and None not in total and after["queries"]-before["queries"] == sum(total):
             cached = int(after["hits"]-before["hits"])
         tokens = await api.token_count(question) if question else None
+        for call in calls.values():
+            if call["history"]:
+                call["history_tokens"] = await api.token_count(call["history"])
     return dict(question=question, question_tokens=tokens, cached=cached, calls=calls)
+
+
+def next_thread(previous):
+    """The turns a follow-up continues: those of the previous answer and that answer itself."""
+    row = (previous.get("rows") or [{}])[0]
+    llm = row.get("llm") or {}
+    reply = llm.get("calls", {}).get("answer", {}).get("reply")
+    if previous.get("kind") != "ask" or not row.get("ok") or not llm.get("question") or not reply:
+        raise InputError("上一轮对话不能继续，请点“新对话” / Start a new chat")
+    return [*previous.get("options", {}).get("thread", []), [llm["question"], reply]][-10:]
+
+
+async def fit_history(api, thread):
+    """The latest turns that leave room for evidence and answer: at most 6, at most 40% of the context."""
+    # evidence numbers belong to the turn that retrieved them, so the model is not shown them again
+    turns = [(q, re.sub(r" ?\[\d+\]", "", a)) for q, a in thread[-6:]]
+    limit = await api.context_limit() if hasattr(api, "context_limit") else None
+    while turns:
+        text = "\n".join(part for turn in turns for part in turn)
+        tokens = await api.token_count(text) if limit else None
+        if tokens <= limit*.4 if tokens is not None else len(text) <= 3000:
+            break
+        turns.pop(0)
+    return turns
 
 
 def history_group(kind):
@@ -375,6 +403,7 @@ class Job:
         self.phase = "复用索引 / Reuse index"
         self.reused = True
         args = Namespace(text=text, audio=None, wav=files, calendar=Path("samples/office.json"))
+        args.history = await fit_history(api, self.options.get("thread", []))
 
         async def request(warm):
             trace = Trace(self.cancel)
@@ -398,6 +427,7 @@ class Job:
             finally:
                 if self.kind == "ask" and getattr(trace, "sent", None):
                     row["llm"] = await llm_report(api, trace, before)
+                    row["llm"]["turns"] = len(args.history)
                 row["finished"] = True
 
         pending = iter(range(self.options["total"]))
@@ -565,7 +595,7 @@ class Workbench:
             return token, session
 
     def start(self, session, data, operation, route, metadata=None, locked=False,
-              guard=None, release=None, deployment=None):
+              guard=None, release=None, deployment=None, thread=None):
         if not locked and not self.slot.acquire(blocking=False):
             raise BlockingIOError
         try:
@@ -574,6 +604,8 @@ class Workbench:
             job.route = route.copy()
             job.profile = metadata or {}
             job.deployment = deployment or {}
+            if thread:
+                job.options["thread"] = thread
             with self.lock:
                 session.busy = True
                 same = [j.id for j in session.jobs if history_group(j.kind) == history_group(job.kind)]
