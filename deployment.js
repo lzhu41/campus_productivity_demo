@@ -91,7 +91,8 @@
   root.append(preview,apply,hint,message);
   async function submit(change){
    let settings;
-   try{settings=read()}catch(err){message.textContent=err.message;return}
+   message.classList.remove('bad');
+   try{settings=read()}catch(err){message.textContent=err.message;message.classList.add('bad');return}
    if(change&&!confirm(`确认应用到 ${s.model} · ${s.device}？会重启该服务，所有正在使用它的人都会受影响。`))return;
    busy(true);document.querySelector('#stop').disabled=true;
    message.textContent=change?'正在应用 / Applying…':'正在校验 / Checking…';
@@ -112,7 +113,7 @@
      link.download='campus-deployment.json';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),5000);
      message.textContent='仅配置草稿，未应用 / Not applied'+(data.cpus?.length?' · CPU '+data.cpus.join(','):'');
     }
-   }catch(err){message.textContent=err.message}
+   }catch(err){message.textContent=err.message;message.classList.add('bad')}
    finally{if(change)await refreshServices();busy(false)}
   }
   preview.onclick=()=>submit(false);

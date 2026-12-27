@@ -51,7 +51,7 @@ const lampNames={green:'运行中',yellow:'待命',grey:'未启动',loading:'加
 const steps={offline:{},online:{}};
 let services=[],serviceTime=null,operator=false,fresh=false,endpointId,revision=0,jobs=[];
 const llm=['plan','terms','answer'];
-const messages=new Map(),probeResults=new Map(),serviceRows=new Map();
+const messages=new Map(),badMessages=new Set(),probeResults=new Map(),serviceRows=new Map();
 let retained=null;
 const pending='操作进行中 / Busy',invalidDuration='请输入 1–300 整秒 / Whole seconds';
 function gate(id,reason){
@@ -368,6 +368,7 @@ function endpointView(){
  text($('#timings'),`启动 ${val(s.start_ms)} · 加载 ${val(s.load_ms)} · 预热客户端 ${val(s.warm_ms)} / 内部 ${val(s.internal_ms)} ms`);
  text($('#endpointError'),s.error||'');
  text($('#serviceMessage'),messages.get(s.id)||'');
+ $('#serviceMessage').classList.toggle('bad',badMessages.has(s.id));
  const result=$('#serviceResult'),job=probeResults.get(s.id);
  if(result.job!==job){
   result.job=job;
@@ -676,11 +677,15 @@ async function refreshServices(){
  if(focused.dataset.endpoint&&focused.isConnected&&focused!==document.activeElement)focused.focus({preventScroll:true});
  if(window.scrollY!==y)window.scrollTo({top:y,behavior:'instant'});
 }
+// What a service panel says about the last action; a refusal or failure is shown in red.
+function say(id,text,bad=false){
+ messages.set(id,text);badMessages[bad?'add':'delete'](id);
+}
 async function serviceAction(action){
  const s=selectedService();
  const restart=s.device==='B70'&&s.roles.includes('plan')?(site.llm_local?'大模型重新加载需要一些时间。':'B70 大模型重新加载需要数分钟。'):'';
  if(action==='stop'&&!window.confirm(`确认停止 ${s.model} · ${s.device}？\n所有正在使用它的人都会受影响。${restart}`))return;
- messages.set(s.id,{start:'启动中 / Starting…',warm:'预热中 / Warming…',stop:'停止中 / Stopping…'}[action]);
+ say(s.id,{start:'启动中 / Starting…',warm:'预热中 / Warming…',stop:'停止中 / Stopping…'}[action]);
  busy(true);$('#stop').disabled=true;serviceView();
  try{
   const result=await post('service',action==='warm'?{id:s.id,action}:{id:s.id,action,confirm:true});
@@ -689,8 +694,8 @@ async function serviceAction(action){
     step.prepared=null;$('#'+side+'Prep').textContent='服务变更 · 请重新预热 / Warm again';
    }
   }
-  messages.set(s.id,result.message);
- }catch(e){messages.set(s.id,e.message)}
+  say(s.id,result.message);
+ }catch(e){say(s.id,e.message,true)}
  finally{busy(false);await refreshServices()}
 }
 function serviceProbe(metric){
@@ -758,6 +763,7 @@ async function prepare(side,action){
  step.plan=plan;busy(true);$('#stop').disabled=true;
  if(preview){step.preview=null;list.replaceChildren()}
  output.textContent='';
+ status.classList.remove('bad');
  status.textContent=preview?'探测中 / Checking…':warm?'链路预热中 / Warming…':'链路试跑中 / Testing…';
  try{
   const check=await post('preview',plan);
@@ -779,7 +785,7 @@ async function prepare(side,action){
   status.textContent=(warm?(result.reused?'复用预热 / Reused':'预热完成 / Prepared'):'试跑完成 / Trial complete')
    +` · ${list.childElementCount} 个模型服务在线`;
   report.append(list.cloneNode(true));list.replaceChildren();
- }catch(e){status.textContent=e.message}
+ }catch(e){status.textContent=e.message;status.classList.add('bad')}
  finally{busy(false);refreshServices()}
 }
 const displayRow=job=>job?.rows[selected]||job?.rows.find(r=>!r.finished)||job?.rows.at(-1);
@@ -1339,7 +1345,7 @@ async function watch(id,source,newRun=false,keepDraft=newRun){
   if(data.job.problem?.includes('Service changed')){
    steps[data.job.kind==='build'?'offline':'online'].prepared=null;
   }
- }catch(e){if(source)messages.set(source.id,e.message);error(e)}finally{busy(false);refreshServices()}
+ }catch(e){if(source)say(source.id,e.message,true);error(e)}finally{busy(false);refreshServices()}
 }
 // Pin, rename and delete buttons of a kept record; the same three wherever records are listed.
 function recordTools(name,pinned,{pin,rename,remove,chart}){
@@ -1508,7 +1514,7 @@ async function start(kind,role,timed=false,probe){
  if(kind==='probe'&&!probe&&current&&Object.keys(current.route).some(k=>current.route[k]!==draftRoute[k])){
   error(Error('请先返回草稿或复制历史配置 / Select a draft first'));return;
  }
- if(probe){probeResults.delete(probe.s.id);messages.set(probe.s.id,'测试中 / Testing…')}
+ if(probe){probeResults.delete(probe.s.id);say(probe.s.id,'测试中 / Testing…')}
  busy(true);$('#stop').disabled=true;$('#error').textContent='';
  $('#nodeError').textContent='';
  try{
@@ -1545,7 +1551,7 @@ async function start(kind,role,timed=false,probe){
   const {id}=await post('start',data);
   await watch(id,probe?.s,true);
  }catch(e){
-  if(probe)messages.set(probe.s.id,e.message);
+  if(probe)say(probe.s.id,e.message,true);
   if(e.message.includes('Prepare again'))steps.online.prepared=null;
   busy(false);error(e)
  }
@@ -1554,7 +1560,7 @@ async function start(kind,role,timed=false,probe){
 async function speak(){
  const text=$('#ttsText').value.trim()||$('#q').value.trim(),state=$('#ttsState'),button=$('#ttsMake');
  if(!text||button.disabled)return;
- button.disabled=true;state.textContent='正在生成… / Generating';
+ button.disabled=true;state.classList.remove('bad');state.textContent='正在生成… / Generating';
  try{
   const {wav,seconds}=await post('tts',{text});
   const bytes=Uint8Array.from(atob(wav),c=>c.charCodeAt(0)),file=new File([bytes],'speech.wav',{type:'audio/wav'});
@@ -1563,7 +1569,7 @@ async function speak(){
   audio.src=URL.createObjectURL(file);audio.hidden=false;
   state.textContent=`已生成 ${seconds.toFixed(1)} 秒语音，并设为本次输入：“${text}”`;
   syncSteps();
- }catch(e){state.textContent=e.message}
+ }catch(e){state.textContent=e.message;state.classList.add('bad')}
  finally{button.disabled=false}
 }
 // The hub lists the platforms; each one serves this same page on its own port.

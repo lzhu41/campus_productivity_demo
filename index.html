@@ -215,6 +215,9 @@ main[data-load-cols="3"] #plots .charts:has(>:nth-child(4 of figure:not([hidden]
 #libFolders{max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:6px 8px;margin-bottom:8px}
 .lib-folder{display:flex;gap:6px;align-items:baseline;flex-wrap:wrap}
 .lib-models{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px}.lib-search>h3{margin:0 0 6px}.searchModel{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:2px 8px;margin-bottom:6px}.lib-models>.searchModel{flex-basis:100%}.searchModel>b{grid-column:1/-1;font-weight:400;font-size:inherit}.searchModel>select{width:100%;min-width:0;box-sizing:border-box;margin:0}.searchModel>span{font-size:13px}.searchModel>small{grid-column:1/-1}.lib-on:before{content:"● ";color:#22c55e}.lib-off{color:var(--muted)}.lib-off:before{content:"○ "}
+/* a refusal or failure must be seen: red box wherever one is written */
+.bad:not(:empty),#serviceMessage.bad:not(:empty),#endpointError:not(:empty),#nodeError:not(:empty),#libError:not(:empty),#libCutError:not(:empty),#error:not(:empty),.svcNote:not([hidden]){color:#b91c1c;background:#fde8e8;border:1px solid #ef9a9a;border-radius:6px;padding:6px 10px;margin:6px 0;font-weight:600}
+@media(prefers-color-scheme:dark){.bad:not(:empty),#serviceMessage.bad:not(:empty),#endpointError:not(:empty),#nodeError:not(:empty),#libError:not(:empty),#libCutError:not(:empty),#error:not(:empty),.svcNote:not([hidden]){color:#ffc9c9;background:#4c1d1d;border-color:#b45454}}
 #libProgress{width:100%}#libQuery{flex:1;min-width:12em}#libError:not(:empty),#libCutError:not(:empty){color:#dc2626;margin:6px 0}#libSize[aria-invalid=true],#libOverlap[aria-invalid=true]{border-color:#dc2626;outline:1px solid #dc2626}
 #libImages{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-top:8px}
 #libImages figure{margin:0;border:1px solid var(--line);border-radius:8px;padding:6px;min-width:0}
