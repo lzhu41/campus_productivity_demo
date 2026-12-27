@@ -102,12 +102,8 @@ function visibleProfile(){
  return profile;
 }
 const modelName=p=>p.slice(0,2).join(' · ');
-function topology(job){
- const draft=route(),frozen=job?.route||draft,active=new Set();
- if(job?.status==='running'){
-  for(const r of [job.offline,...job.rows])if(r)for(const [k,n] of Object.entries(r.nodes))if(n.state==='running')active.add(k);
-  if(job.phase.startsWith('加载'))active.add(job.phase.split(' · ')[1]);
- }
+function flowStatus(job){
+ const draft=route(),frozen=job?.route||draft;
  const dirty=Object.keys(draft).some(k=>draft[k]!==frozen[k]);
  presetStatus(frozen);
  $('#flowMode').textContent=job?`${job.status==='running'?'运行中 · 冻结配置 / Frozen':'历史结果 / History'} · ${job.id.slice(0,6)}${dirty?' · 草稿不同 / Draft differs':''}`:'编排草稿 / Draft';
@@ -115,35 +111,16 @@ function topology(job){
  $('#resumeDraft').hidden=$('#draft').hidden;
  $('#copy').hidden=$('#draft').hidden;
  $('#live').textContent=job?`${states[job.status]} / ${job.status} · ${job.phase} ${dirty?'· 新配置待应用 / Pending':''}`:'待应用 / Pending';
- $('#topology').replaceChildren(...Object.entries({CPU:'CPU · '+site.cpu_short,UHD770:'iGPU · '+site.igpu,B70:(site.llm_local?'iGPU · ':'dGPU · ')+site.dgpu}).map(([device,name])=>{
-  const box=el('div','','chip'),groups=new Map();box.append(el('h3',name));
-  for(const [k,id] of Object.entries(frozen)){
-   const choice=info.options[k][id],p=job?job.profile[k]:choice?.profile;
-   if(!p)continue;
-   if((choice?.device||endpointFor(k,id)?.device||id)!==device)continue;
-   const title=`${modelName(p)} · ${p[4]}`;
-   if(!groups.has(title))groups.set(title,[]);
-   groups.get(title).push(k);
-  }
-  if(!groups.size)box.append(el('small','空闲 / Idle'));
-  for(const [title,tasks] of groups){
-   const line=el('div',title,tasks.some(k=>active.has(k))?'live':'');
-   const ids=tasks.map(k=>endpointFor(k,frozen[k])?.id);
-   const shared=tasks.length>1&&ids.every(Boolean)&&new Set(ids).size===1?' · 复用 / Shared':'';
-   line.append(el('br',''),el('small',tasks.map(k=>(active.has(k)?'▶ ':'')+labels[k]).join(' / ')+shared));box.append(line);
-  }
-  return box;
- }));
 }
 function describe(){
  $('#migration').textContent='';
  indexes(info.indexes);
  $('#save').textContent='暂存草稿 / Stash';
- if(current?.status==='running'){topology(current);return}
+ if(current?.status==='running'){flowStatus(current);return}
  $('#runPanel').hidden=true;
  retained=null;$('#summary').textContent='';$('#rows').replaceChildren();$('output').textContent='';
  current=null;$('#export').disabled=true;$('#history').selectedIndex=-1;
- flow(online);flow(offline);details(online);topology(null);syncSteps();
+ flow(online);flow(offline);details(online);flowStatus(null);syncSteps();
 }
 function preset(saved,hybrid=false){
  const next=saved||defaults(hybrid);
@@ -825,7 +802,7 @@ function stageMeta(k,profile,nodes,reuse,probe){
    const badge=el('span',`${k==='ocr'?key+' · ':''}${id}`,'binding');
    badge.title=endpointFor(key,id)?.name||id;
    meta.append(badge);
-   meta.append(specLine({role:key,choice:id}));
+   meta.append(specLine({specRole:key,specChoice:id}));
   }
   if(!current&&isModel(key)){
    const badge=el('span','','issue');badge.dataset.readyRole=key;badge.hidden=ready(key,draftRoute[key]);
@@ -895,7 +872,7 @@ function specLine(of){
  const line=el('span','','stageSpec');Object.assign(line.dataset,of);fillSpec(line);return line;
 }
 function fillSpec(line){
- const {spec,role,choice}=line.dataset,s=role?endpointFor(role,choice):services.find(s=>s.id===spec);
+ const {spec,specRole:role,specChoice:choice}=line.dataset,s=role?endpointFor(role,choice):services.find(s=>s.id===spec);
  const value=s?[[paramText(s),weightText(s)].filter(t=>!t.endsWith('N/A')).join(' · '),memoryText(s),allocation(s)].filter(Boolean).join('\n'):'';
  if(line.textContent!==value)line.textContent=value;
 }
@@ -1217,7 +1194,7 @@ function resultCards(root,job,row){
 function render(job){
  retained=null;
  current=job;
- topology(job);
+ flowStatus(job);
  const {summary:s,rows,options:o,status}=job,build=job.kind==='build';
  const row=displayRow(job);
  flow(offline,build||offline.includes(o.role)?row?.nodes:job.offline?.nodes,job.reused);
@@ -1265,7 +1242,7 @@ async function watch(id,source,newRun=false,keepDraft=newRun){
   const differs=Object.entries(data.job.route).some(([k,id])=>draftRoute[k]!==id);
   if(newRun&&data.job.status==='done'&&data.job.kind!=='probe'||keepDraft&&differs){
    retained=data.job;current=null;
-   topology(null);flow(offline);flow(online);
+   flowStatus(null);flow(offline);flow(online);
    if(built)$('#live').textContent=$('#index').value===id?'建库完成 · 已选新索引，请预热在线链路 / Ready for online warmup':'建库完成 · 请匹配查询向量模型 / Match query model';
   }
   if(data.job.problem?.includes('Service changed')){

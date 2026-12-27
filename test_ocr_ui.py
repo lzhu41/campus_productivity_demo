@@ -142,7 +142,6 @@ class OcrUi(unittest.TestCase):
             page.click("#base")
             page.click("#restore")
             self.assertIn("iGPU", card.inner_text())
-            self.assertIn("识别", page.locator("#topology .chip").nth(1).inner_text())
             card.press("Enter")
             page.click('[data-role="rec"]')
             page.select_option("#metric", "throughput")

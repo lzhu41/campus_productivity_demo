@@ -29,19 +29,16 @@ section{border-radius:12px;padding:16px}small,summary{color:var(--muted)}a,#summ
 button:hover:enabled,.flow .done{background:var(--tint);color:var(--accent)}
 #stop{color:white}button{font-weight:500}
 .toolbar,form,header{display:flex;flex-wrap:wrap;align-items:center;gap:5px}header{justify-content:space-between;margin:0 0 9px}
-#q{flex:1;min-width:min(300px,100%)}#topology{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:12px 0}
-.chip{background:var(--paper);border-radius:9px;padding:10px;position:relative;overflow-wrap:anywhere}
-.chip+.chip:before{content:'';position:absolute;left:-12px;width:12px;top:24px;border-top:2px solid var(--line)}
-.chip h3{font-size:15px;margin:0 0 6px}.chip div{border-left:3px solid var(--line);padding-left:8px;margin:7px 0;font-size:13px}
-.chip .live,.flow .running,#error:not(:empty),.flow .failed{background:var(--warn);color:var(--alert);border-color:var(--alert)}
+#q{flex:1;min-width:min(300px,100%)}
+.flow .running,#error:not(:empty),.flow .failed{background:var(--warn);color:var(--alert);border-color:var(--alert)}
 #inventory{columns:2;overflow-wrap:anywhere}#inventory div{break-inside:avoid;margin-bottom:5px}
 #live{font-weight:550;color:var(--accent)}#error:not(:empty){padding:9px}h1{font-size:21px}
 td:last-child,td:nth-last-child(2){text-align:right}td,th{border-color:var(--line)}
 @media(min-width:1900px){main>div{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-content:start}header,#overview{grid-column:1/-1}#config{grid-row:span 3}section{margin:0}#q{max-width:1100px}#cores{grid-template-columns:1fr 1fr}}
 @media(max-width:1150px){.task{grid-template-columns:1fr 1fr}.task small{grid-column:1/-1}.task button{grid-area:1/2;justify-self:end}#inventory{columns:1}}
-@media(max-width:750px){#topology{grid-template-columns:1fr;gap:5px}.chip+.chip:before{display:none}#q{width:100%;min-width:0;flex-basis:100%}section{padding:10px}.task{display:flex;flex-wrap:wrap;justify-content:space-between}.task select{order:2}.task small{order:3}input,select{max-width:calc(100% - 6px)}.chip div{margin:3px 0}#cores{font-size:11px}h1{font-size:18px}aside{max-height:22vh}main{padding:7px}button{padding:6px 9px}}
-@media(max-width:750px){aside{position:relative;top:auto;max-height:none}#topology{grid-template-columns:1fr}tbody tr{display:grid;grid-template-columns:1fr 1fr;border-bottom:1px solid var(--line)}td:first-child{grid-column:1/-1;font-weight:600}td{border:0;overflow-wrap:anywhere}td:nth-last-child(2){text-align:left}td:nth-last-child(2):after{content:" ms"}thead{display:none}table,tbody{display:block}}
-@media(min-width:1900px){#config{align-self:start}.chip{display:grid;grid-template-columns:1fr 1fr;align-content:start}.chip h3{grid-column:1/-1}}
+@media(max-width:750px){#q{width:100%;min-width:0;flex-basis:100%}section{padding:10px}.task{display:flex;flex-wrap:wrap;justify-content:space-between}.task select{order:2}.task small{order:3}input,select{max-width:calc(100% - 6px)}#cores{font-size:11px}h1{font-size:18px}aside{max-height:22vh}main{padding:7px}button{padding:6px 9px}}
+@media(max-width:750px){aside{position:relative;top:auto;max-height:none}tbody tr{display:grid;grid-template-columns:1fr 1fr;border-bottom:1px solid var(--line)}td:first-child{grid-column:1/-1;font-weight:600}td{border:0;overflow-wrap:anywhere}td:nth-last-child(2){text-align:left}td:nth-last-child(2):after{content:" ms"}thead{display:none}table,tbody{display:block}}
+@media(min-width:1900px){#config{align-self:start}}
 #flows{grid-column:1/-1;display:grid;gap:18px}
 .chain{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:18px;position:relative}
 #offline{grid-template-columns:repeat(5,minmax(0,1fr))}#offline:not(:has([data-stage=pdftext])){grid-template-columns:1fr 1.65fr repeat(4,minmax(0,1fr))}
@@ -370,7 +367,6 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <div id="audioOptions" hidden><label>语音 <input id="wav" type="file" accept=".wav"></label><small>16 kHz PCM16 · 单声道 ≤30 s</small></div>
 <div id="benchOptions" hidden><label>并发 <select id="parallel"></select></label> <label>请求 <input type="number" id="total" value="4" min="1" max="24"></label></div>
 <button class="primary" id="onlineRun" disabled>执行问答 / Ask</button></div></div></div></section>
-<section><h2>硬件拓扑 / Topology</h2><div id="topology"></div></section>
 <section style="grid-column:1/-1"><h2>任务记录 / History</h2><label>类型 <select id="historyKind"><option value="online">在线问答 / 基准测试</option><option value="probe">单模型测速</option></select></label>
 <select id="history" aria-label="任务记录"></select>
 <button id="export" disabled>下载 JSON</button>
