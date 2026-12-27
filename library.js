@@ -76,6 +76,41 @@ function chooseStep(role,pool,current,field,value){
  endpointId=next.id;document.activeElement.blur();
  preset({...draftRoute,[role]:next.choice});serviceView();modelView();chipView();
 }
+// The models a search uses are picked right where one searches; they are the same setting as 02's online chain.
+function searchRole(name,role){
+ return {name,service:endpointFor(role,draftRoute[role]),
+  pool:services.filter(s=>s.roles.includes(role)&&info.options[role]?.[s.choice]?.model&&endpointFor(role,s.choice)===s),
+  pick:s=>{preset({...draftRoute,[role]:s.choice});modelView();chipView()}};
+}
+let searchShown='';
+function searchModels(rows){
+ const pictures=rows.some(r=>r.name==='图像向量');
+ text($('#libSearchNote'),(pictures?'查询向量和 02 在线问答链路是同步的，在哪边改都一样；图像向量和 03 建库是同一份设置。'
+  :'查询向量、重排和 02 在线问答链路是同步的，在哪边改都一样。')+'查询向量要和建库时的文本向量一致。');
+ const root=$('#libSearchModels');
+ if(root.contains(document.activeElement)&&document.activeElement.tagName==='SELECT')return;
+ const signature=JSON.stringify([fresh,working,rows.map(r=>[r.name,r.service?.id,r.service?.state,r.pool.map(s=>s.id),r.service&&actionBlock(r.service),r.service&&failures.get(r.service.id)])]);
+ if(signature===searchShown)return;
+ searchShown=signature;
+ root.replaceChildren(...rows.map(({name,service,pool,pick})=>{
+  const row=el('div','','searchModel'),select=el('select','');
+  select.setAttribute('aria-label',name);
+  select.replaceChildren(...pool.map(s=>new Option(`${shortModel(s)} · ${shortPrecision(s)} · ${deviceName(s.device)}`,s.id)));
+  select.value=service?.id||'';
+  select.onchange=()=>{const next=pool.find(s=>s.id===select.value);select.blur();if(next)pick(next)};
+  row.append(el('b',name),select);
+  if(!service){row.append(el('span','未部署','lib-off'));return row}
+  row.append(el('span',serviceStates[service.state],service.state==='online'?'lib-on':service.state==='stopped'?'lib-off':'issue'));
+  if(service.state==='stopped'&&service.managed){
+   const start=el('button','启动'),blocked=actionBlock(service);
+   start.type='button';start.disabled=!!blocked;start.title=blocked;
+   start.onclick=()=>{endpointId=service.id;serviceView();serviceAction('start')};
+   row.append(start);
+   if(failures.get(service.id))row.append(el('small',failures.get(service.id),'issue'));
+  }
+  return row;
+ }));
+}
 function ocrView(){
  if(!info)return;
  const steps=ocrSteps(),own=!whole()&&!official();
@@ -171,8 +206,8 @@ function modelView(){
  chips('#libModels',used);
  // Searching follows the pipeline of the library picked, which may differ from the form's.
  const found=data?.libraries.find(l=>l.name===$('#libSelect').value),pictures=found?(found.pipeline||'light')==='light':light;
- chips('#libSearchModels',[['查询向量',endpointFor('query_embedding',draftRoute.query_embedding)],
-  pictures?['图像向量',list.find(s=>s.id===select.value)]:['重排',endpointFor('rerank',draftRoute.rerank)]]);
+ searchModels([searchRole('查询向量','query_embedding'),pictures?{name:'图像向量',pool:list,service:list.find(s=>s.id===select.value),
+  pick:s=>{$('#libImage').value=s.id;$('#libImage').onchange()}}:searchRole('重排','rerank')]);
  const fits=cutView(endpointFor('doc',draftRoute.doc),endpointFor('rerank',draftRoute.rerank));
  gates(used.every(([,s])=>s?.state==='online'),fits);
  pipelineView(list.find(s=>s.id===select.value));
