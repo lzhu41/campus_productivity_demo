@@ -188,6 +188,7 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 @media(max-width:750px){td:nth-child(4),td:nth-child(5){text-align:left}td:nth-child(4):before{content:"客户端 ms · "}td:nth-child(5):before{content:"内部 · "}}
 .prepare-actions{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
 .prepare-actions button{min-height:44px}
+.speak{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.speak input{flex:1;min-width:min(260px,100%)}#ttsAudio{display:block;margin:6px 0;max-width:100%}#ttsAudio[hidden]{display:none}
 .prepare-results{margin:6px 0;padding-inline-start:20px;overflow-wrap:anywhere}
 #plots .hardware{margin:8px 0;padding:6px 8px 2px;border:1px solid #ffffff26;border-radius:8px}#plots h3{margin:0;font-size:14px;color:#e6f2ff;display:flex;flex-wrap:wrap;gap:8px;align-items:baseline}#plots h3 small{font-size:12px;font-weight:400;color:#9fc0d8}#plots .charts{display:flex;flex-wrap:wrap;gap:2px 12px}#plots .charts figure{flex:1 1 calc((100% - (var(--load-cols,2) - 1) * 12px) / var(--load-cols,2))}
 /* Four charts read better as 2 × 2 than as three and one. */
@@ -432,7 +433,9 @@ main section[id]>.foldHead{min-height:49px}
 <div class="execute"><h3>执行 / Run</h3>
 <div id="onlineThread" tabindex="0" aria-label="之前的对话" hidden></div>
 <input id="q" aria-label="会议问题" maxlength="200" required value="2030-04-08 的项目评审会议几点开始，需要准备什么？">
-<div id="audioOptions" hidden><label>语音 <input id="wav" type="file" accept=".wav"></label><small>16 kHz PCM16 · 单声道 ≤30 s</small></div>
+<div id="audioOptions" hidden><label>语音 <input id="wav" type="file" accept=".wav"></label><small>16 kHz PCM16 · 单声道 ≤30 s</small>
+<div class="speak"><input id="ttsText" aria-label="要生成语音的文字" maxlength="200" placeholder="或输入文字，生成语音 / Text to speak"><button type="button" id="ttsMake">生成语音 / Speak</button></div>
+<small id="ttsState" role="status"></small><audio id="ttsAudio" controls hidden></audio></div>
 <div id="benchOptions" hidden><label>并发数 <input type="number" id="parallel" value="4" min="1" max="64"></label> <label>总请求数 <input type="number" id="total" value="4" min="1" max="256"></label> <small>同一个问题共发“总请求数”次，同时在途最多“并发数”个；每次请求互相独立，不带对话历史。</small></div>
 <button class="primary" id="onlineRun" disabled>执行问答 / Ask</button><button type="button" id="newChat" hidden>新对话 / New chat</button>
 <div id="onlineAnswer" role="status" hidden><b id="onlineAsked"></b><b id="onlineAnswerState"></b><div id="onlineAnswerText" tabindex="0"></div><div id="onlineStats"></div></div></div></div></div></section>

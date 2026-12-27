@@ -248,3 +248,14 @@ OCR 的部署、实现和设备在 01 模型编排顶部的“OCR 配置”里�
 ## 下载指标
 
 “实时负载”面板顶部可下载最近 N 分钟（默认 5，最多 120）的采样：zip 内含每个来源一份 CSV、原样的 `raw.jsonl` 和机器信息 `info.json`。接口为 `GET /metrics.zip?minutes=N`。数值保持采样原始精度。
+
+## 文字生成语音（04 语音输入）
+
+每台机器在 `<root>/private/tts/` 放一次，不随发布包走：
+
+```bash
+python3 -m venv venv && venv/bin/pip install --timeout 60 sherpa-onnx numpy
+mkdir models && tar -xjf vits-melo-tts-zh_en.tar.bz2 -C models   # k2-fsa/sherpa-onnx releases, tts-models
+```
+
+在 CPU 上按需生成（每段单独进程，不占显存）。没装时页面提示“本机未安装语音合成”。

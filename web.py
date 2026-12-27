@@ -28,6 +28,7 @@ import metrics_export
 import resources
 import site_info
 import testdata
+import tts
 import vram
 from catalog import Catalog
 from extra_models import KINDS
@@ -368,6 +369,14 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 raise InputError("无效上传 / Invalid upload") from None
             return self.respond(200, name=testdata.upload(data["role"], data["name"], content))
+        if self.path == "/tts":
+            # typed text as a clip for the speech input of 04; not while something is measured
+            if self.headers.get("X-Campus-UI") != "1" or set(data) != {"text"}:
+                return self.respond(403, error="仅允许工作台页面 / Workbench page only")
+            if desk.slot.locked():
+                raise BlockingIOError
+            clip, seconds = tts.speak(srv.libraries.parent/"tts", data["text"])
+            return self.respond(200, wav=base64.b64encode(clip).decode(), seconds=round(seconds, 2))
         if self.path == "/sampling":
             # For the whole machine: a measurement wants no collector running, whoever is watching.
             if self.headers.get("X-Campus-UI") != "1" or set(data) != {"paused"} or type(data["paused"]) is not bool:
@@ -934,7 +943,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.operator and not local_request(self.headers, True):
             return self.respond(403, error="仅允许同源 SSH 操作 / Local same-origin requests only")
         if self.path not in ("/session", "/service", "/deployment", "/preview", "/trial", "/prepare", "/start", "/poll",
-                             "/stop", "/refresh", "/export", "/sampling", "/upload", "/library", "/board", "/record"):
+                             "/stop", "/refresh", "/export", "/sampling", "/upload", "/library", "/board", "/record",
+                             "/tts"):
             return self.send(404)
         if self.headers.get_content_type() != "application/json":
             return self.send(415)

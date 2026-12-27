@@ -1549,6 +1549,22 @@ async function start(kind,role,timed=false,probe){
   busy(false);error(e)
  }
 }
+// Typed text becomes the clip of the speech input, made on the machine itself (CPU).
+async function speak(){
+ const text=$('#ttsText').value.trim()||$('#q').value.trim(),state=$('#ttsState'),button=$('#ttsMake');
+ if(!text||button.disabled)return;
+ button.disabled=true;state.textContent='正在生成… / Generating';
+ try{
+  const {wav,seconds}=await post('tts',{text});
+  const bytes=Uint8Array.from(atob(wav),c=>c.charCodeAt(0)),file=new File([bytes],'speech.wav',{type:'audio/wav'});
+  const files=new DataTransfer();files.items.add(file);$('#wav').files=files.files;
+  const audio=$('#ttsAudio');if(audio.src)URL.revokeObjectURL(audio.src);
+  audio.src=URL.createObjectURL(file);audio.hidden=false;
+  state.textContent=`已生成 ${seconds.toFixed(1)} 秒语音，并设为本次输入：“${text}”`;
+  syncSteps();
+ }catch(e){state.textContent=e.message}
+ finally{button.disabled=false}
+}
 // The hub lists the platforms; each one serves this same page on its own port.
 async function platforms(){
  for(const node of document.querySelectorAll('[data-site]'))node.textContent=site[node.dataset.site];
@@ -1638,6 +1654,10 @@ async function init(){
  };
  for(const id of ['index','wav'])$('#'+id).onchange=()=>{if(id==='index'&&chat&&chat.index!==$('#index').value)newChat();syncSteps()};
  $('#newChat').onclick=newChat;
+ $('#ttsMake').onclick=speak;
+ $('#ttsText').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();speak()}};
+ // a file picked by hand replaces the generated clip, so its player goes away
+ $('#wav').addEventListener('change',e=>{if(e.isTrusted){$('#ttsAudio').hidden=true;$('#ttsState').textContent=''}});
  $('#q').oninput=syncSteps;
  // Sampling and status queries cost the machine CPU, so a measurement can pause both.
  $('#autoRefresh').onchange=async e=>{

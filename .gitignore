@@ -1,6 +1,8 @@
 *
 !/.gitignore
 !/sysload.py
+!/tts.py
+!/test_tts.py
 !/load.js
 !/test_load.py
 !/.gitattributes
