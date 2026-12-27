@@ -20,8 +20,8 @@ canvas{width:100%;background:#193b50}output,#numbers,#summary{white-space:pre-li
 .scroll{overflow:auto}#summary{color:#075e56;font-weight:600}#stop{background:#a34227}summary{cursor:pointer}
 @media(max-width:980px){main{display:block;padding:9px}aside{position:sticky;bottom:0;top:auto;max-height:28vh;margin:0}section{padding:10px}}
 /* Keep authorization and counter limitations visible even on narrow screens. */
-:root{--accent:#2255bb;--ink:#18344a;--line:#d8e2ed;--card:#fff;--muted:#516880;--paper:#f3f6fa;--tint:#eaf1ff;--alert:#933813;--warn:#fff0da}
-@media(prefers-color-scheme:dark){:root{color-scheme:dark;--ink:#e6effb;--line:#37485b;--card:#182534;--muted:#b6c7dc;--paper:#101a25;--tint:#253f68;--accent:#90b9ff;--alert:#ffd098;--warn:#59351c}}
+:root{--idle:#7c3aed;--accent:#2255bb;--ink:#18344a;--line:#d8e2ed;--card:#fff;--muted:#516880;--paper:#f3f6fa;--tint:#eaf1ff;--alert:#933813;--warn:#fff0da}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--idle:#b794ff;--ink:#e6effb;--line:#37485b;--card:#182534;--muted:#b6c7dc;--paper:#101a25;--tint:#253f68;--accent:#90b9ff;--alert:#ffd098;--warn:#59351c}}
 body{color:var(--ink);background:var(--paper);font-variant-numeric:tabular-nums}
 main{max-width:none;grid-template-columns:minmax(0,1fr) clamp(330px,25vw,480px)}
 main>div{min-width:0}section,input,select,button{background:var(--card);color:var(--ink);border:1px solid var(--line)}
@@ -238,6 +238,10 @@ section.collapsed>:not(.foldHead),section.collapsed>.presets>:not(h2){display:no
 #flows h2{justify-content:flex-start}#flows h2 small{margin-left:8px}section.collapsed>.presets{border:0;padding:0}section.collapsed>.presets h2{margin:0}
 /* The tall load panel must not stretch 01 when the cards beside it are folded. */
 @media(min-width:981px){main{grid-template-rows:auto auto 1fr}}
+/* Not started: a purple hollow ring and purple words, apart from ready (yellow), running (green) and fault (red). */
+.issue.idle,.ocrState[data-state=stopped],.lib-off,#services .svcRow .svcPick[data-state=stopped]{color:var(--idle)}
+.lib-off:before,.ocrState[data-state=stopped]:before,#services .svcRow .svcPick[data-state=stopped]::before{content:"";display:inline-block;box-sizing:border-box;width:9px;height:9px;margin-right:5px;border:2px solid var(--idle);border-radius:50%;background:none}
+.lamp[data-lamp=grey]{box-sizing:border-box;background:none;border:2px solid var(--idle)}
 </style>
 <main>
 <header>

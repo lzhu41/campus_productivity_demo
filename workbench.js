@@ -47,7 +47,7 @@ let draftRoute={},panelKey=null,working=false;
 // What library.js knows about a build: the stages at work and broken, and the picture model
 // of a multimodal pipeline (undefined when the pipeline has no picture stage).
 const buildState={active:[],errors:[],image:undefined,pdf:undefined,chunk:undefined,cut:undefined,impl:undefined,std:{},deploy:undefined,service:undefined};
-const lampNames={green:'运行中',yellow:'待命',grey:'模型未载入',red:'错误'};
+const lampNames={green:'运行中',yellow:'待命',grey:'未启动',red:'错误'};
 const steps={offline:{},online:{}};
 let services=[],serviceTime=null,operator=false,fresh=false,endpointId,revision=0,jobs=[];
 const llm=['plan','terms','answer'];
@@ -259,7 +259,7 @@ function indexes(items,preferred){
  $('#noIndex').textContent=Object.keys(items).length?'索引不匹配：请调整查询向量模型或重新建库 / Rebuild':'先建库 / Build a library first';
  syncSteps();
 }
-const serviceStates={online:'在线',stopped:'已停止',fault:'故障',loading:'加载中'};
+const serviceStates={online:'在线',stopped:'未启动',fault:'故障',loading:'加载中'};
 const selectedService=()=>services.find(s=>s.id===endpointId);
 const groupName=s=>s.roles.includes('doc')?'向量编码 Embedding':labels[s.roles[0]==='plan'?'answer':s.roles[0]].replace('↳ ','');
 const actionOf=s=>s.state==='stopped'?'start':'stop';
@@ -384,7 +384,7 @@ function endpointView(){
  const duration=$('#serviceDuration').validity.valid?'':invalidDuration;
  const blocked=actionBlock(s);
  gate('serviceStart',blocked||(s.state==='online'?'已在线 / Online':s.state==='loading'?'加载中 / Loading':''));
- gate('serviceStop',blocked||(s.state==='stopped'?'已停止 / Stopped':''));
+ gate('serviceStop',blocked||(s.state==='stopped'?'未启动 / Not started':''));
  role.disabled=s.roles.length===1;
  inputView();
  for(const id of ['Warm','Quick'])gate('service'+id,unavailable);
@@ -664,6 +664,7 @@ async function refreshServices(){
   for(const node of document.querySelectorAll('[data-ready-role]')){
    const k=node.dataset.readyRole;node.hidden=ready(k,draftRoute[k]);
    if(!node.hidden)text(node,unreadyLabel(k));
+   node.classList.toggle('idle',notStarted(endpointFor(k,draftRoute[k])));
   }
   if(panelKey&&isModel(panelKey)&&$('#editor').open){
    const editor=$('#editor'),top=editor.scrollTop;
@@ -773,6 +774,8 @@ function ocrNode(nodes,probe){
  }
  return parent;
 }
+// Never deployed or simply stopped: nothing is wrong, it just has not been started.
+const notStarted=s=>fresh&&(!s||s.state==='stopped');
 function unreadyLabel(key){
  const s=endpointFor(key,draftRoute[key]);
  return `${ocrRoles.includes(key)?key+' · ':''}${fresh?serviceStates[s?.state]||'未部署':'待确认'} / Not ready`;
@@ -807,6 +810,7 @@ function stageMeta(k,profile,nodes,reuse,probe){
   if(!current&&isModel(key)){
    const badge=el('span','','issue');badge.dataset.readyRole=key;badge.hidden=ready(key,draftRoute[key]);
    if(!badge.hidden)badge.textContent=unreadyLabel(key);
+   badge.classList.toggle('idle',notStarted(endpointFor(key,draftRoute[key])));
    meta.append(badge);
   }
  }
@@ -909,7 +913,7 @@ function stageCard(stage,cn,en,lines,service,target){
  if(service)meta.append(specLine({spec:service.id}));
  if(service!==undefined){
   if(service)meta.append(el('b',service.device));
-  if(service?.state!=='online')meta.append(el('span',service?`${serviceStates[service.state]} / Not ready`:'未部署',`issue`));
+  if(service?.state!=='online')meta.append(el('span',service?`${serviceStates[service.state]} / Not ready`:'未部署',notStarted(service)?'issue idle':'issue'));
  }else meta.append(el('b','CPU'));
  node.dataset.stage=stage;node.tabIndex=0;node.setAttribute('role','button');
  node.onclick=()=>{unfold($(target));$(target).scrollIntoView({block:'center'});$(target).focus({preventScroll:true})};
@@ -935,7 +939,7 @@ function imageCard(){
  const meta=el('div','','stageMeta');
  if(s)meta.append(el('span',s.model),el('span',s.precision),el('b',s.device),specLine({spec:s.id}));
  else meta.append(el('span','无图像模型','issue'));
- if(s&&s.state!=='online')meta.append(el('span',`${serviceStates[s.state]} / Not ready`,'issue'));
+ if(s&&s.state!=='online')meta.append(el('span',`${serviceStates[s.state]} / Not ready`,notStarted(s)?'issue idle':'issue'));
  node.dataset.stage='image';node.tabIndex=0;node.setAttribute('role','button');
  node.onclick=()=>{unfold($('#libImage'));$('#libImage').scrollIntoView({block:'center'});$('#libImage').focus({preventScroll:true})};
  node.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();node.onclick()}};

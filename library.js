@@ -109,7 +109,8 @@ function ocrView(){
   const act=el('button',actionOf(s)==='start'?'启动':'停止'),blocked=actionBlock(s);
   act.type='button';act.disabled=!!blocked;act.title=blocked;act.style.visibility=s.managed?'':'hidden';
   act.onclick=()=>{endpointId=s.id;serviceView();serviceAction(actionOf(s))};
-  row.append(el('span',serviceStates[s.state],'ocrState'),act);
+  const state=el('span',serviceStates[s.state],'ocrState');state.dataset.state=s.state;
+  row.append(state,act);
   if(s.state==='stopped'&&failures.get(s.id))row.append(el('small',failures.get(s.id)));
   // the test panel below follows the row clicked
   row.onclick=e=>{if(!e.target.closest('button,select')){endpointId=s.id;serviceView()}};
