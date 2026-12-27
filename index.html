@@ -108,7 +108,7 @@ button:disabled{cursor:not-allowed}
 h2 i{display:inline-block;font:600 13px/28px system-ui;text-align:center;background:var(--tint);color:var(--accent);width:28px;border-radius:8px;margin-right:9px}
 #serviceCounts{margin-left:auto;color:var(--muted)}#autoRefreshLabel{display:flex;align-items:center;gap:4px;font-size:13px}
 .console,.tasks{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;margin-top:12px}
-main>header,#services{grid-column:1/-1;margin:0}
+#services{grid-column:1/-1;margin:0}
 .console{grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:18px;align-items:start}
 #services .toolbar{margin:2px 0;align-items:center}#services .toolbar h2{margin:0}#services .toolbar button,#services .toolbar input,#services .toolbar select{min-height:0;padding:4px 10px}
 #machine{flex-basis:100%;display:flex;flex-wrap:wrap;gap:7px;margin:3px 0 0}#machine[hidden]{display:none}
@@ -194,7 +194,7 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 main[data-load-cols="3"] #plots .charts:has(>:nth-child(4 of figure:not([hidden]))):not(:has(>:nth-child(5 of figure:not([hidden])))) figure{flex-basis:calc(50% - 6px)}
 #plots figure{min-width:0;margin:4px 0}#plots .cards{font-size:12px;font-variant-numeric:tabular-nums}#plots .cards div{padding:1px 0}#plots h3{cursor:pointer;user-select:none}#plots h3::before{content:"▾";width:10px;color:#9fc0d8}#plots .folded h3::before{content:"▸"}#plots .folded{padding-bottom:6px}#plots .folded>div{display:none}
 #plots figcaption{font-size:13px;flex-wrap:wrap}#plots strong{font-size:16px}
-@media(min-width:981px){main{grid-template-columns:minmax(0,1fr) clamp(420px,31vw,600px)}main>header{grid-row:1}main>#services{grid-column:1;grid-row:2}main>div{grid-column:1;grid-row:3}main[data-load-cols="1"]{grid-template-columns:minmax(0,1fr) clamp(300px,22vw,380px)}main[data-load-cols="3"]{grid-template-columns:minmax(0,1fr) clamp(600px,46vw,900px)}main>aside{grid-column:2;grid-row:2/span 2}main:has(aside[hidden]){grid-template-columns:minmax(0,1fr)}}
+@media(min-width:981px){main{grid-template-columns:minmax(0,1fr) clamp(420px,31vw,600px)}main>#services{grid-column:1;grid-row:1}main>div{grid-column:1;grid-row:2}main[data-load-cols="1"]{grid-template-columns:minmax(0,1fr) clamp(300px,22vw,380px)}main[data-load-cols="3"]{grid-template-columns:minmax(0,1fr) clamp(600px,46vw,900px)}main>aside{grid-column:2;grid-row:1/span 2}main:has(aside[hidden]){grid-template-columns:minmax(0,1fr)}}
 @media(max-width:1500px){.console{grid-template-columns:minmax(0,1fr)}#endpoint{position:static;max-height:none}}
 #platforms{order:-1;flex-basis:100%;display:flex;flex-wrap:wrap;gap:8px;min-height:36px}#platforms[hidden]{display:none}
 #platforms a{display:inline-flex;align-items:center;min-height:36px;padding:0 18px;border:1px solid var(--line);border-radius:18px;background:var(--card);color:inherit;text-decoration:none}
@@ -234,10 +234,10 @@ main[data-load-cols="3"] #plots .charts:has(>:nth-child(4 of figure:not([hidden]
 #libRunsTable .run-open{text-align:left}#libRunsTable .run-rename{border:0;background:none;color:var(--muted);min-height:0;margin:0 0 0 4px;padding:0 4px;font-size:13px;cursor:pointer}#libRunsTable .run-rename:hover{color:var(--accent)}#libRunsTable td:before{content:none}
 .lib-search{display:flex;flex-direction:column}.lib-results{flex:1;position:relative;min-height:360px;margin-top:6px}#libResults{position:absolute;inset:0;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:0 10px}#libTexts li{margin:6px 0}#libTexts div{white-space:pre-wrap;overflow-wrap:anywhere}
 .foldTitle{cursor:pointer;user-select:none}.foldTitle:before{content:'▾';color:var(--muted);margin-right:6px}.collapsed .foldTitle:before,.collapsedBlock>.foldTitle:before{content:'▸'}.foldedAway{display:none!important}
-section.collapsed>:not(.foldHead),section.collapsed>.presets>:not(h2){display:none!important}
-#flows h2{justify-content:flex-start}#flows h2 small{margin-left:8px}section.collapsed>.presets{border:0;padding:0}section.collapsed>.presets h2{margin:0}
+section.collapsed>:not(.foldHead){display:none!important}
+#flows h2{justify-content:flex-start}#flows h2 small{margin-left:8px}section.collapsed>.presets{display:none}section.collapsed>h2{margin:0}
 /* The tall load panel must not stretch 01 when the cards beside it are folded. */
-@media(min-width:981px){main{grid-template-rows:auto auto 1fr}}
+@media(min-width:981px){main{grid-template-rows:auto 1fr}}
 /* Not started: a purple hollow ring and purple words, apart from ready (yellow), running (green) and fault (red). */
 .issue.idle,.ocrState[data-state=stopped],.lib-off,#services .svcRow .svcPick[data-state=stopped]{color:var(--idle)}
 .lib-off:before,.ocrState[data-state=stopped]:before,#services .svcRow .svcPick[data-state=stopped]::before{content:"";display:inline-block;box-sizing:border-box;width:9px;height:9px;margin-right:5px;border:2px solid var(--idle);border-radius:50%;background:none}
@@ -249,12 +249,36 @@ section.collapsed>:not(.foldHead),section.collapsed>.presets>:not(h2){display:no
 @media(prefers-reduced-motion:reduce){.lamp[data-lamp=loading],.ocrState[data-state=loading]:before,.lib-loading:before,#services .svcRow .svcPick[data-state=loading]::before{animation:none}}
 #onlineAnswer{display:flex;flex-direction:column;gap:4px;margin:8px 0}#onlineAnswer[hidden]{display:none}#onlineAnswerText{white-space:pre-wrap;overflow:auto;max-height:420px;border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--card)}#onlineAnswerText:empty{display:none}
 .chainResult details table{width:auto;margin:6px 0}.chainResult details td,.chainResult details th{padding:2px 14px 2px 0;text-align:left}.chainResult details td+td,.chainResult details th+th{text-align:right}.chainResult summary{cursor:pointer}
+/* Three rows stay at the top while scrolling: platform tags, the task strip, the title of the card in view. */
+:root{--chips:0px;--head-top:0px}html{scroll-padding-top:calc(var(--head-top) + 56px)}
+#platforms{position:sticky;top:0;z-index:20;background:var(--paper);padding:8px 18px 4px;min-height:0}
+#pageHead{margin:0;padding:6px 18px 0}
+#overview{position:sticky;top:var(--chips);z-index:19;display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin:6px 18px 0;padding:4px 12px 6px;min-height:36px;background:var(--card);border:1px solid var(--line);border-radius:8px;overflow:hidden;font-size:13px}
+#live{min-width:0;overflow-wrap:anywhere}#minuteStats{color:var(--muted)}#probeProgress{display:none}#barNote{color:var(--muted)}
+#error{flex:1;min-width:0;max-height:4.5em;overflow:auto;overflow-wrap:anywhere}#error:not(:empty){padding:0 8px;border-radius:6px}
+#stop{margin:0 0 0 auto;min-height:26px;padding:2px 10px;font-size:12px}#stop:disabled{display:none}
+#taskProgress{position:absolute;left:0;bottom:0;width:100%;height:3px;border:0;appearance:none;background:var(--tint)}#taskProgress[hidden]{display:none}
+#taskProgress::-webkit-progress-bar{background:var(--tint)}#taskProgress::-webkit-progress-value{background:var(--accent)}#taskProgress::-moz-progress-bar{background:var(--accent)}
+#taskProgress:indeterminate{background:linear-gradient(90deg,var(--tint) 35%,var(--accent) 50%,var(--tint) 65%) 0 0/200% 100%;animation:sweep 1.4s linear infinite}
+#taskProgress:indeterminate::-webkit-progress-bar{background:transparent}#taskProgress:indeterminate::-moz-progress-bar{background:transparent}
+@keyframes sweep{to{background-position:-200% 0}}
+@media(prefers-reduced-motion:reduce){#taskProgress:indeterminate{animation:none}}
+:is(#services,#flows,#library,#onlinePanel,#historyPanel,#results)>.foldHead{position:sticky;top:var(--head-top);z-index:5;background:var(--card);margin:-16px -16px 10px;padding:10px 16px 8px;border-bottom:1px solid var(--line);border-radius:11px 11px 0 0}
+:is(#services,#flows,#library,#onlinePanel,#historyPanel,#results).collapsed>.foldHead{position:static;margin:-16px;border:0}
+:is(#services,#flows,#library,#onlinePanel,#historyPanel,#results)>.foldHead button{min-height:28px;padding:2px 10px;margin:0;font-size:13px}
+@media(min-width:981px){aside{top:calc(var(--head-top) + 8px);max-height:calc(100vh - var(--head-top) - 16px)}}
+@media(min-width:1501px){#endpoint{top:calc(var(--head-top) + 62px);max-height:calc(100vh - var(--head-top) - 72px)}}
+@media(max-width:750px){:is(#services,#flows,#library,#onlinePanel,#historyPanel,#results)>.foldHead{margin:-10px -10px 8px;padding:8px 10px 6px}:is(#services,#flows,#library,#onlinePanel,#historyPanel,#results).collapsed>.foldHead{margin:-10px}#platforms{flex-wrap:nowrap;overflow-x:auto;padding:6px 7px 2px}#platforms a{flex:none}#overview{margin:4px 7px 0}#pageHead{padding:4px 7px 0}}
 </style>
-<main>
-<header>
-<nav id="platforms" aria-label="平台 / Platform" hidden></nav><h1>Campus Productivity Solution Demo　<small>{{label}}</small></h1>
+<nav id="platforms" aria-label="平台 / Platform" hidden></nav>
+<header id="pageHead"><h1>Campus Productivity Solution Demo　<small>{{label}}</small></h1>
 <nav id="reportLinks" hidden><a href="/report" target="_blank" rel="noopener">历史实测报告</a>　<a href="/download" download>下载报告 HTML</a></nav>
 <dl id="machine" aria-label="平台资源 / Platform resources" hidden></dl></header>
+<div id="overview" aria-label="任务状态 / Task status">
+<span id="live" aria-live="polite">加载中 / Loading</span><span id="runPanel" hidden><span id="minuteStats"></span><progress id="probeProgress" value="0"></progress></span><span id="barNote"></span>
+<div role="alert" id="error"></div><button id="stop" type="button" disabled>停止任务 / Stop task</button>
+<progress id="taskProgress" aria-label="任务进度 / Progress" hidden></progress></div>
+<main>
 <section id="services">
 <div class="toolbar"><h2><i>01</i><span data-site="name">P1</span> 模型编排 / Model Orchestrator</h2><span id="serviceCounts" role="status">探测中 / Checking</span><label id="autoRefreshLabel" title="取消勾选后，本机停止采集资源指标、页面停止查询状态；对所有打开本机页面的人生效"><input type="checkbox" id="autoRefresh" checked> 监控采集与刷新 / Monitoring</label><button id="checkServices">刷新 / Check</button></div>
 <div id="boards" aria-label="模型组合 / Model sets"></div>
@@ -288,15 +312,9 @@ section.collapsed>:not(.foldHead),section.collapsed>.presets>:not(h2){display:no
 </div></div>
 </section>
 <div>
-<section id="overview">
-<div class="toolbar"><h2>任务状态 / Task status</h2><span id="live" aria-live="polite">加载中 / Loading</span><button id="stop" type="button" disabled>停止任务 / Stop task</button></div>
-<div role="alert" id="error"></div>
-<div id="runPanel" hidden><div id="minuteStats"></div><progress id="probeProgress" aria-label="测试进度 / Progress" value="0"></progress></div>
-<output></output>
-</section>
 <section id="flows">
-<div class="presets">
 <h2><i>02</i>链路编排 / Pipeline <small>仅在线服务 · 规划、检索词与回答共享 LLM</small></h2>
+<div class="presets">
 <div class="toolbar"><button id="base">外围模型用 CPU</button><button id="mix">外围模型用 <span data-site="igpu">UHD 770</span></button><span id="variant"></span>
 <button id="save" title="只存在本浏览器，只含模型与设备">暂存草稿 / Stash</button><button id="restore">取回草稿 / Restore</button><button class="run" id="refresh">刷新模型 / Discover</button></div>
 <div class="toolbar" id="libPresets"><b>已存配置 / Saved</b><span id="libChips"></span><button id="libSavePreset" type="button" title="保存 02 的模型与设备，以及 03 的流水线、PDF 读法和并发；所有访问者共用">＋ 保存当前配置</button></div>

@@ -118,7 +118,7 @@ function describe(){
  $('#save').textContent='暂存草稿 / Stash';
  if(current?.status==='running'){flowStatus(current);return}
  $('#runPanel').hidden=true;
- retained=null;$('#summary').textContent='';$('#rows').replaceChildren();$('output').textContent='';
+ retained=null;$('#summary').textContent='';$('#rows').replaceChildren();$('#error').textContent='';
  current=null;$('#export').disabled=true;$('#history').selectedIndex=0;
  flow(online);flow(offline);details(online);flowStatus(null);syncSteps();
 }
@@ -1216,7 +1216,7 @@ function resultCards(root,job,row){
 }
 // The answer of a question, shown under the button that asked it.
 function answerView(job,row){
- if(job.kind!=='ask')return;
+ if(job.kind!=='ask'&&job.kind!=='bench')return;
  const box=$('#onlineAnswer'),running=job.status==='running',failed=!running&&(job.problem||row?.error);
  box.hidden=false;
  $('#onlineAnswerState').textContent=running?'回答生成中… / Answering':failed?'没有得到回答 / Failed'
@@ -1238,7 +1238,7 @@ function render(job){
   $('#minuteStats').textContent=`${labels[o.role]} · ${o.mode} ×${o.parallel} · ${val(s.seconds)} / ${duration} s · 在途 ${count(s.inflight)??'N/A'} · 尾时 ${val(s.tail_s)} s`;
   $('#probeProgress').max=duration;$('#probeProgress').value=Math.min(duration,s.seconds||0);
  }
- $('output').textContent=job.problem||row?.answer||row?.error||'';
+ if(status!=='running'&&(job.problem||row?.error))$('#error').textContent=job.problem||row.error;
  answerView(job,row);
  $('#rows').replaceChildren(...rows.map((r,i)=>{
   const b=el('button',`${r.warm?'预热':'#'}${i+1} · ${r.error||(r.ok?'成功':'运行中')} · ${val(r.ms.total)} ms`);
@@ -1415,7 +1415,6 @@ async function start(kind,role,timed=false,probe){
    if(wav){if(wav.size>1000000)throw Error('WAV 过大');data.wav=await encoded(wav)}
   }
   const {id}=await post('start',data);
-  if(kind!=='probe'){unfold($('#overview').firstElementChild);$('#overview').scrollIntoView()}
   await watch(id,probe?.s,true);
  }catch(e){
   if(probe)messages.set(probe.s.id,e.message);
@@ -1749,6 +1748,22 @@ const exportMinutes=$('#metricsExport input');
 exportMinutes.value=localStorage.getItem('exportMinutes')||5;
 exportMinutes.onchange=()=>{if(exportMinutes.checkValidity())localStorage.setItem('exportMinutes',exportMinutes.value)};
 if(samples){$('aside').hidden=false;refresh()}
+// The strip's thin bar: the build's or the single-model test's share done, or a sweep for a task that has none.
+function progressView(){
+ const bar=$('#taskProgress'),build=$('#libProgress'),test=!$('#runPanel').hidden&&!$('#stop').disabled;
+ const source=!build.hidden?build:test?$('#probeProgress'):null;
+ bar.hidden=!source&&$('#stop').disabled;
+ if(source?.hasAttribute('value')){bar.max=source.max;bar.value=source.value}else bar.removeAttribute('value');
+ $('#barNote').textContent=build.hidden?'':`${$('#libState').textContent}${build.hasAttribute('value')?` · ${count(build.value)} / ${count(build.max)}`:''}`;
+}
+const barChanged=new MutationObserver(progressView);
+for(const id of ['libProgress','probeProgress','runPanel','stop','libState'])barChanged.observe($('#'+id),{attributes:true,childList:true});
+// The sticky rows stack under each other at whatever height they currently have.
+const stickyRows=new ResizeObserver(()=>{
+ const chips=$('#platforms').offsetHeight,root=document.documentElement.style;
+ root.setProperty('--chips',chips+'px');root.setProperty('--head-top',chips+$('#overview').offsetHeight+'px');
+});
+for(const id of ['platforms','overview'])stickyRows.observe($('#'+id));
 // Every card folds at its title; which ones are folded is remembered in this browser.
 const foldedSections=new Set((()=>{try{return JSON.parse(localStorage.foldedSections)}catch{return []}})());
 function fold(card,on){
