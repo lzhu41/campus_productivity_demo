@@ -58,6 +58,9 @@ function buildLoad(){
   const item=el('span',''),mark=el('i','');mark.style.background=loadColors[i%loadColors.length];
   item.append(mark,`${stageLabel(key)} ${num(bars.filter(b=>b[2]===key).reduce((n,b)=>n+b[1]-b[0],0))} ms`);return item;
  }));
+ // say why a whole kind of curve is missing, rather than leave a gap
+ if(!loadData.charts.some(c=>c.title.includes('按服务')))
+  $('#loadToggles').append(el('small','这个任务运行时还没有记录分服务数据，所以只有整机曲线（没有按模型服务拆分的 CPU、内存、显存和 GPU 曲线）。重新执行一次任务就能看到。','loadNote'));
  loadData.rows=rows;drawLoad();
 }
 function wireLoad(canvas){
