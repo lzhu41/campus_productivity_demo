@@ -400,7 +400,7 @@ function endpointView(){
  if(role.dataset.id!==s.id){
   role.dataset.id=s.id;
   role.replaceChildren(...s.roles.map(k=>new Option(labels[k],k)));
-  if(!n.dataset.initialized){n.value=Math.min(info.limit,2);n.dataset.initialized='1'}
+  if(!n.dataset.initialized){n.value=Math.min(info.limit,4);n.dataset.initialized='1'}
  }
  const locked=!fresh?'状态过期，请刷新 / Refresh':working||s.busy?pending:s.state==='loading'?'加载中 / Loading':'';
  const unavailable=locked||(s.state!=='online'?'预热与测试需在线 / Start first':'');
@@ -1472,7 +1472,6 @@ async function init(){
  $('#serviceLatency').onclick=()=>serviceProbe('latency');
  $('#serviceThroughput').onclick=()=>serviceProbe('throughput');
  for(let n=1;n<=info.limit;n++)$('#serviceN').add(new Option(n,n));
- $('#serviceN').value=Math.min(4,info.limit);
  $('#resumeDraft').onclick=$('#draft').onclick=describe;
  for(const side of ['offline','online']){
   $('#'+side+'Preview').onclick=()=>prepare(side,'preview');
