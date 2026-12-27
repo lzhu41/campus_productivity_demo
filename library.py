@@ -818,17 +818,19 @@ def clear(base):
 
 
 def runs(path, limit=50):
-    """The latest builds, newest first."""
+    """The latest builds, newest first; a pinned one stays listed however old it is."""
     try:
-        lines = path.read_text("utf-8").splitlines()[-limit:]
+        lines = path.read_text("utf-8").splitlines()
     except OSError:
         return []
     rows = []
-    for line in reversed(lines):
+    for age, line in enumerate(reversed(lines)):
         try:
-            rows.append(json.loads(line))
+            record = json.loads(line)
         except ValueError:
             continue
+        if age < limit or isinstance(record, dict) and record.get("pinned"):
+            rows.append(record)
     return rows
 
 
@@ -864,6 +866,11 @@ def rename_run(path, ts, name):
     if not isinstance(name, str) or not 0 < len(name.strip()) <= 60:
         raise InputError("记录名称限 1–60 字 / Invalid name")
     _edit_run(path, ts, lambda record: dict(record, name=name.strip()))
+
+
+def pin_run(path, ts, pinned):
+    """Keep one build record at the top of the list, or let it go."""
+    _edit_run(path, ts, lambda record: dict(record, pinned=pinned is True))
 
 
 def delete_run(path, ts):

@@ -294,7 +294,7 @@ class HistoryTests(unittest.TestCase):
     def test_kept_bounded_and_read_back(self):
         import tempfile
         from pathlib import Path
-        from workbench import Job, Workbench
+        from workbench import Job, Workbench, load_results
 
         with tempfile.TemporaryDirectory() as folder:
             desk = Workbench(Path(folder)/"ws", 4)
@@ -312,5 +312,26 @@ class HistoryTests(unittest.TestCase):
             self.assertEqual(again.recall(jobs[-1].id)["status"], "done")
             self.assertIsNone(again.recall(jobs[0].id))
             self.assertIsNone(again.recall("../secrets"))
+            # a pinned record outlives the limit; names, pins and deletion are kept by the platform
+            old = listed[-1]["id"]
+            again.change_record(dict(list="task", id=old, pinned=True))
+            again.change_record(dict(list="task", id=old, label=" 基线 "))
+            for number in range(3):
+                with patch("workbench.time.time", return_value=2000+number):
+                    again.remember(Job(dict(kind="ask")), "done")
+            kept = {r["id"]: r for r in again.remembered()}
+            self.assertEqual((kept[old]["label"], kept[old]["pinned"], len(kept)), ("基线", True, 51))
+            again.change_record(dict(list="task", id=old, delete=True))
+            self.assertIsNone(again.recall(old))
+            again.results = Path(folder)/"probe-results.jsonl"
+            again.results.write_text('{"id": "%s"}\nbroken\n{"id": "%s"}\n' % ("a"*20, "b"*20), encoding="utf-8")
+            again.change_record(dict(list="test", id="a"*20, pinned=True))
+            self.assertEqual([r["id"] for r in load_results(again.results, 1, again.marks())], ["b"*20, "a"*20])
+            again.change_record(dict(list="test", id="b"*20, delete=True))
+            self.assertEqual([r["id"] for r in load_results(again.results, marks=again.marks())], ["a"*20])
+            for bad in (dict(list="task", id="../x", pinned=True), dict(list="run", id="a"*20, pinned=True),
+                        dict(list="test", id="a"*20), dict(list="test", id="c"*20, delete=True)):
+                with self.assertRaises(InputError):
+                    again.change_record(bad)
 
 

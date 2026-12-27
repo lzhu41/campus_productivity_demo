@@ -269,6 +269,10 @@ section.collapsed>:not(.foldHead){display:none!important}
 @media(min-width:981px){aside{top:calc(var(--head-top) + 8px);max-height:calc(100vh - var(--head-top) - 16px)}}
 @media(min-width:1501px){#endpoint{top:calc(var(--head-top) + 62px);max-height:calc(100vh - var(--head-top) - 72px)}}
 @media(max-width:750px){:is(#services,#flows,#library,#onlinePanel,#historyPanel,#results)>.foldHead{margin:-10px -10px 8px;padding:8px 10px 6px}:is(#services,#flows,#library,#onlinePanel,#historyPanel,#results).collapsed>.foldHead{margin:-10px}#platforms{flex-wrap:nowrap;overflow-x:auto;padding:6px 7px 2px}#platforms a{flex:none}#overview{margin:4px 7px 0}#pageHead{padding:4px 7px 0}}
+.recordTools{display:inline-flex;gap:2px;margin-left:4px;vertical-align:middle;white-space:nowrap}
+.run-rename.record-pin{opacity:.35;filter:grayscale(1)}.run-rename.record-pin[aria-pressed=true]{opacity:1;filter:none}
+:is(.recordTools,#libRunsTable) .run-rename{border:0;background:none;color:var(--muted);min-height:0;margin:0;padding:0 4px;font-size:13px;cursor:pointer}
+#results td:first-child>b,#results td:first-child>span{display:block}#results td:first-child>.recordTools{display:flex;margin:0}#results td:first-child{white-space:nowrap}
 </style>
 <nav id="platforms" aria-label="平台 / Platform" hidden></nav>
 <header id="pageHead"><h1>Campus Productivity Solution Demo　<small>{{label}}</small></h1>
@@ -406,7 +410,7 @@ section.collapsed>:not(.foldHead){display:none!important}
 <button class="primary" id="onlineRun" disabled>执行问答 / Ask</button>
 <div id="onlineAnswer" role="status" hidden><b id="onlineAnswerState"></b><div id="onlineAnswerText" tabindex="0"></div></div></div></div></div></section>
 <section id="historyPanel" style="grid-column:1/-1"><h2><i>05</i>任务记录 / History</h2><label>类型 <select id="historyKind"><option value="online">在线问答 / 基准测试</option><option value="probe">单模型测速</option></select></label>
-<select id="history" aria-label="任务记录"></select>
+<select id="history" aria-label="任务记录"></select><span id="historyTools" class="recordTools"></span>
 <button id="export" disabled>下载 JSON</button>
 <div id="summary" aria-live="polite"></div>
 <div id="rows"></div><h2>请求耗时 / Stage details</h2>

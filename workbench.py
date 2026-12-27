@@ -91,8 +91,8 @@ def result_record(job, status):
     return record
 
 
-def load_results(path, limit=None):
-    """Newest first. A line cut short by a crash is skipped, not fatal."""
+def load_results(path, limit=None, marks=None):
+    """Newest first. A line cut short by a crash is skipped, not fatal; a pinned result is always listed."""
     rows = []
     try:
         lines = path.read_text("utf-8").splitlines() if path else []
@@ -100,11 +100,13 @@ def load_results(path, limit=None):
         lines = []
     for line in reversed(lines):
         try:
-            rows.append(json.loads(line))
-        except ValueError:
+            row = json.loads(line)
+            mark = (marks or {}).get(row["id"] if marks else None, {})
+        except (ValueError, KeyError, TypeError):
             continue
-        if limit and len(rows) >= limit:
-            break
+        if limit and len(rows) >= limit and not mark.get("pinned"):
+            continue
+        rows.append(dict(row, **mark) if mark else row)
     return rows
 
 
@@ -421,8 +423,73 @@ class Workbench:
         except (OSError, TypeError, ValueError, KeyError, IndexError) as exc:
             print("test result not saved:", type(exc).__name__, exc, flush=True)
 
+    def marks(self):
+        """The names and pins viewers gave to tasks; a test result has its task's id, so shares them."""
+        try:
+            found = json.loads((self.history.parent / "record-marks.json").read_text(encoding="utf-8"))
+            return found if isinstance(found, dict) else {}
+        except (OSError, ValueError, AttributeError):
+            return {}
+
+    def change_record(self, data):
+        """{list: task|test, id} with one of label, pinned or delete."""
+        ident, which = data.get("id"), data.get("list")
+        change = set(data)-{"list", "id"}
+        if (which not in ("task", "test") or not isinstance(ident, str) or not re.fullmatch(r"[0-9a-f]{20}", ident)
+                or len(change) != 1 or not change <= {"label", "pinned", "delete"}):
+            raise InputError("无效记录操作 / Invalid record change")
+        with self.lock:
+            if "delete" in change:
+                self.drop_record(which, ident)
+                return
+            marks = self.marks()
+            mark = marks.get(ident, {})
+            if "label" in change:
+                label = data["label"]
+                if not isinstance(label, str) or len(label.strip()) > 60:
+                    raise InputError("记录名称限 60 字 / Invalid name")
+                mark["label"] = label.strip()
+            elif type(data["pinned"]) is not bool:
+                raise InputError("无效记录操作 / Invalid record change")
+            else:
+                mark["pinned"] = data["pinned"]
+            marks[ident] = {k: v for k, v in mark.items() if v}
+            if not marks[ident]:
+                del marks[ident]
+            if not self.history:
+                raise InputError("本机不保存记录 / Records are not kept here")
+            part = self.history.parent / "record-marks.part"
+            part.write_text(json.dumps(marks, ensure_ascii=False), encoding="utf-8")
+            part.replace(self.history.parent / "record-marks.json")
+
+    def drop_record(self, which, ident):
+        if which == "test":
+            lines = self.results.read_text("utf-8").splitlines() if self.results and self.results.exists() else []
+            def other(line):
+                try:
+                    return json.loads(line)["id"] != ident
+                except (ValueError, KeyError, TypeError):
+                    return True  # a line this cannot read is left as it is
+            kept = [line for line in lines if other(line)]
+            if len(kept) == len(lines):
+                raise InputError("记录不存在 / No such record")
+            part = self.results.with_suffix(".part")
+            part.write_text("".join(line+"\n" for line in kept), "utf-8")
+            part.replace(self.results)
+            return
+        jobs = [(s, j) for s in self.sessions.values() for j in s.jobs if j.id == ident]
+        if any(j.status == "running" for _, j in jobs):
+            raise InputError("任务还在运行 / Still running")
+        saved = self.history / (ident+".json") if self.history else None
+        if not jobs and not (saved and saved.exists()):
+            raise InputError("记录不存在 / No such record")
+        for session, job in jobs:
+            session.jobs = [j for j in session.jobs if j is not job]
+        if saved:
+            saved.unlink(missing_ok=True)
+
     def remember(self, job, status):
-        """One file per finished task, shared by every viewer; the newest 50 of each kind are kept."""
+        """One file per finished task, shared by every viewer; the newest 50 of each kind and the pinned are kept."""
         try:
             record = dict(ts=int(time.time()*1000), job=dict(job.view(export=True), status=status))
             text = json.dumps(record, ensure_ascii=False)
@@ -432,19 +499,20 @@ class Workbench:
                 part.write_text(text, encoding="utf-8")
                 part.replace(self.history / (job.id+".json"))
                 group = [r for r in self.remembered() if history_group(r["kind"]) == history_group(job.kind)]
-                for old in group[50:]:
+                for old in [r for r in group if not r.get("pinned")][50:]:
                     (self.history / (old["id"]+".json")).unlink(missing_ok=True)
         except (OSError, TypeError, ValueError, KeyError, IndexError) as exc:
             print("task history not saved:", type(exc).__name__, exc, flush=True)
 
     def remembered(self):
         """What is on disk, newest first; a file that cannot be read is skipped."""
-        found = []
+        found, marks = [], self.marks()
         for path in self.history.glob("*.json") if self.history else ():
             try:
                 record = json.loads(path.read_text(encoding="utf-8"))
                 job = record["job"]
-                found.append(dict(id=job["id"], kind=job["kind"], status=job["status"], ts=record["ts"]))
+                found.append(dict(id=job["id"], kind=job["kind"], status=job["status"], ts=record["ts"],
+                                  **marks.get(job["id"], {})))
             except (OSError, ValueError, TypeError, KeyError):
                 continue
         return sorted(found, key=lambda r: r["ts"], reverse=True)

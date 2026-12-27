@@ -405,7 +405,7 @@ function runsView(){
  const box=$('#libRunsBox');box.hidden=!data.runs.length;
  box.querySelector('summary').textContent=`建库记录 / Build history（${count(data.runs.length)}，清库后保留）`;
  const device=v=>v?.split(' · ').pop().replace(/^Intel (Core .+ (?=CPU$))?/,'')||'—';
- $('#libRuns').replaceChildren(...data.runs.flatMap(r=>{
+ $('#libRuns').replaceChildren(...pinnedFirst(data.runs).flatMap(r=>{
   const line=el('tr',''),pick=el('input',''),first=el('td','');
   pick.type='checkbox';pick.checked=chosen.has(r.ts);pick.setAttribute('aria-label','加入对比');
   pick.onchange=()=>{pick.checked?chosen.add(r.ts):chosen.delete(r.ts);compareView()};
@@ -416,11 +416,9 @@ function runsView(){
     rate(r.stages,'ocr'),rate(r.stages,'doc'),rate(r.stages,'image'),`${device(r.models.doc)} / ${device(r.models.image)}`])line.append(el('td',cell));
   line.children[1].title=when.toLocaleString();
   // Records are told apart by their time, so a name is free to change or repeat.
-  const rename=el('button','✎','run-rename');rename.type='button';rename.title='改名 / Rename';rename.setAttribute('aria-label',`改名 ${r.name}`);
-  rename.onclick=()=>renameRun(r);
-  const drop=el('button','×','run-rename run-drop');drop.type='button';drop.title='删除此记录 / Delete record';drop.setAttribute('aria-label',`删除记录 ${r.name}`);
-  drop.onclick=()=>deleteRun(r);
-  line.children[2].append(rename,drop);
+  const tools=el('span','','recordTools');
+  tools.append(...recordTools(r.name,r.pinned,{pin:()=>pinRun(r),rename:()=>renameRun(r),remove:()=>deleteRun(r)}));
+  line.children[2].append(tools);
   // The pipeline cell opens what this build ran.
   const cell=line.children[3],show=el('button',`${opened.has(r.ts)?'▾':'▸'} ${cell.textContent}`,'run-open');
   show.type='button';show.title='查看流水线与模型部署';show.setAttribute('aria-expanded',opened.has(r.ts));
@@ -438,6 +436,10 @@ async function renameRun(r){
  if(!name||name===r.name)return;
  fail();
  try{data.runs=(await post('library',{action:'rename_run',ts:r.ts,name})).runs;runsView();perfView()}catch(e){fail(e)}
+}
+async function pinRun(r){
+ fail();
+ try{data.runs=(await post('library',{action:'pin_run',ts:r.ts,pinned:!r.pinned})).runs;runsView()}catch(e){fail(e)}
 }
 async function deleteRun(r){
  if(!confirm(`删除记录“${r.name}”（${new Date(r.ts).toLocaleString()}）？\n只删除这条记录，已建好的资料库和原始文件保留。删除后无法恢复。`))return;

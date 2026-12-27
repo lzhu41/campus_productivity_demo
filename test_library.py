@@ -466,6 +466,13 @@ class Routes(unittest.TestCase):
                     self.assertEqual((status, [r["name"] for r in json.loads(body)["runs"]]), (200, ["新名称"]))
                     self.assertIn("broken", history.read_text("utf-8"))
                     self.assertEqual(drop(2)[0], 400)
+                    pin = lambda on: json.loads(call("/library", dict(action="pin_run", ts=1, pinned=on))[1])["runs"]
+                    self.assertTrue(pin(True)[0]["pinned"])
+                    with history.open("a", encoding="utf-8") as more:
+                        more.write("".join(f'{{"ts": {n}, "name": "later"}}\n' for n in range(10, 70)))
+                    self.assertEqual([r["ts"] for r in library.runs(history)][-2:], [20, 1], "the pinned one stays")
+                    pin(False)
+                    self.assertNotIn(1, [r["ts"] for r in library.runs(history)])
                     self.assertEqual(call("/library", {"action": "build", "name": "../x"})[0], 400)
                     self.assertTrue(server.desk.slot.acquire(blocking=False), "slot released after an error")
                 finally:

@@ -119,7 +119,7 @@ function describe(){
  if(current?.status==='running'){flowStatus(current);return}
  $('#runPanel').hidden=true;
  retained=null;$('#summary').textContent='';$('#rows').replaceChildren();$('#error').textContent='';
- current=null;$('#export').disabled=true;$('#history').selectedIndex=0;
+ current=null;$('#export').disabled=true;$('#history').selectedIndex=0;historyTools();
  flow(online);flow(offline);details(online);flowStatus(null);syncSteps();
 }
 function preset(saved,hybrid=false){
@@ -1283,6 +1283,35 @@ async function watch(id,source,newRun=false,keepDraft=newRun){
   }
  }catch(e){if(source)messages.set(source.id,e.message);error(e)}finally{busy(false);refreshServices()}
 }
+// Pin, rename and delete buttons of a kept record; the same three wherever records are listed.
+function recordTools(name,pinned,{pin,rename,remove}){
+ return [['📌',pinned?'取消置顶 / Unpin':'置顶 / Pin','record-pin',pin],['✎','改名 / Rename','',rename],['×','删除记录 / Delete record','run-drop',remove]].map(([glyph,title,cls,act])=>{
+  const b=el('button',glyph,`run-rename ${cls}`.trim());b.type='button';b.title=title;b.setAttribute('aria-label',`${title} ${name}`);
+  if(cls==='record-pin')b.setAttribute('aria-pressed',!!pinned);
+  b.onclick=e=>{e.stopPropagation();act()};return b;
+ });
+}
+const pinnedFirst=rows=>[...rows].sort((a,b)=>!!b.pinned-!!a.pinned);
+// Tasks and test results: a single-model test is in both lists under one name and pin.
+async function changeRecord(list,id,change){
+ const shown=$('#history').value;
+ try{
+  jobs=(await post('record',{list,id,...change})).jobs;
+  historyList(shown);
+  if(change.delete&&list==='task'&&(id===shown||current?.id===id))describe();
+  await loadResults();
+ }catch(e){error(e)}
+}
+function recordActions(list,record,name){
+ return {
+  pin:()=>changeRecord(list,record.id,{pinned:!record.pinned}),
+  rename:()=>{const to=prompt('记录名称（留空恢复默认）/ Name',record.label??'');if(to!==null)changeRecord(list,record.id,{label:to.trim()})},
+  remove:()=>{if(confirm(`删除记录“${record.label||name}”？\n删除后无法恢复。`))changeRecord(list,record.id,{delete:true})}};
+}
+function historyTools(){
+ const record=jobs.find(j=>j.id===$('#history').value),box=$('#historyTools');
+ box.replaceChildren(...record&&record.status!=='running'?recordTools(record.label||record.id.slice(0,6),record.pinned,recordActions('task',record,record.id.slice(0,6))):[]);
+}
 // Finished single-model tests, kept by the platform for every viewer.
 let results=[],resultSkew=0;
 const openResults=new Set();
@@ -1339,7 +1368,7 @@ function resultDetail(r){
 function resultTable(){
  const model=$('#resultModel').value,shown=results.filter(r=>!model||r.model===model);
  const value=v=>v==null?'—':num(v);
- $('#resultRows').replaceChildren(...shown.map(r=>{
+ $('#resultRows').replaceChildren(...pinnedFirst(shown).map(r=>{
   const row=el('tr'),extra=[];
   if(r.ttft_ms!=null)extra.push(`TTFT ${num(r.ttft_ms)} ms`);
   if(r.tpot_ms!=null)extra.push(`TPOT ${num(r.tpot_ms)} ms`);
@@ -1351,6 +1380,10 @@ function resultTable(){
    `${testNames[r.test]||r.test} ×${r.parallel}${r.duration_s?` · ${r.duration_s} s`:''}`,
    `${count(r.ok)} / ${count(r.failed)}`,value(r.p50_ms),value(r.p95_ms),value(r.rps),
    r.rate==null?'—':`${num(r.rate)} ${r.rate_unit}/s`,extra.join(' · ')||'—'])row.append(el('td',cell));
+  // The first cell carries the record's name and its buttons.
+  const stamp=row.firstChild.textContent,tools=el('span','','recordTools');
+  tools.append(...recordTools(r.label||stamp,r.pinned,recordActions('test',r,stamp)));
+  row.firstChild.replaceChildren(...r.label?[el('b',r.label)]:[],el('span',stamp),tools);
   if(r.failed>0||r.status!=='done')row.className='issue';
   const detail=el('tr',''),cell=el('td','');
   cell.colSpan=11;detail.className='resultDetail';detail.append(cell);
@@ -1362,7 +1395,7 @@ function resultTable(){
   };
   row.tabIndex=0;row.title='点击查看详情';
   row.onclick=()=>{openResults.has(r.id)?openResults.delete(r.id):openResults.add(r.id);show()};
-  row.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();row.onclick()}};
+  row.onkeydown=e=>{if(e.target===row&&(e.key==='Enter'||e.key===' ')){e.preventDefault();row.onclick()}};
   show();
   return [row,detail];
  }).flat());
@@ -1371,9 +1404,10 @@ function resultTable(){
 function historyList(id){
  const history=$('#history'),kind=$('#historyKind').value;
  const items=jobs.filter(j=>kind==='online'?['ask','bench'].includes(j.kind):j.kind===kind);
- history.replaceChildren(new Option(items.length?'选择记录 / Select result':'本次会话没有记录 / No records',''),...items.map(j=>new Option(`${j.ts?new Date(j.ts).toLocaleString()+' · ':''}${j.kind} · ${j.status} · ${j.id.slice(0,6)}`,j.id)));
- if(id)history.value=id;
- return items;
+ history.replaceChildren(new Option(items.length?'选择记录 / Select result':'本次会话没有记录 / No records',''),...pinnedFirst(items).map(j=>new Option(`${j.pinned?'📌 ':''}${j.label?j.label+' · ':''}${j.ts?new Date(j.ts).toLocaleString()+' · ':''}${j.kind} · ${j.status} · ${j.id.slice(0,6)}`,j.id)));
+ if(id&&items.some(j=>j.id===id))history.value=id;
+ historyTools();
+ return pinnedFirst(items);
 }
 function encoded(file){
  return new Promise((resolve,reject)=>{
@@ -1541,7 +1575,7 @@ async function init(){
  };
  $('#resultModel').onchange=resultTable;$('#resultReload').onclick=loadResults;loadResults();
  $('#historyKind').onchange=()=>{const items=historyList();if(items.length)watch(items[0].id);else describe()};
- $('#history').onchange=e=>{if(e.target.value)watch(e.target.value);else describe()};
+ $('#history').onchange=e=>{historyTools();if(e.target.value)watch(e.target.value);else describe()};
  $('#stop').onclick=()=>{if(current)post('stop',{id:current.id}).catch(error)};
  $('#export').onclick=async()=>{
   try{

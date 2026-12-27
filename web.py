@@ -199,10 +199,10 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/board":
             return self.respond(200, **boards.read(self.server.boards))
         if self.path == "/results":
-            return self.respond(200, now=int(time.time()*1000), rows=load_results(self.server.desk.results, 200))
+            return self.respond(200, now=int(time.time()*1000), rows=load_results(self.server.desk.results, 200, self.server.desk.marks()))
         if self.path == "/results.csv":
             name = time.strftime(f"campus-results-%Y%m%d-%H%M%S.csv")
-            return self.send(200, results_csv(load_results(self.server.desk.results)), "text/csv", name)
+            return self.send(200, results_csv(load_results(self.server.desk.results, marks=self.server.desk.marks())), "text/csv", name)
         if self.path == "/services":
             srv = self.server
             with srv.health_lock:
@@ -335,6 +335,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(200, **boards.change(srv.boards, data))
         if self.path == "/library":
             return self.library_action(data)
+        if self.path == "/record":
+            # name, pin or delete one kept task or test result
+            if self.headers.get("X-Campus-UI") != "1":
+                return self.respond(403, error="仅允许工作台页面 / Workbench page only")
+            desk.change_record(data)
+            return self.respond(200, jobs=session_view(desk, session)["jobs"])
         if self.path == "/service":
             return self.service_action(session, data)
         if self.path == "/deployment":
@@ -616,10 +622,12 @@ class Handler(BaseHTTPRequestHandler):
             finally:
                 desk.slot.release()
             return self.respond(200, removed=data["name"])
-        if action in ("rename_run", "delete_run"):
+        if action in ("rename_run", "pin_run", "delete_run"):
             runs = srv.libraries.parent/"library-runs.jsonl"
             if action == "rename_run":
                 library.rename_run(runs, data.get("ts"), data.get("name"))
+            elif action == "pin_run":
+                library.pin_run(runs, data.get("ts"), data.get("pinned"))
             else:
                 library.delete_run(runs, data.get("ts"))
             return self.respond(200, runs=library.runs(runs))
@@ -869,7 +877,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.operator and not local_request(self.headers, True):
             return self.respond(403, error="仅允许同源 SSH 操作 / Local same-origin requests only")
         if self.path not in ("/session", "/service", "/deployment", "/preview", "/trial", "/prepare", "/start", "/poll",
-                             "/stop", "/refresh", "/export", "/sampling", "/upload", "/library", "/board"):
+                             "/stop", "/refresh", "/export", "/sampling", "/upload", "/library", "/board", "/record"):
             return self.send(404)
         if self.headers.get_content_type() != "application/json":
             return self.send(415)
