@@ -90,7 +90,9 @@ class DeploymentTests(unittest.TestCase):
     def test_b70_settings(self):
         self.assertEqual(validate_settings("B70", VLLM), VLLM)
         self.assertEqual(validate_settings("UHD770", {}), {})
-        for patch_fields in ({"gpu_memory_utilization": float("nan")}, {"max_model_len": 65536},
+        for length in (1024, 24*1024, 262144):
+            self.assertEqual(validate_settings("B70", dict(VLLM, max_model_len=length))["max_model_len"], length)
+        for patch_fields in ({"gpu_memory_utilization": float("nan")}, {"max_model_len": 1500}, {"max_model_len": 263168}, {"max_model_len": 0},
                              {"gpu_memory_utilization": 0.95}, {"max_num_seqs": True},
                              {"max_num_seqs": 5}, {"mtp": True}, {"num_speculative_tokens": 1},
                              {"image": "other"}, {"url": "http://example.invalid"}):

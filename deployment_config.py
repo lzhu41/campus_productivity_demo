@@ -30,9 +30,9 @@ def validate_settings(device, settings):
         seqs = settings["max_num_seqs"]
         tokens = settings["num_speculative_tokens"]
         if (type(ratio) not in (float, int) or not math.isfinite(ratio) or not .5 <= ratio <= .9
-                or type(length) is not int or length not in (2048, 4096, 8192)
+                or type(length) is not int or length % 1024 or not 1024 <= length <= 262144
                 or type(seqs) is not int or not 1 <= seqs <= 4):
-            raise InputError("显存比例 0.50–0.90 · 上下文 2048/4096/8192 · 并发序列 1–4")
+            raise InputError("显存比例 0.50–0.90 · 上下文 1k–256k · 并发序列 1–4")
         tp, dp = settings["tensor_parallel_size"], settings["data_parallel_size"]
         if (type(tp) is not int or tp not in (1, 2, 4) or type(dp) is not int or not 1 <= dp <= 4
                 or tp*dp > 8):

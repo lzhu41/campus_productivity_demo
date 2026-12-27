@@ -56,7 +56,21 @@
     mode.value==='total'?{mode:'total',total:total.valueAsNumber}:{mode:'auto'};
   }else{
    const memory=number('memory','显存比例',initial.gpu_memory_utilization,.5,.90,.01);
-   const length=select('length','上下文上限',{2048:2048,4096:4096,8192:8192},initial.max_model_len);
+   // The usual sizes in k (1k = 1,024 tokens), or one typed in.
+   const sizes=[1,2,4,5,6,8,10,16,32,64,100,128,256],given=initial.max_model_len/1024;
+   const length=select('length','上下文上限',{...Object.fromEntries(sizes.map(k=>[k*1024,k+'k'])),custom:'自定义…'},
+    sizes.includes(given)?initial.max_model_len:'custom');
+   // an object lists its number keys in rising order already, with 自定义 last
+   const own=Object.assign(create('input'),{type:'text',size:6,placeholder:'如 24k',value:sizes.includes(given)?'':given+'k'});
+   own.setAttribute('aria-label','自定义上下文上限');length.parentElement.append(' ',own);
+   const showOwn=()=>{own.hidden=length.value!=='custom'};
+   length.onchange=showOwn;showOwn();
+   const tokens=()=>{
+    if(length.value!=='custom')return +length.value;
+    const m=/^\s*(\d+)\s*k\s*$/i.exec(own.value);
+    if(!m||+m[1]<1||+m[1]>256)throw Error('上下文上限请写成 1k–256k，如 24k / Use 1k–256k');
+    return +m[1]*1024;
+   };
    const seqs=number('sequences','并行序列',initial.max_num_seqs,1,4);
    // Only a machine with several cards of its own can split or replicate the large model.
    const cards=(detected.gpus||[]).filter(g=>!g.integrated).reduce((n,g)=>n+g.count,0);
@@ -69,14 +83,15 @@
    select('mtp','MTP',{off:'不启用'},'off').disabled=true;
    number('tokens','推测 token',0,0,0).disabled=true;
    root.append(create('small',s.mtp_reason));
-   read=()=>({gpu_memory_utilization:memory.valueAsNumber,max_model_len:+length.value,
+   read=()=>({gpu_memory_utilization:memory.valueAsNumber,max_model_len:tokens(),
     max_num_seqs:seqs.valueAsNumber,mtp:false,num_speculative_tokens:0,
     tensor_parallel_size:+tp.value,data_parallel_size:+dp.value});
   }
   const hint=create('small');
   root.append(preview,apply,hint,message);
   async function submit(change){
-   const settings=read();
+   let settings;
+   try{settings=read()}catch(err){message.textContent=err.message;return}
    if(change&&!confirm(`确认应用到 ${s.model} · ${s.device}？会重启该服务，所有正在使用它的人都会受影响。`))return;
    busy(true);document.querySelector('#stop').disabled=true;
    message.textContent=change?'正在应用 / Applying…':'正在校验 / Checking…';
@@ -107,7 +122,7 @@
    if(service.verified&&service.settings){
     const active=service.settings;
     detail=cpu?`生效 · ${active.mode} · 逻辑 CPU ${service.cpus.join(', ')}`:
-     `生效 · 显存 ${active.gpu_memory_utilization} · 上下文 ${active.max_model_len.toLocaleString('en-US')} · 并行序列 ${active.max_num_seqs} · TP ${active.tensor_parallel_size??1} · DP ${active.data_parallel_size??1} · MTP ${active.mtp?'On':'Off'}`;
+     `生效 · 显存 ${active.gpu_memory_utilization} · 上下文 ${active.max_model_len%1024?active.max_model_len.toLocaleString('en-US'):active.max_model_len/1024+'k'} · 并行序列 ${active.max_num_seqs} · TP ${active.tensor_parallel_size??1} · DP ${active.data_parallel_size??1} · MTP ${active.mtp?'On':'Off'}`;
    }else if(service.state==='stopped')detail='未启动 · 下列配置尚未生效';
    effective.textContent=detail;
    apply.disabled=locked||!service.managed;
