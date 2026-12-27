@@ -1,4 +1,4 @@
-"""Linux P1 host sampler. No process, prompt or document data."""
+"""Linux P1 host sampler. Load per model service by name; no prompt or document data."""
 import argparse
 import json
 import os
@@ -371,6 +371,128 @@ def npu(out, device, stop):
         stop.wait(max(0, 1-(time.monotonic()-begin)))
 
 
+CGROUPS = Path("/sys/fs/cgroup")
+
+
+def container_names():
+    try:
+        out = subprocess.check_output(["docker", "ps", "--no-trunc", "--format", "{{.ID}} {{.Names}}"],
+                                      timeout=5, stderr=subprocess.DEVNULL, text=True)
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    return dict(line.split(None, 1) for line in out.splitlines() if " " in line)
+
+
+def process_label(pid, main, proc=Path("/proc")):
+    """What a process of the page's own service is: the page itself, or the model it serves."""
+    if pid == main:
+        return "页面服务"
+    words = (proc/pid/"cmdline").read_bytes().decode("utf-8", "replace").split("\0")
+    program = Path(words[0]).name if words and words[0] else "?"
+    if "--model_name" in words[:-1]:
+        return words[words.index("--model_name")+1]
+    script = next((Path(w).name for w in words[1:] if w.endswith(".py")), "")
+    return script or program
+
+
+def service_groups(names, root=CGROUPS):
+    """{name: (cgroup folder or None, process ids)}: one group per model container or local service."""
+    groups = {}
+    for folder in root.glob("system.slice/docker-*.scope"):
+        ident = folder.name[len("docker-"):-len(".scope")]
+        try:
+            groups[names.get(ident, ident[:12])] = folder, (folder/"cgroup.procs").read_text().split()
+        except OSError:
+            continue
+    for folder in root.glob("user.slice/user-*.slice/user@*.service/app.slice/campus-unified*.service"):
+        try:
+            pids = (folder/"cgroup.procs").read_text().split()
+        except OSError:
+            continue
+        if folder.stem == "campus-unified" and pids:
+            main = min(pids, key=int)
+            for pid in pids:
+                try:
+                    label = process_label(pid, main)
+                except OSError:
+                    continue
+                groups.setdefault(label, (None, []))[1].append(pid)
+        else:
+            groups[{"campus-unified-monitor": "采样器", "campus-unified-broker": "启停代理"}.get(folder.stem, folder.stem)] = folder, pids
+    return groups
+
+
+def cpu_seconds(folder, pids, proc=Path("/proc")):
+    """Processor time used so far, by thread: from the cgroup, or summed over the processes."""
+    try:
+        if folder is not None:
+            return int(dict(x.split() for x in (folder/"cpu.stat").read_text().splitlines())["usage_usec"])/1e6
+        ticks = 0
+        for pid in pids:
+            fields = (proc/pid/"stat").read_text().rpartition(")")[2].split()
+            ticks += int(fields[11])+int(fields[12])
+        return ticks/os.sysconf("SC_CLK_TCK")
+    except (OSError, ValueError, KeyError, IndexError):
+        return None
+
+
+def gpu_cycles(pids, root=Path("/proc")):
+    """{pci: counters as engine_cycles gives them} for these processes only."""
+    cards, now = {}, time.monotonic_ns()
+    for pid in pids:
+        try:
+            entries = list((root/pid/"fdinfo").iterdir())
+        except OSError:
+            continue
+        for path in entries:
+            try:
+                text = path.read_text()
+            except OSError:
+                continue
+            if "drm-pdev" not in text:
+                continue
+            rows = dict(line.split(":", 1) for line in text.splitlines() if line.startswith("drm-"))
+            pci, client = rows["drm-pdev"].strip(), rows.get("drm-client-id", str(path)).strip()
+            found = cards.setdefault(pci, {})
+            for key, value in rows.items():
+                if key.startswith("drm-engine-") and not key.startswith("drm-engine-capacity-"):
+                    found[client, key.removeprefix("drm-engine-")] = int(value.split()[0]), now
+                elif key.startswith("drm-cycles-") and rows.get("drm-total-cycles-"+key[11:]):
+                    found[client, key[11:]] = int(value.split()[0]), int(rows["drm-total-cycles-"+key[11:]].split()[0])
+    return cards
+
+
+def services(out, stop):
+    """Processor and GPU time of each model service every second; memory every fifth, being dearer."""
+    names, groups, memory, before, count = {}, {}, {}, {}, 0
+    while not stop.is_set():
+        begin = time.monotonic()
+        if count % 10 == 0:
+            names = container_names()
+        groups = service_groups(names)
+        found, now = {}, {}
+        for name, (folder, pids) in groups.items():
+            seconds, cards = cpu_seconds(folder, pids), gpu_cycles(pids)
+            now[name] = begin, seconds, cards
+            entry = {}
+            if name in before:
+                at, earlier, old = before[name]
+                if seconds is not None and earlier is not None and begin > at:
+                    entry["cpu"] = round(max(0, seconds-earlier)/(begin-at)*100, 1)
+                gpu_busy = {pci: busy_percent(old[pci], c) for pci, c in cards.items() if pci in old}
+                if gpu_busy:
+                    entry["gpu"] = gpu_busy
+            if count % 5 == 0 or name not in memory:
+                # a container's own counter also holds memory its processes share
+                memory[name] = (container_memory(pids[0]) if folder is not None and pids and "docker-" in folder.name
+                                else process_memory(pids))
+            entry.update({k: v for k, v in (memory[name] or {}).items() if k in ("host_gb", "vram_gb") and v is not None})
+            found[name] = entry
+        before, count = now, count+1
+        out.put(dict(source="svc", ts=time.time_ns()//1000000, groups=found))
+        stop.wait(max(0, 1-(time.monotonic()-begin)))
+
+
 def rotate(log, path, limit):
     """Long-running samplers must not fill the disk: keep the current and one older file."""
     if log.tell() <= limit:
@@ -422,6 +544,7 @@ def collect(args, names, flag, stop):
     jobs.extend(threading.Thread(target=gpu, args=(rows, n, done, names.get(n, "")))
                 for n in (args.gpu or sorted(names) or [0]))
     jobs.extend(threading.Thread(target=npu, args=(rows, device, done)) for device in npu_devices()[:1])
+    jobs.append(threading.Thread(target=services, args=(rows, done)))
     groups = topology()
     before = counters()
     prev = time.monotonic()

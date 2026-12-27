@@ -369,6 +369,24 @@ class Timed(Trace):
         super().__setitem__(key, value)
 
 
+def timeline(spans, started):
+    """When each stage was at work, in ms after the build began; gaps under 0.2 s are closed."""
+    found = {}
+    for key, pieces in spans.items():
+        merged = []
+        for a, b in sorted(pieces):
+            if b <= started or b <= a:
+                continue
+            a = max(a, started)
+            if merged and a-merged[-1][1] < .2:
+                merged[-1][1] = max(merged[-1][1], b)
+            else:
+                merged.append([a, b])
+        if merged:
+            found[key] = [[round((a-started)*1000), round((b-started)*1000)] for a, b in merged[:400]]
+    return found
+
+
 def busy(spans):
     """Seconds during which at least one of the intervals was running."""
     total, until = 0.0, float("-inf")
@@ -632,10 +650,12 @@ class Library:
 
         status, started = "failed", time.monotonic()
         idle_until = since = int(time.time()*1000)
+        zero = time.perf_counter()
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 await warm(Path(tmp))
                 started, since = time.monotonic(), int(time.time()*1000)
+                zero = time.perf_counter()
                 queue = iter(files.items())  # shared: each worker takes the next file
                 await asyncio.gather(*(worker(queue, tmp) for _ in range(inflight)))
                 if broken:
@@ -668,7 +688,7 @@ class Library:
                               pipeline=pipeline, impl=impl, deploy=deploy, pdf=pdf, chunking=chunking, size=size, overlap=overlap, mode="parallel" if workers else "serial",
                               workers=workers, config=config,
                               models={k: v for k, v in (models or {}).items() if k != "doc_model"},
-                              stages=table())
+                              stages=table(), timeline=timeline(spans, zero))
                 if measure:
                     try:
                         record["resources"] = await asyncio.to_thread(measure, since, record["ts"], idle_until)

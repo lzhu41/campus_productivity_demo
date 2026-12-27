@@ -4,6 +4,7 @@ import asyncio
 import base64
 import json
 import logging
+import re
 import secrets
 import signal
 import sys
@@ -19,6 +20,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from services import Demo, External, Extractive
 from ingest import InputError
 import library
+import sysload
 import native_pool
 import boards
 import std_ocr
@@ -159,6 +161,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, self.server.javascript, "text/javascript")
         if self.path == "/deployment.js":
             return self.send(200, self.server.deployment_js, "text/javascript")
+        if self.path == "/load.js":
+            return self.send(200, self.server.load_js, "text/javascript")
+        if self.path.split("?")[0] == "/load":
+            return self.load_view()
         if self.path == "/library.js":
             return self.send(200, self.server.library_js, "text/javascript")
         if self.path == "/topology":
@@ -233,10 +239,29 @@ class Handler(BaseHTTPRequestHandler):
                         f.readline()
                     points = [json.loads(line) for line in f if line.endswith(b"\n")]
                 return self.send(200, json.dumps({"now": now, "paused": False, "points": [
-                    live_point(p) for p in points if now-30000 <= p["ts"] <= now]}).encode())
+                    live_point(p) for p in points
+                    if now-30000 <= p["ts"] <= now and p.get("source") != "svc"]}).encode())
             except FileNotFoundError:
                 return self.send(503)
         self.send(404)
+
+    def load_view(self):
+        """GET /load?task=<id> or ?run=<time>: the curves and timeline of one record."""
+        srv = self.server
+        query = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
+        data = None
+        if re.fullmatch(r"[0-9a-f]{20}", query.get("task", "")):
+            data = srv.desk.load_of(query["task"])
+        elif query.get("run", "").isdigit() and getattr(srv, "libraries", None) and srv.desk.history:
+            runs = library.runs(srv.libraries.parent/"library-runs.jsonl", 100000)
+            record = next((r for r in runs if r.get("ts") == int(query["run"])), None)
+            if record:
+                data = sysload.stored(srv.desk.history.parent/"task-load", "run-"+query["run"],
+                                      lambda: sysload.of_run(srv.samples, record),
+                                   {"run-%s" % r.get("ts") for r in runs if r.get("pinned")})
+        if not data:
+            return self.respond(404, error="没有这条记录的时间信息 / No timing for this record")
+        return self.respond(200, load=data)
 
     def export_metrics(self):
         """The last N minutes of samples as a zip; one at a time, since it reads a lot."""
@@ -937,6 +962,7 @@ if __name__ == "__main__":
         server.desk = Workbench(args.workspaces, args.max_concurrency)
         server.desk.results = args.workspaces.parent/"probe-results.jsonl"
         server.desk.history = args.workspaces.parent/"task-history"
+        server.desk.samples = args.samples
         testdata.UPLOADS = args.workspaces.parent/"testdata"
         server.libraries = args.workspaces.parent/"libraries"
         server.boards = args.workspaces.parent/"boards.json"
@@ -950,6 +976,7 @@ if __name__ == "__main__":
         server.javascript = Path("workbench.js").read_bytes()
         server.deployment_js = Path("deployment.js").read_bytes()
         server.library_js = Path("library.js").read_bytes()
+        server.load_js = Path("load.js").read_bytes()
         server.args = args
         server.access = args.access_file
         server.profile = profile(args.mode, server.config, args.weights)

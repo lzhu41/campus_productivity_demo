@@ -417,7 +417,8 @@ function runsView(){
   line.children[1].title=when.toLocaleString();
   // Records are told apart by their time, so a name is free to change or repeat.
   const tools=el('span','','recordTools');
-  tools.append(...recordTools(r.name,r.pinned,{pin:()=>pinRun(r),rename:()=>renameRun(r),remove:()=>deleteRun(r)}));
+  tools.append(...recordTools(r.name,r.pinned,{pin:()=>pinRun(r),rename:()=>renameRun(r),remove:()=>deleteRun(r),
+   chart:()=>showLoad('run',r.ts,`建库 · ${r.name}`,true)}));
   line.children[2].append(tools);
   // The pipeline cell opens what this build ran.
   const cell=line.children[3],show=el('button',`${opened.has(r.ts)?'▾':'▸'} ${cell.textContent}`,'run-open');

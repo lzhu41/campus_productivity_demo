@@ -287,6 +287,12 @@ main section[id]>.foldHead{min-height:49px}
 .llmStats table :is(th,td):first-child{text-align:left;grid-column:auto;font-weight:600}.llmStats table td:before,.llmStats table td:after{content:none}
 #onlineThread{max-height:320px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:6px 10px;margin:6px 0;background:var(--card)}
 #onlineThread b{display:block;margin-top:6px;color:var(--accent)}#onlineThread div{white-space:pre-wrap;overflow-wrap:anywhere}#onlineAsked{color:var(--accent)}#onlineAsked:empty{display:none}
+#loadPanel{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:8px 0;scroll-margin-top:calc(var(--head-top) + 56px)}
+.loadHead{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px}#loadReset{min-height:28px;padding:2px 10px;font-size:12px}
+#loadToggles{display:flex;flex-wrap:wrap;gap:2px 14px;font-size:12px;margin:4px 0}#loadToggles label{display:inline-flex;align-items:center;gap:4px}
+.loadRow{border-top:1px solid var(--line);padding:4px 0}.loadRow>div{display:flex;flex-wrap:wrap;gap:2px 14px;font-size:12px;font-variant-numeric:tabular-nums}
+.loadRow>div>b{min-width:15em}.loadRow>div i{display:inline-block;width:10px;height:3px;margin-right:4px;vertical-align:middle}
+.loadRow canvas{display:block;width:100%;background:none;cursor:crosshair;touch-action:none}
 </style>
 <nav id="platforms" aria-label="平台 / Platform" hidden></nav>
 <header id="pageHead"><h1>Campus Productivity Solution Demo　<small>{{label}}</small></h1>
@@ -427,6 +433,9 @@ main section[id]>.foldHead{min-height:49px}
 <section id="historyPanel" style="grid-column:1/-1"><h2><i>05</i>任务记录 / History</h2><label>类型 <select id="historyKind"><option value="online">在线问答 / 基准测试</option><option value="probe">单模型测速</option></select></label>
 <select id="history" aria-label="任务记录"></select><span id="historyTools" class="recordTools"></span>
 <button id="export" disabled>下载 JSON</button>
+<div id="loadPanel" hidden>
+<div class="loadHead"><b id="loadTitle"></b><span id="loadRange"></span><button type="button" id="loadReset">看全程 / Fit</button><small>滚轮缩放 · 按住拖动平移 · 双击复位 · 所有曲线和时间轴同步</small></div>
+<div id="loadToggles"></div><div id="loadCharts"></div></div>
 <div id="summary" aria-live="polite"></div>
 <div id="rows"></div><h2>请求耗时 / Stage details</h2>
 <small>实测数量 ÷ 阶段耗时；输出 token 取自服务。↳ 子指标已包含在上级。— 不适用，N/A 未提供。GB = 10⁹ 字节。</small>
@@ -472,4 +481,4 @@ main section[id]>.foldHead{min-height:49px}
 <script>const mode='{{mode}}',report={{report}},samples={{samples}};</script>
 <script src="/deployment.js"></script>
 <script src="/workbench.js"></script>
-<script src="/library.js"></script></html>
+<script src="/library.js"></script><script src="/load.js"></script></html>

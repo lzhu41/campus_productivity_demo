@@ -1,5 +1,8 @@
 *
 !/.gitignore
+!/sysload.py
+!/load.js
+!/test_load.py
 !/.gitattributes
 !/README.md
 !/requirements.txt

@@ -1,0 +1,162 @@
+'use strict';
+// The system load of one record: a task timeline above one chart per measure, all on one time axis.
+let loadShown=null,loadData=null,loadView=[0,1],loadCursor=null;
+const loadColors=['#2563eb','#dc2626','#16a34a','#d97706','#7c3aed','#0891b2','#db2777','#65a30d','#475569','#b45309','#0d9488','#9333ea'];
+const loadHidden=new Set((()=>{try{return JSON.parse(localStorage.loadHidden)}catch{return []}})());
+const LOAD_LEFT=52,LOAD_RIGHT=10;
+function hideLoad(){loadShown=loadData=null;$('#loadPanel').hidden=true}
+// A service is named after its model where the record says which port it served.
+function loadName(name,record){
+ const port=/-(\d{5})$/.exec(name)?.[1];
+ const found=port&&Object.values(record?.deployment||{}).find(d=>String(d.url||'').includes(':'+port));
+ return found?`${found.model} · ${found.device}`
+  :{'ir_worker.py':'推理子进程','std_ocr.py':'OCR 子进程'}[name]||name.replace(/^case1-/,'');
+}
+async function showLoad(kind,id,title,reveal=false){
+ const same=loadShown?.kind===kind&&loadShown.id===id;
+ loadShown={kind,id,title};
+ const panel=$('#loadPanel');panel.hidden=false;
+ if(reveal){unfold(panel);panel.scrollIntoView({block:'start'})}
+ if(same&&loadData){$('#loadTitle').textContent=`系统负载 · ${title}`;return}
+ loadData=null;$('#loadTitle').textContent=`系统负载 · ${title}`;$('#loadRange').textContent='读取中…';
+ $('#loadToggles').replaceChildren();$('#loadCharts').replaceChildren();
+ try{
+  const reply=await fetch(`/load?${kind}=${id}`,{cache:'no-store'}),body=await reply.json();
+  if(loadShown.id!==id)return;
+  if(!reply.ok)throw Error(body.error);
+  loadData=body.load;
+  if(!loadData.charts.length){$('#loadRange').textContent='这段时间没有采样数据（采样记录只保留约一天，或监控当时已暂停）';loadData=null;return}
+  loadView=[loadData.start,loadData.end];loadCursor=null;buildLoad();
+ }catch(e){if(loadShown?.id===id)$('#loadRange').textContent=e.message}
+}
+// A stage as the page names it elsewhere: a step of the answer chain or of a build.
+const stageLabel=key=>(labels[key]||(typeof stageNames!=='undefined'&&stageNames[key])||key).split(' ')[0];
+function buildLoad(){
+ const record=current||retained;
+ const rows=[{title:'任务时间轴',lanes:loadData.lanes},...loadData.charts.map(c=>({...c,lines:c.lines.map((l,i)=>({...l,name:loadName(l.name,record),color:loadColors[i%loadColors.length]}))}))];
+ $('#loadToggles').replaceChildren(...rows.map(row=>{
+  const label=el('label',''),box=el('input','');box.type='checkbox';box.checked=!loadHidden.has(row.title);
+  box.onchange=()=>{loadHidden[box.checked?'delete':'add'](row.title);localStorage.loadHidden=JSON.stringify([...loadHidden]);row.node.hidden=!box.checked;drawLoad()};
+  label.append(box,row.title);return label;
+ }));
+ $('#loadCharts').replaceChildren(...rows.map(row=>{
+  const node=el('div','','loadRow'),head=el('div',''),canvas=el('canvas','');
+  head.append(el('b',row.unit?`${row.title} · ${row.unit}`:row.title));
+  row.values=[];
+  for(const line of row.lines||[]){
+   const item=el('span',''),mark=el('i',''),value=el('span','');mark.style.background=line.color;
+   item.append(mark,line.name+' ',value);head.append(item);row.values.push(value);
+  }
+  canvas.height=row.lanes?Math.max(1,row.lanes.length)*20+20:110;
+  node.append(head,canvas);node.hidden=loadHidden.has(row.title);row.node=node;row.canvas=canvas;
+  wireLoad(canvas);return node;
+ }));
+ // the timeline names its colours and says how long each stage was at work
+ const timeline=rows[0],bars=timeline.lanes.flatMap(l=>l.bars);
+ timeline.keys=[...new Set(bars.map(b=>b[2]))];
+ timeline.node.firstChild.append(...timeline.keys.map((key,i)=>{
+  const item=el('span',''),mark=el('i','');mark.style.background=loadColors[i%loadColors.length];
+  item.append(mark,`${stageLabel(key)} ${num(bars.filter(b=>b[2]===key).reduce((n,b)=>n+b[1]-b[0],0))} ms`);return item;
+ }));
+ loadData.rows=rows;drawLoad();
+}
+function wireLoad(canvas){
+ const at=e=>{const box=canvas.getBoundingClientRect(),x=e.clientX-box.left;
+  return loadView[0]+Math.min(1,Math.max(0,(x-LOAD_LEFT)/(box.width-LOAD_LEFT-LOAD_RIGHT)))*(loadView[1]-loadView[0])};
+ const clamp=(from,to)=>{
+  const all=loadData.end-loadData.start,width=Math.min(all,Math.max(1000,to-from));
+  const left=Math.min(loadData.end-width,Math.max(loadData.start,from));
+  loadView=[left,left+width];
+ };
+ canvas.addEventListener('wheel',e=>{
+  e.preventDefault();
+  const t=at(e),k=e.deltaY>0?1.25:0.8;
+  clamp(t-(t-loadView[0])*k,t+(loadView[1]-t)*k);drawLoad();
+ },{passive:false});
+ let drag=null;
+ canvas.onpointerdown=e=>{drag={x:e.clientX,view:[...loadView]};canvas.setPointerCapture(e.pointerId)};
+ canvas.onpointerup=canvas.onpointercancel=()=>{drag=null};
+ canvas.onpointermove=e=>{
+  if(drag){
+   const box=canvas.getBoundingClientRect(),shift=(drag.x-e.clientX)/(box.width-LOAD_LEFT-LOAD_RIGHT)*(drag.view[1]-drag.view[0]);
+   clamp(drag.view[0]+shift,drag.view[1]+shift);
+  }
+  loadCursor=at(e);drawLoad();
+ };
+ canvas.onpointerleave=()=>{loadCursor=null;drawLoad()};
+ canvas.ondblclick=()=>{loadView=[loadData.start,loadData.end];drawLoad()};
+}
+// Seconds from the start of the task: what one compares runs by.
+const sinceTask=t=>num((t-loadData.task[0])/1000);
+function drawLoad(){
+ if(!loadData)return;
+ const [from,to]=loadView,style=getComputedStyle($('#loadPanel')),ink=style.getPropertyValue('--muted'),grid=style.getPropertyValue('--line');
+ $('#loadRange').textContent=`${new Date(loadData.task[0]).toLocaleString('zh-CN',{hour12:false})} 开始 · 任务 ${num((loadData.task[1]-loadData.task[0])/1000)} s · 当前显示 ${sinceTask(from)} – ${sinceTask(to)} s`
+  +(loadCursor!=null?` · 光标 ${sinceTask(loadCursor)} s`:'');
+ for(const row of loadData.rows){
+  if(row.node.hidden)continue;
+  const canvas=row.canvas,width=canvas.clientWidth,height=+(canvas.dataset.h||(canvas.dataset.h=canvas.height)),ratio=devicePixelRatio||1;
+  if(!width)continue;
+  canvas.width=width*ratio;canvas.height=height*ratio;canvas.style.height=height+'px';
+  const g=canvas.getContext('2d');g.setTransform(ratio,0,0,ratio,0,0);g.font='11px system-ui';
+  const plot=width-LOAD_LEFT-LOAD_RIGHT,x=t=>LOAD_LEFT+(t-from)/(to-from)*plot,bottom=height-16;
+  // time axis
+  const rough=(to-from)/1000/8,power=10**Math.floor(Math.log10(rough)),tick=[1,2,5,10].map(m=>m*power).find(v=>v>=rough)*1000;
+  g.strokeStyle=grid;g.fillStyle=ink;g.lineWidth=1;g.textAlign='center';
+  for(let t=loadData.task[0]+Math.ceil((from-loadData.task[0])/tick)*tick;t<=to;t+=tick){
+   g.beginPath();g.moveTo(x(t),0);g.lineTo(x(t),bottom);g.stroke();g.fillText(sinceTask(t)+' s',x(t),height-4);
+  }
+  g.save();
+  if(row.lanes){
+   g.textAlign='right';g.fillStyle=ink;
+   row.lanes.forEach((lane,i)=>g.fillText((lane.name.startsWith('请求')||lane.name.startsWith('在途')?lane.name:stageLabel(lane.name)).slice(0,6),LOAD_LEFT-4,i*20+14));
+   g.beginPath();g.rect(LOAD_LEFT,0,plot,bottom);g.clip();g.textAlign='left';
+   row.lanes.forEach((lane,i)=>{
+    for(const [a,b,key] of lane.bars){
+     if(b<from||a>to)continue;
+     const left=x(a),w=Math.max(1,x(b)-left),name=stageLabel(key);
+     g.fillStyle=loadColors[row.keys.indexOf(key)%loadColors.length];g.fillRect(left,i*20+3,w,15);
+     if(g.measureText(name).width+6<w){g.fillStyle='#fff';g.fillText(name,left+3,i*20+14)}
+    }
+   });
+  }else{
+   let top=0;
+   const first=Math.max(0,Math.floor((from-loadData.start)/loadData.step)-1),last=Math.min(loadData.size-1,Math.ceil((to-loadData.start)/loadData.step)+1);
+   for(const line of row.lines)for(let i=first;i<=last;i++)if(line.v[i]!=null&&line.v[i]>top)top=line.v[i];
+   top=row.title.includes('利用率')&&!row.title.includes('逐核')&&!row.title.includes('服务')?100:top*1.1||1;
+   const y=v=>4+(1-v/top)*(bottom-4);
+   g.textAlign='right';g.fillText(num(top),LOAD_LEFT-4,12);g.fillText('0',LOAD_LEFT-4,bottom);
+   g.beginPath();g.rect(LOAD_LEFT,0,plot,bottom+1);g.clip();
+   for(const line of row.lines){
+    g.strokeStyle=line.color;g.lineWidth=1.4;g.beginPath();let seen=-1;
+    for(let i=first;i<=last;i++){
+     const v=line.v[i];if(v==null)continue;
+     const t=loadData.start+i*loadData.step;
+     // sources sample at different rates: join across short gaps, not across a pause
+     seen>=0&&(i-seen)*loadData.step<=12000?g.lineTo(x(t),y(v)):g.moveTo(x(t),y(v));seen=i;
+    }
+    g.stroke();
+   }
+   // values under the cursor, or the average of what is shown
+   row.lines.forEach((line,n)=>{
+    let value=null;
+    if(loadCursor!=null){
+     const i=Math.round((loadCursor-loadData.start)/loadData.step);
+     for(let d=0;d*loadData.step<=6000&&value==null;d++)value=line.v[i-d]??line.v[i+d]??null;
+    }else{
+     const shown=line.v.slice(first,last+1).filter(v=>v!=null);
+     value=shown.length?shown.reduce((a,b)=>a+b,0)/shown.length:null;
+    }
+    row.values[n].textContent=value==null?'—':loadCursor!=null?num(value):`均 ${num(value)}`;
+   });
+  }
+  // where the task itself began and ended, and the cursor shared by every row
+  g.strokeStyle=ink;g.setLineDash([4,3]);
+  for(const t of loadData.task){g.beginPath();g.moveTo(x(t),0);g.lineTo(x(t),bottom);g.stroke()}
+  g.setLineDash([]);
+  if(loadCursor!=null){g.strokeStyle='#dc2626';g.beginPath();g.moveTo(x(loadCursor),0);g.lineTo(x(loadCursor),bottom);g.stroke()}
+  g.restore();
+ }
+}
+$('#loadReset').onclick=()=>{if(loadData){loadView=[loadData.start,loadData.end];drawLoad()}};
+new ResizeObserver(()=>drawLoad()).observe($('#loadPanel'));

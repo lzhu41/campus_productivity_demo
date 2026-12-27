@@ -17,6 +17,7 @@ from collections import deque
 from pathlib import Path
 
 from campus import Trace, ask, load, stage
+import sysload
 from ingest import InputError, decode_files, ingest
 import extra_models
 import testdata
@@ -459,6 +460,7 @@ class Workbench:
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.results = None  # file that keeps test results across restarts; set by the server
         self.history = None  # folder that keeps finished tasks across restarts; set by the server
+        self.samples = None  # the load sampler's file; set by the server
         self.limit = limit
         self.sessions = {}
         self.lock = threading.RLock()
@@ -472,6 +474,20 @@ class Workbench:
                 f.write(line+"\n")
         except (OSError, TypeError, ValueError, KeyError, IndexError) as exc:
             print("test result not saved:", type(exc).__name__, exc, flush=True)
+
+    def load_of(self, ident, view=None):
+        """The system load during one task, or None."""
+        view = view or self.recall(ident)
+        if not view or not self.history:
+            return None
+        return sysload.stored(self.history.parent / "task-load", ident, lambda: sysload.of_task(self.samples, view),
+                           {key for key, mark in self.marks().items() if mark.get("pinned")})
+
+    def keep_load(self, ident):
+        try:
+            self.load_of(ident)
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            print("task load not saved:", type(exc).__name__, exc, flush=True)
 
     def marks(self):
         """The names and pins viewers gave to tasks; a test result has its task's id, so shares them."""
@@ -656,6 +672,8 @@ class Workbench:
                 self.keep(job, final)  # before the status, so a page that sees it done finds the line
             if self.history:
                 self.remember(job, final)
+                if self.samples:  # after the sampler has written the task's last seconds
+                    threading.Timer(3, self.keep_load, (job.id,)).start()
             job.status = final
             if job.kind == "build" and job.created and job.status != "done":
                 session.indexes.pop(job.created, None)

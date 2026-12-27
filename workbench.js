@@ -1338,8 +1338,8 @@ async function watch(id,source,newRun=false,keepDraft=newRun){
  }catch(e){if(source)messages.set(source.id,e.message);error(e)}finally{busy(false);refreshServices()}
 }
 // Pin, rename and delete buttons of a kept record; the same three wherever records are listed.
-function recordTools(name,pinned,{pin,rename,remove}){
- return [['📌',pinned?'取消置顶 / Unpin':'置顶 / Pin','record-pin',pin],['✎','改名 / Rename','',rename],['×','删除记录 / Delete record','run-drop',remove]].map(([glyph,title,cls,act])=>{
+function recordTools(name,pinned,{pin,rename,remove,chart}){
+ return [...chart?[['📈','系统负载 / Load','record-chart',chart]]:[],['📌',pinned?'取消置顶 / Unpin':'置顶 / Pin','record-pin',pin],['✎','改名 / Rename','',rename],['×','删除记录 / Delete record','run-drop',remove]].map(([glyph,title,cls,act])=>{
   const b=el('button',glyph,`run-rename ${cls}`.trim());b.type='button';b.title=title;b.setAttribute('aria-label',`${title} ${name}`);
   if(cls==='record-pin')b.setAttribute('aria-pressed',!!pinned);
   b.onclick=e=>{e.stopPropagation();act()};return b;
@@ -1358,6 +1358,7 @@ async function changeRecord(list,id,change){
 }
 function recordActions(list,record,name){
  return {
+  chart:list==='test'?()=>showLoad('task',record.id,record.label||name,true):null,
   pin:()=>changeRecord(list,record.id,{pinned:!record.pinned}),
   rename:()=>{const to=prompt('记录名称（留空恢复默认）/ Name',record.label??'');if(to!==null)changeRecord(list,record.id,{label:to.trim()})},
   remove:()=>{if(confirm(`删除记录“${record.label||name}”？\n删除后无法恢复。`))changeRecord(list,record.id,{delete:true})}};
@@ -1365,6 +1366,9 @@ function recordActions(list,record,name){
 function historyTools(){
  const record=jobs.find(j=>j.id===$('#history').value),box=$('#historyTools');
  box.replaceChildren(...record&&record.status!=='running'?recordTools(record.label||record.id.slice(0,6),record.pinned,recordActions('task',record,record.id.slice(0,6))):[]);
+ // the chosen task's load comes up with it
+ if(record&&record.status!=='running')showLoad('task',record.id,record.label||`${record.kind} · ${record.id.slice(0,6)}`);
+ else if(loadShown?.kind==='task')hideLoad();
 }
 // Finished single-model tests, kept by the platform for every viewer.
 let results=[],resultSkew=0;
