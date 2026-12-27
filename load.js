@@ -23,6 +23,16 @@ function loadStats(line,spans){
  }
  return weight?{mean:sum/weight,peak}:null;
 }
+// A chart per service is named as the whole device's chart is, plus 按服务.
+function serviceTitle(title){
+ const whole=(kind,measure)=>{
+  const found=loadData.charts.map(c=>c.title).filter(t=>t.startsWith(kind)&&t.endsWith(' '+measure));
+  return found.length===1?found[0]:`${kind} ${measure}`;  // several kinds of card: name none
+ };
+ return {'CPU 按服务（按逻辑线程计）':'CPU 利用率 按服务（按逻辑线程计）','内存按服务':'内存占用 按服务',
+  '显存按服务':whole('独显','显存')+' 按服务','独显利用率按服务':whole('独显','利用率')+' 按服务',
+  '核显利用率按服务':'核显 利用率 按服务'}[title]||title;
+}
 // Charts per service are drawn stacked; what the machine used beyond the services is its own band.
 function loadRows(record){
  const names=[],colour=name=>{if(!names.includes(name))names.push(name);return loadColors[names.indexOf(name)%loadColors.length]};
@@ -34,7 +44,7 @@ function loadRows(record){
   const whole=lines.find(l=>l.machine),parts=lines.filter(l=>!l.machine);
   if(stacked&&whole&&parts.length)lines.push({name:OTHER,color:'#cbd5e1',
    filled:whole.filled.map((v,i)=>v==null?null:Math.max(0,v-parts.reduce((n,l)=>n+(l.filled[i]||0),0)))});
-  return {...c,lines,stacked};
+  return {...c,title:serviceTitle(c.title),lines,stacked};
  });
 }
 function hideLoad(){loadShown=loadData=null;$('#loadPanel').hidden=true}
@@ -171,7 +181,7 @@ function drawLoad(){
    for(let i=first;bands.length&&i<=last;i++)top=Math.max(top,bands.reduce((n,l)=>n+(l.filled[i]||0),0));
    const percent=row.title.includes('利用率')&&!row.title.includes('逐核')&&!row.title.includes('服务');
    // room above the highest value, but a utilisation that stays within 100 ends there
-   const want=percent?100:row.title.includes('利用率按服务')&&top<=100?Math.min(100,top*1.05||1):top*1.05||1;
+   const want=percent?100:row.title.includes('利用率 按服务')&&top<=100?Math.min(100,top*1.05||1):top*1.05||1;
    const step=niceStep(want);
    top=percent?100:Math.ceil(want/step)*step;
    const y=v=>8+(1-v/top)*(bottom-8);
@@ -272,9 +282,9 @@ function stageTable(){
  const pick=test=>rows.filter(r=>test(r.title));
  // performance and efficiency cores apart, then each service
  const cpu=[...pick(t=>/^CPU .*核 利用率/.test(t)).flatMap(r=>r.lines.map(l=>({...l,name:l.name}))),
-  ...pick(t=>t.startsWith('CPU 按服务')).flatMap(r=>r.lines.filter(l=>!l.machine&&l.name!==OTHER))];
+  ...pick(t=>t.startsWith('CPU 利用率 按服务')).flatMap(r=>r.lines.filter(l=>!l.machine&&l.name!==OTHER))];
  const gpu=[...pick(t=>/(核显|^独显.*|^NPU) ?利用率$/.test(t)).flatMap(r=>r.lines.map(l=>({...l,name:`${l.name}（整机）`}))),
-  ...pick(t=>/利用率按服务$/.test(t)).flatMap(r=>r.lines.map(l=>({...l,name:`${l.name}（${r.title.slice(0,2)}）`})))];
+  ...pick(t=>/利用率 按服务$/.test(t)).flatMap(r=>r.lines.map(l=>({...l,name:`${l.name}（${r.title.slice(0,2)}）`})))];
  const boxes=[...table('CPU % · 均 / 峰（逐核相加）',cpu),...table('GPU / NPU 利用率 % · 均 / 峰',gpu)];
  $('#loadStages').replaceChildren(...boxes.length?[el('h4','阶段 × 服务汇总'),
   el('small','— 表示阶段短于 200 ms，采样分辨不出；灰色数字的阶段短于 500 ms，仅供参考。并发时同一阶段的时间合并计算，同一时刻的其他阶段也算在内。'),...boxes]:[]);
