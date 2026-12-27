@@ -105,6 +105,11 @@ def serve(local=None):
     else:
         for kind, holder in predictors(ocr).items():
             holder.runner = runner(kind)
+    if sys.platform == "linux":  # the package's own models are dropped by now; return their memory
+        import ctypes
+        import gc
+        gc.collect()
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
     print(json.dumps(dict(ready=True)), file=reply, flush=True)
     reader = ImageBatchSampler().pdf_reader  # the pipeline's own, with its scale and limits
     document, opened = None, None
