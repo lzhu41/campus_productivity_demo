@@ -23,7 +23,7 @@ const num=v=>{
 const count=v=>typeof v==='number'?v.toLocaleString('en-US'):v;
 const val=x=>typeof x==='number'?num(x):x??'N/A',error=e=>{
  const target=$('#editor').open?$('#nodeError'):$('#error');
- target.textContent=e.message;target.scrollIntoView({block:'nearest'});
+ target.textContent=e.message;unfold(target);target.scrollIntoView({block:'nearest'});
 };
 let token=sessionStorage.workspace||'',info,current,trace,selected=-1;
 function el(tag,text,cls=''){
@@ -896,7 +896,7 @@ function pdfCards(){
    const node=el('article','',runs?'waiting':'skipped'),meta=el('div','','stageMeta');
    meta.append(el('span',tool),el('span',when));
    node.dataset.stage=stage;node.tabIndex=0;node.setAttribute('role','button');
-   node.onclick=()=>{$('#libPdf').scrollIntoView({block:'center'});$('#libPdf').focus({preventScroll:true})};
+   node.onclick=()=>{unfold($('#libPdf'));$('#libPdf').scrollIntoView({block:'center'});$('#libPdf').focus({preventScroll:true})};
    node.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();node.onclick()}};
    node.append(el('strong',cn),el('small',en),meta,el('em',runs?'建库时执行':'跳过 skipped'),el('span','✎ 在 03 选择','nodeAction'));
    return node;
@@ -912,7 +912,7 @@ function stageCard(stage,cn,en,lines,service,target){
   if(service?.state!=='online')meta.append(el('span',service?`${serviceStates[service.state]} / Not ready`:'未部署',`issue`));
  }else meta.append(el('b','CPU'));
  node.dataset.stage=stage;node.tabIndex=0;node.setAttribute('role','button');
- node.onclick=()=>{$(target).scrollIntoView({block:'center'});$(target).focus({preventScroll:true})};
+ node.onclick=()=>{unfold($(target));$(target).scrollIntoView({block:'center'});$(target).focus({preventScroll:true})};
  node.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();node.onclick()}};
  node.append(el('strong',cn),el('small',en),meta,el('em',buildState.active.includes('ocr')?'运行 running':'建库时执行'),el('span','✎ 在 01 选择','nodeAction'));
  return node;
@@ -937,7 +937,7 @@ function imageCard(){
  else meta.append(el('span','无图像模型','issue'));
  if(s&&s.state!=='online')meta.append(el('span',`${serviceStates[s.state]} / Not ready`,'issue'));
  node.dataset.stage='image';node.tabIndex=0;node.setAttribute('role','button');
- node.onclick=()=>{$('#libImage').scrollIntoView({block:'center'});$('#libImage').focus({preventScroll:true})};
+ node.onclick=()=>{unfold($('#libImage'));$('#libImage').scrollIntoView({block:'center'});$('#libImage').focus({preventScroll:true})};
  node.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();node.onclick()}};
  node.append(el('strong','图像向量'),el('small','Image embedding'),meta,
   el('em',buildState.active.includes('image')?'运行 running':'建库时执行'),el('span','✎ 在 03 选择','nodeAction'));
@@ -988,7 +988,7 @@ function flow(list,nodes={},reuse=false){
   // The OCR models are chosen with the rest of the OCR setup in 01.
   if(k==='ocr'&&!net&&!current&&buildState.pdf!==undefined){
    node.lastChild.textContent='✎ 在 01 选择';node.removeAttribute('aria-haspopup');
-   node.onclick=()=>{$('#ocrConfig').scrollIntoView({block:'center'});$('#ocrRows select')?.focus({preventScroll:true})};
+   node.onclick=()=>{unfold($('#ocrConfig'));$('#ocrConfig').scrollIntoView({block:'center'});$('#ocrRows select')?.focus({preventScroll:true})};
    node.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();node.onclick()}};
   }
   return node;
@@ -1382,7 +1382,7 @@ async function start(kind,role,timed=false,probe){
    if(wav){if(wav.size>1000000)throw Error('WAV 过大');data.wav=await encoded(wav)}
   }
   const {id}=await post('start',data);
-  if(kind!=='probe')$('#overview').scrollIntoView();
+  if(kind!=='probe'){unfold($('#overview').firstElementChild);$('#overview').scrollIntoView()}
   await watch(id,probe?.s,true);
  }catch(e){
   if(probe)messages.set(probe.s.id,e.message);
@@ -1715,4 +1715,21 @@ const exportMinutes=$('#metricsExport input');
 exportMinutes.value=localStorage.getItem('exportMinutes')||5;
 exportMinutes.onchange=()=>{if(exportMinutes.checkValidity())localStorage.setItem('exportMinutes',exportMinutes.value)};
 if(samples){$('aside').hidden=false;refresh()}
+// Every card folds at its title; which ones are folded is remembered in this browser.
+const foldedSections=new Set((()=>{try{return JSON.parse(localStorage.foldedSections)}catch{return []}})());
+function fold(card,on){
+ card.classList.toggle('collapsed',on);card.querySelector('h2').setAttribute('aria-expanded',!on);
+ foldedSections[on?'add':'delete'](card.id);localStorage.foldedSections=JSON.stringify([...foldedSections]);
+}
+// A link into a folded card opens it first.
+function unfold(node){const card=node.closest('section.collapsed');if(card)fold(card,false)}
+for(const card of document.querySelectorAll('main section[id]')){
+ const title=card.querySelector('h2');let head=title;
+ while(head.parentNode!==card)head=head.parentNode;
+ head.classList.add('foldHead');title.classList.add('foldTitle');
+ title.tabIndex=0;title.setAttribute('role','button');title.title='点击折叠或展开 / Fold';
+ title.onclick=()=>fold(card,!card.classList.contains('collapsed'));
+ title.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();title.onclick()}};
+ fold(card,foldedSections.has(card.id));
+}
 init().catch(error);

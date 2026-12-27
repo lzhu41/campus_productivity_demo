@@ -48,7 +48,7 @@ function cutView(doc,rank){
 const statuses={done:'完成',stopped:'已取消',failed:'失败',running:'进行中'};
 let stdSeen='';
 let data=null,job={status:'idle'},picked=new Set(JSON.parse(localStorage.libraryFolders||'[]')),models='';
-const fail=e=>{const node=$('#libError');node.textContent=e?e.message:'';if(e)node.scrollIntoView({block:'nearest'})};
+const fail=e=>{const node=$('#libError');node.textContent=e?e.message:'';if(e)unfold(node);if(e)node.scrollIntoView({block:'nearest'})};
 async function get(path){
  const r=await fetch(path);
  if(!r.ok)throw Error(`请求失败 / HTTP ${r.status}`);
@@ -528,7 +528,8 @@ $('#libDeploy').onchange=()=>{localStorage.ocrDeploy=deploy();modelView();chipVi
 $('#libImpl').onchange=()=>{localStorage.ocrImpl=impl();modelView();chipView()};
 $('#ocrStartAll').onclick=async()=>{await startAll(ocrNeeded.filter(s=>s.state==='stopped'&&s.managed));ocrView()};
 $('#ocrStopAll').onclick=()=>stopAll();
-afterServices=ocrView;
+// The model chips of 03 (build and search) follow every service refresh, like the OCR rows of 01.
+afterServices=modelView;
 $('#libStd').onchange=()=>{localStorage.ocrDevice=$('#libStd').value;modelView();chipView()};
 $('#libChunk').value=localStorage.libraryChunk==='merge'?'merge':'paragraph';
 try{[$('#libSize').value,$('#libOverlap').value]=JSON.parse(localStorage.libraryCut)}catch{}
