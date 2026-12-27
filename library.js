@@ -55,6 +55,34 @@ async function get(path){
  return r.json();
 }
 const imageServices=()=>services.filter(s=>s.roles.some(r=>imageRoles.includes(r)));
+// 01 holds the OCR setup; 02 and 03 follow it.
+let ocrWanted=[];
+const deviceName=d=>d==='UHD770'?'iGPU '+site.igpu:d;
+function ocrView(){
+ const own=!whole()&&!official(),std=$('#libStd').value;
+ for(const [role,box,select] of [['det','#ocrDetBox','#ocrDet'],['rec','#ocrRecBox','#ocrRec']]){
+  $(box).hidden=!own;
+  const found=Object.entries(info.options[role]||{}).filter(([,v])=>v.model),node=$(select),seen=found.map(([id])=>id).join();
+  if(node.dataset.choices!==seen){
+   node.dataset.choices=seen;
+   node.replaceChildren(...found.map(([id,v])=>new Option(`${v.profile[0]} · ${v.profile[1]} · ${deviceName(v.device)}`,id)));
+  }
+  if(document.activeElement!==node)node.value=draftRoute[role];
+ }
+ const needed=whole()?[['OCR 服务',stdService(wholeRole(),std)]]
+  :official()?stdKinds.map(([kind,name])=>[name,stdService(kind,std)])
+  :['det','rec'].map(k=>[labels[k].replace('↳ ','').split(' ')[0],endpointFor(k,draftRoute[k])]);
+ $('#ocrNeeds').replaceChildren(...needed.map(([name,s])=>
+  el('span',`${name}：${s?`${s.device} · ${serviceStates[s.state]}${s.state==='stopped'&&failures.get(s.id)?`（${failures.get(s.id)}）`:''}`:'无此服务'}`,
+     s?.state==='online'?'lib-on':'lib-off')));
+ ocrWanted=needed.map(([,s])=>s).filter(s=>s?.state==='stopped'&&s.managed);
+ const button=$('#ocrStart');
+ button.hidden=!ocrWanted.length&&!startingCombo;
+ button.disabled=!fresh||working||!!startingCombo;
+ button.textContent=startingCombo||`启动未启动的 OCR 服务（${ocrWanted.length}）`;
+ $('#libOcrSummary').textContent=`OCR：${deployName(deploy())} · ${implName(impl())} · `
+  +(own?needed.map(([name,s])=>`${name} ${s?.device||'无'}`).join('、'):std||'无此服务');
+}
 function modelView(){
  const list=imageServices(),select=$('#libImage'),signature=JSON.stringify(list.map(s=>[s.id,s.state]));
  if(signature!==models){
@@ -75,6 +103,7 @@ function modelView(){
  $('#libStdBox').hidden=!role;
  $('#libPdf').disabled=official();
  $('#libPdf').value=official()?'ocr':localStorage.libraryPdf==='text'?'text':'ocr';
+ ocrView();
  const missing=role&&!devices.length?'本机没有这种 OCR 服务。':'';
  $('#libImplNote').textContent=(official()
   ?`PaddleOCR 3.8.0 通用 OCR 流水线原样执行：pypdfium2 放大 2 倍渲染 → 方向分类 → 扭曲矫正 → PP-OCRv5 mobile 检测 → 行方向分类 → 识别；${whole()?'全部在一个服务进程内执行':'只有推理交给模型服务'}。不取 PDF 内嵌插图，图像向量只处理图片文件。`
@@ -400,6 +429,9 @@ $('#libImpl').value=localStorage.libraryImpl==='own'?'own':'official';
 $('#libDeploy').value=localStorage.libraryDeploy==='whole'?'whole':'split';
 $('#libDeploy').onchange=()=>{localStorage.libraryDeploy=deploy();modelView();chipView()};
 $('#libImpl').onchange=()=>{localStorage.libraryImpl=impl();modelView();chipView()};
+for(const [role,select] of [['det','#ocrDet'],['rec','#ocrRec']])
+ $(select).onchange=()=>{const id=$(select).value;$(select).blur();preset({...draftRoute,[role]:id});modelView();chipView()};
+$('#ocrStart').onclick=async()=>{await startAll(ocrWanted);modelView()};
 $('#libStd').onchange=()=>{localStorage.libraryStd=$('#libStd').value;modelView();chipView()};
 $('#libChunk').value=localStorage.libraryChunk==='merge'?'merge':'paragraph';
 try{[$('#libSize').value,$('#libOverlap').value]=JSON.parse(localStorage.libraryCut)}catch{}

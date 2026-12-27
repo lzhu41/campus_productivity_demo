@@ -505,8 +505,10 @@ function saveCombo(){
 async function startCombo(){
  const listed=members();
  // The large model goes last: while it loads, the card takes no other model.
- const wanted=services.filter(s=>listed.has(s.id)&&s.state==='stopped')
-  .sort((a,b)=>a.roles.includes('plan')-b.roles.includes('plan'));
+ await startAll(services.filter(s=>listed.has(s.id)&&s.state==='stopped')
+  .sort((a,b)=>a.roles.includes('plan')-b.roles.includes('plan')));
+}
+async function startAll(wanted){
  failures.clear();let done=0;
  busy(true);$('#stop').disabled=true;
  try{
@@ -912,7 +914,7 @@ function stageCard(stage,cn,en,lines,service,target){
  node.dataset.stage=stage;node.tabIndex=0;node.setAttribute('role','button');
  node.onclick=()=>{$(target).scrollIntoView({block:'center'});$(target).focus({preventScroll:true})};
  node.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();node.onclick()}};
- node.append(el('strong',cn),el('small',en),meta,el('em',buildState.active.includes('ocr')?'运行 running':'建库时执行'),el('span','✎ 在 03 选择','nodeAction'));
+ node.append(el('strong',cn),el('small',en),meta,el('em',buildState.active.includes('ocr')?'运行 running':'建库时执行'),el('span','✎ 在 01 选择','nodeAction'));
  return node;
 }
 // The whole OCR pipeline behind one service.
@@ -983,6 +985,12 @@ function flow(list,nodes={},reuse=false){
   if(!single&&!reuse&&n?.ms!=null)node.lastChild.append(el('br',''),`${num(n.ms)} ms`);
   const editable=k==='ocr'?ocrRoles.some(isModel):isModel(k);
   node.append(el('span',!editable?'ⓘ 说明':current?'查看 / View':'✎ 配置','nodeAction'));
+  // The OCR models are chosen with the rest of the OCR setup in 01.
+  if(k==='ocr'&&!net&&!current&&buildState.pdf!==undefined){
+   node.lastChild.textContent='✎ 在 01 选择';node.removeAttribute('aria-haspopup');
+   node.onclick=()=>{$('#ocrConfig').scrollIntoView({block:'center'});$('#ocrDet').focus({preventScroll:true})};
+   node.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();node.onclick()}};
+  }
   return node;
  });
  if(!net&&buildState.image!==undefined)cards.splice(offlineSteps.indexOf('doc')+1,0,imageCard());

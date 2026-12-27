@@ -208,6 +208,7 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 #results tr[hidden]{display:none}#results .resultDetail>td{background:var(--paper);white-space:normal}
 .lib-grid{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:14px;margin-top:8px}
 @media(max-width:750px){.lib-grid{grid-template-columns:minmax(0,1fr)}}
+.ocrConfig{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;border:1px solid var(--line);border-radius:8px;padding:6px 10px;margin:6px 0;font-size:13px}.ocrConfig>small,.ocrConfig>#ocrNeeds{flex-basis:100%}.ocrConfig>[hidden]{display:none}
 .lib-grid>div{min-width:0}.lib-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;align-content:start}.lib-form>*{grid-column:1/-1;margin:0;min-width:0}.lib-form>.half{grid-column:span 1}.lib-form>.field{display:flex;flex-direction:column;justify-content:flex-end;gap:2px}.lib-form>.field>select,.lib-form>.field>input{width:100%;box-sizing:border-box;margin:0}.lib-form>[hidden]{display:none}@media(max-width:600px){.lib-form>.half{grid-column:1/-1}}#libImage{max-width:100%}
 #libFolders{max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:6px 8px;margin-bottom:8px}
 .lib-folder{display:flex;gap:6px;align-items:baseline;flex-wrap:wrap}
@@ -231,6 +232,14 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <section id="services">
 <div class="toolbar"><h2><i>01</i><span data-site="name">P1</span> 模型编排 / Model Orchestrator</h2><span id="serviceCounts" role="status">探测中 / Checking</span><label id="autoRefreshLabel" title="取消勾选后，本机停止采集资源指标、页面停止查询状态；对所有打开本机页面的人生效"><input type="checkbox" id="autoRefresh" checked> 监控采集与刷新 / Monitoring</label><button id="checkServices">刷新 / Check</button></div>
 <div id="boards" aria-label="模型组合 / Model sets"></div>
+<div id="ocrConfig" class="ocrConfig" aria-label="OCR 配置 / OCR setup"><b>OCR 配置</b>
+<label title="整条：整条 OCR 流水线起一个服务；拆分：每个模型单独起服务">OCR 部署 <select id="libDeploy"><option value="split" selected>拆分成多个模型服务</option><option value="whole">整条流水线一个服务</option></select></label>
+<label title="官方：PaddleOCR 通用 OCR 流水线的渲染、前后处理和步骤；本项目：此前自行实现的 OCR">OCR 实现 <select id="libImpl"><option value="official" selected>官方 PaddleOCR 流水线</option><option value="own">本项目实现</option></select></label>
+<label id="libStdBox">OCR 设备 <select id="libStd"></select></label>
+<label id="ocrDetBox" hidden>检测模型 <select id="ocrDet"></select></label>
+<label id="ocrRecBox" hidden>识别模型 <select id="ocrRec"></select></label>
+<div id="ocrNeeds" class="lib-models"></div><button type="button" id="ocrStart" hidden></button>
+<small id="libImplNote"></small></div>
 <div class="console">
 <div id="serviceList" aria-label="模型编排 / Model orchestrator" hidden></div>
 <div id="endpoint" hidden>
@@ -292,10 +301,7 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <div class="lib-grid">
 <div class="lib-form"><h3>建库 / Build</h3>
 <label class="field">流水线 <select id="libPipeline"><option value="text">文本型 · OCR + 文本向量 + 重排</option><option value="light" selected>轻量多模态 · 文本向量 + SigLIP2 图像向量</option></select></label>
-<label class="field half" title="整条：整条 OCR 流水线起一个服务；拆分：每个模型单独起服务">OCR 部署 <select id="libDeploy"><option value="split" selected>拆分成多个模型服务</option><option value="whole">整条流水线一个服务</option></select></label>
-<label class="field half" title="官方：PaddleOCR 通用 OCR 流水线的渲染、前后处理和步骤；本项目：此前自行实现的 OCR">OCR 实现 <select id="libImpl"><option value="official" selected>官方 PaddleOCR 流水线</option><option value="own">本项目实现</option></select></label>
-<label class="field half" id="libStdBox">OCR 设备 <select id="libStd"></select></label>
-<small id="libImplNote"></small>
+<div class="lib-note" id="libOcr"><span id="libOcrSummary"></span> <a href="#ocrConfig">在 01 修改</a></div>
 <label class="field" title="用于比较两种读法：直接读 PDF 文字层，或把每页渲染成图做 OCR">PDF 处理 <select id="libPdf"><option value="ocr" selected>全部页面做 OCR（pdftoppm 渲染 + PP-OCRv5）</option><option value="text">读文字层（pdftotext），扫描页和插图做 OCR</option></select></label>
 <small id="libPdfNote"></small>
 <label class="field">分块 <select id="libChunk"><option value="paragraph" selected>按空行分段，不合并</option><option value="merge">同页短段落合并到一块</option></select></label>
