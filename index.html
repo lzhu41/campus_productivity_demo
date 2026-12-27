@@ -299,7 +299,7 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <div id="libError" role="alert"></div>
 <div class="lib-grid">
 <div class="lib-form"><h3>建库 / Build</h3>
-<label class="field">流水线 <select id="libPipeline"><option value="text">文本型 · OCR + 文本向量 + 重排</option><option value="light" selected>轻量多模态 · 文本向量 + SigLIP2 图像向量</option></select></label>
+<label class="field">流水线 <select id="libPipeline"><option value="text">文本型 · OCR + 文本向量（检索时重排）</option><option value="light" selected>轻量多模态 · 文本向量 + SigLIP2 图像向量</option></select></label>
 <div class="lib-note" id="libOcr"><span id="libOcrSummary"></span> <a href="#ocrConfig">在 01 修改</a></div>
 <label class="field" title="用于比较两种读法：直接读 PDF 文字层，或把每页渲染成图做 OCR">PDF 处理 <select id="libPdf"><option value="ocr" selected>全部页面做 OCR（pdftoppm 渲染 + PP-OCRv5）</option><option value="text">读文字层（pdftotext），扫描页和插图做 OCR</option></select></label>
 <small id="libPdfNote"></small>
@@ -311,7 +311,7 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <div id="libFolders"></div>
 <div id="libHistory" class="lib-note" hidden>02 现在显示的是一条历史任务的配置；这里按当前编排草稿执行。<button id="libDraft" type="button">02 返回当前草稿</button></div>
 <div class="lib-models" id="libModels"></div>
-<small>检测、识别、文本向量用链路编排中当前选中的模型</small>
+<small>建库用的模型：OCR 在 01 配置，其余用链路编排当前选中的模型。</small>
 <label class="field half">名称 <input id="libName" maxlength="40" value="dataset1"></label>
 <label class="field half" id="libImageBox">图像向量 <select id="libImage"></select></label>
 <div class="toolbar"><label>执行方式 <select id="libMode"><option value="serial">串行 / Serial</option><option value="parallel">并行 / Parallel</option></select></label>
@@ -323,6 +323,8 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <div><h3>检索 / Search</h3>
 <div class="toolbar"><label>资料库 <select id="libSelect"></select></label><button id="libDelete" type="button" disabled>删除 / Delete</button></div>
 <small id="libInfo"></small>
+<div class="lib-models" id="libSearchModels"></div>
+<small>检索用的模型：链路编排当前选中的模型；查询向量要和建库时的文本向量一致。</small>
 <div class="toolbar"><input id="libQuery" maxlength="200" aria-label="检索内容" placeholder="输入文字，同时搜文本和图片"><button class="primary" id="libSearch" type="button" disabled>搜索 / Search</button><button id="libPictureButton" type="button" disabled>以图搜图 / By picture</button><input id="libPicture" type="file" accept=".png,.jpg,.jpeg" hidden></div>
 <small id="libNote" role="status"></small><div id="libImages"></div><ol id="libTexts"></ol></div>
 </div>

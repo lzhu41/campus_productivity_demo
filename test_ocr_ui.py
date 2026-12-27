@@ -179,7 +179,7 @@ class OcrUi(unittest.TestCase):
                              route=dict(det="CPU", rec="CPU")))
             page.wait_for_selector("#serviceQuick:enabled")
             for selector, metric, n in (("#serviceLatency", "latency", 1),
-                                        ("#serviceThroughput", "throughput", 2)):
+                                        ("#serviceThroughput", "throughput", 4)):
                 with page.expect_request("**/start") as request:
                     page.click(selector)
                 self.assertEqual(request.value.post_data_json, dict(kind="probe", role="rec",

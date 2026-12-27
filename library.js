@@ -162,10 +162,14 @@ function modelView(){
  $('#libPdfNote').textContent=official()?'':pdfMode()==='ocr'
   ?`不使用 pdftotext：pdftoppm 把每一页渲染成长边 2,000 像素的图 → PP-OCRv5 检测（整页缩到 736×960，保持比例）→ 从原图裁出文字行，长行在空白处切段 → 逐行识别 → 按空行和 ${cut().size} 字分块。`
   :'pdftotext 抽取文字层；没有文字层的页才用 pdftoppm 渲染后做 OCR；页内插图用 pdfimages 取出后做 OCR。OCR 为 PP-OCRv5 检测 + 识别。';
- const shown=light?used:[...used,['重排（检索用）',endpointFor('rerank',draftRoute.rerank)]];
- $('#libModels').replaceChildren(...shown.map(([name,s])=>
+ const chips=(id,rows)=>$(id).replaceChildren(...rows.map(([name,s])=>
   el('span',`${name}：${s?`${s.model} · ${s.precision} · ${s.device}`:'无'}${s?.state==='online'?'':'（未启动）'}`,
      s?.state==='online'?'lib-on':'lib-off')));
+ chips('#libModels',used);
+ // Searching follows the pipeline of the library picked, which may differ from the form's.
+ const found=data?.libraries.find(l=>l.name===$('#libSelect').value),pictures=found?(found.pipeline||'light')==='light':light;
+ chips('#libSearchModels',[['查询向量',endpointFor('query_embedding',draftRoute.query_embedding)],
+  pictures?['图像向量',list.find(s=>s.id===select.value)]:['重排',endpointFor('rerank',draftRoute.rerank)]]);
  const fits=cutView(endpointFor('doc',draftRoute.doc),endpointFor('rerank',draftRoute.rerank));
  gates(used.every(([,s])=>s?.state==='online'),fits);
  pipelineView(list.find(s=>s.id===select.value));
