@@ -611,6 +611,13 @@ class Handler(BaseHTTPRequestHandler):
             finally:
                 desk.slot.release()
             return self.respond(200, removed=data["name"])
+        if action in ("rename_run", "delete_run"):
+            runs = srv.libraries.parent/"library-runs.jsonl"
+            if action == "rename_run":
+                library.rename_run(runs, data.get("ts"), data.get("name"))
+            else:
+                library.delete_run(runs, data.get("ts"))
+            return self.respond(200, runs=library.runs(runs))
         if action == "preset":
             # no config removes the named one
             with desk.lock:

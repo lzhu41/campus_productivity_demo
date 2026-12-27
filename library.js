@@ -373,6 +373,12 @@ function runsView(){
     `${count(r.files)} / ${count(r.failed)}`,count(r.chunks),count(r.images),num(r.seconds),
     rate(r.stages,'ocr'),rate(r.stages,'doc'),rate(r.stages,'image'),`${device(r.models.doc)} / ${device(r.models.image)}`])line.append(el('td',cell));
   line.children[1].title=when.toLocaleString();
+  // Records are told apart by their time, so a name is free to change or repeat.
+  const rename=el('button','✎','run-rename');rename.type='button';rename.title='改名 / Rename';rename.setAttribute('aria-label',`改名 ${r.name}`);
+  rename.onclick=()=>renameRun(r);
+  const drop=el('button','×','run-rename run-drop');drop.type='button';drop.title='删除此记录 / Delete record';drop.setAttribute('aria-label',`删除记录 ${r.name}`);
+  drop.onclick=()=>deleteRun(r);
+  line.children[2].append(rename,drop);
   // The pipeline cell opens what this build ran.
   const cell=line.children[3],show=el('button',`${opened.has(r.ts)?'▾':'▸'} ${cell.textContent}`,'run-open');
   show.type='button';show.title='查看流水线与模型部署';show.setAttribute('aria-expanded',opened.has(r.ts));
@@ -384,6 +390,17 @@ function runsView(){
   return [line,detail];
  }));
  compareView();
+}
+async function renameRun(r){
+ const name=prompt('记录名称 / Name',r.name)?.trim();
+ if(!name||name===r.name)return;
+ fail();
+ try{data.runs=(await post('library',{action:'rename_run',ts:r.ts,name})).runs;runsView();perfView()}catch(e){fail(e)}
+}
+async function deleteRun(r){
+ if(!confirm(`删除记录“${r.name}”（${new Date(r.ts).toLocaleString()}）？\n只删除这条记录，已建好的资料库和原始文件保留。删除后无法恢复。`))return;
+ fail();
+ try{data.runs=(await post('library',{action:'delete_run',ts:r.ts})).runs;chosen.delete(r.ts);opened.delete(r.ts);runsView();perfView();chipView()}catch(e){fail(e)}
 }
 function csv(){
  const keys=Object.keys(stageNames),quote=v=>`"${String(v??'').replaceAll('"','""')}"`;

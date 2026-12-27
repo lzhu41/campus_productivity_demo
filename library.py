@@ -27,6 +27,8 @@ from pathlib import Path
 from campus import Trace, matrix, split_text
 from ingest import InputError, poppler
 
+RUNS_LOCK = threading.Lock()  # a build finishing and a rename write the same file
+
 TYPES = {".txt": "text", ".md": "text", ".pdf": "pdf", ".png": "image", ".jpg": "image", ".jpeg": "image"}
 SAMPLES = Path("samples/library")
 NAME = re.compile(r"[\w-][\w .-]{0,39}")
@@ -673,7 +675,7 @@ class Library:
                     except OSError:
                         pass  # no sample file: the record simply has no load figures
                     progress["resources"] = record.get("resources", [])
-                with runs.open("a", encoding="utf-8") as out:
+                with RUNS_LOCK, runs.open("a", encoding="utf-8") as out:
                     out.write(json.dumps(record, ensure_ascii=False)+"\n")
 
     def index(self, done, model, today):
@@ -828,6 +830,45 @@ def runs(path, limit=50):
         except ValueError:
             continue
     return rows
+
+
+def _edit_run(path, ts, edit):
+    """Rewrite the record made at `ts`; edit() returns the new record, or None to drop it."""
+    with RUNS_LOCK:
+        try:
+            lines = path.read_text("utf-8").splitlines()
+        except OSError:
+            lines = []
+        kept, found = [], False
+        for line in lines:
+            try:
+                record = json.loads(line)
+                match = record["ts"] == ts
+            except (ValueError, KeyError, TypeError):
+                match = False  # a line this cannot read is left as it is
+            if not match:
+                kept.append(line)
+                continue
+            found, record = True, edit(record)
+            if record is not None:
+                kept.append(json.dumps(record, ensure_ascii=False))
+        if not found:
+            raise InputError("记录不存在 / No such record")
+        part = path.with_suffix(".tmp")
+        part.write_text("".join(line+"\n" for line in kept), "utf-8")
+        part.replace(path)
+
+
+def rename_run(path, ts, name):
+    """Give one build record another name; the library it built keeps its own."""
+    if not isinstance(name, str) or not 0 < len(name.strip()) <= 60:
+        raise InputError("记录名称限 1–60 字 / Invalid name")
+    _edit_run(path, ts, lambda record: dict(record, name=name.strip()))
+
+
+def delete_run(path, ts):
+    """Drop one build record; the library it built and the source files stay."""
+    _edit_run(path, ts, lambda record: None)
 
 
 def presets(path):
