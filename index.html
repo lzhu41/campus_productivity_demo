@@ -79,7 +79,7 @@ aside select option{background:#17405a;color:#eef7fa}
 @media(max-width:600px){#plots figcaption,#plots strong{font-size:13px}.chain,#offline:nth-child(n),#offline:not(:has([data-stage=pdftext])){grid-template-columns:1fr;gap:16px}.chain article:nth-child(n){grid-row:auto;grid-column:auto;display:grid;grid-template-columns:1fr 1fr 1.1fr;align-items:center;min-height:45px;padding:5px}.chain article:nth-child(n) svg{transform:rotate(90deg);left:calc(50% - 10px);top:calc(100% + 3px)}.chain em{margin:0}#memory strong{font-size:14px}#flows h2{flex-wrap:wrap}}
 .chain article{justify-content:flex-start;overflow-wrap:anywhere}
 .stageMeta{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:12px;margin:7px 0;padding:7px 0;border-block:1px solid var(--line);width:100%;text-wrap:balance}
-.stageMeta span:first-child{font-weight:550}.stageMeta b,#flowMode{color:var(--accent);font-weight:600}
+.stageMeta .stageSpec{font-weight:400;font-size:11px;color:var(--muted);white-space:pre-line;text-wrap:wrap}.stageSpec:empty{display:none}.stageMeta span:first-child{font-weight:550}.stageMeta b,#flowMode{color:var(--accent);font-weight:600}
 .ocrPart{width:100%;font-variant-numeric:tabular-nums}
 .ocrPart+.ocrPart{padding-top:4px;border-top:1px solid var(--line)}
 .ocrPart[data-state=running],.ocrPart[data-state=failed]{color:var(--alert);font-weight:600}

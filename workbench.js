@@ -825,6 +825,7 @@ function stageMeta(k,profile,nodes,reuse,probe){
    const badge=el('span',`${k==='ocr'?key+' · ':''}${id}`,'binding');
    badge.title=endpointFor(key,id)?.name||id;
    meta.append(badge);
+   meta.append(specLine({role:key,choice:id}));
   }
   if(!current&&isModel(key)){
    const badge=el('span','','issue');badge.dataset.readyRole=key;badge.hidden=ready(key,draftRoute[key]);
@@ -888,9 +889,20 @@ function faultWatch(){
   if(entry){entry.until=Date.now();errorView()}
  }
 }
+// What 01 shows for the service behind a card: model size, memory held and how it is provisioned.
+// Named by service id, or by role and choice: a card may be drawn before the services are known.
+function specLine(of){
+ const line=el('span','','stageSpec');Object.assign(line.dataset,of);fillSpec(line);return line;
+}
+function fillSpec(line){
+ const {spec,role,choice}=line.dataset,s=role?endpointFor(role,choice):services.find(s=>s.id===spec);
+ const value=s?[[paramText(s),weightText(s)].filter(t=>!t.endsWith('N/A')).join(' · '),memoryText(s),allocation(s)].filter(Boolean).join('\n'):'';
+ if(line.textContent!==value)line.textContent=value;
+}
 // Updates the lamps in place, so that cards keep their focus and position.
 function lamps(){
  if(!info)return;
+ for(const line of document.querySelectorAll('.stageSpec'))fillSpec(line);
  for(const node of document.querySelectorAll('.chain article')){
   const lamp=node.querySelector('.lamp'),state=lampState(node);
   if(lamp.dataset.lamp===state)continue;
@@ -917,6 +929,7 @@ function pdfCards(){
 function stageCard(stage,cn,en,lines,service,target){
  const node=el('article','','waiting'),meta=el('div','','stageMeta');
  for(const text of lines)meta.append(el('span',text));
+ if(service)meta.append(specLine({spec:service.id}));
  if(service!==undefined){
   if(service)meta.append(el('b',service.device));
   if(service?.state!=='online')meta.append(el('span',service?`${serviceStates[service.state]} / Not ready`:'未部署',`issue`));
@@ -943,7 +956,7 @@ function officialCards(){
 function imageCard(){
  const s=buildState.image,node=el('article','','waiting');
  const meta=el('div','','stageMeta');
- if(s)meta.append(el('span',s.model),el('span',s.precision),el('b',s.device));
+ if(s)meta.append(el('span',s.model),el('span',s.precision),el('b',s.device),specLine({spec:s.id}));
  else meta.append(el('span','无图像模型','issue'));
  if(s&&s.state!=='online')meta.append(el('span',`${serviceStates[s.state]} / Not ready`,'issue'));
  node.dataset.stage='image';node.tabIndex=0;node.setAttribute('role','button');
