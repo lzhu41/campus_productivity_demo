@@ -233,7 +233,7 @@ main[data-load-cols="3"] #plots .charts:has(>:nth-child(4 of figure:not([hidden]
 #libRunsTable>tbody>tr>td:not([colspan]):nth-child(5),#libRunsTable>tbody>tr>td:not([colspan]):nth-child(14){white-space:normal;min-width:8em}
 #libRunsTable .run-open{text-align:left}#libRunsTable .run-rename{border:0;background:none;color:var(--muted);min-height:0;margin:0 0 0 4px;padding:0 4px;font-size:13px;cursor:pointer}#libRunsTable .run-rename:hover{color:var(--accent)}#libRunsTable td:before{content:none}
 .lib-search{display:flex;flex-direction:column}.lib-results{flex:1;position:relative;min-height:360px;margin-top:6px}#libResults{position:absolute;inset:0;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:0 10px}#libTexts li{margin:6px 0}#libTexts div{white-space:pre-wrap;overflow-wrap:anywhere}
-.foldTitle{cursor:pointer;user-select:none}.foldTitle:before{content:'▾';color:var(--muted);margin-right:6px}.collapsed .foldTitle:before{content:'▸'}
+.foldTitle{cursor:pointer;user-select:none}.foldTitle:before{content:'▾';color:var(--muted);margin-right:6px}.collapsed .foldTitle:before,.collapsedBlock>.foldTitle:before{content:'▸'}.foldedAway{display:none!important}
 section.collapsed>:not(.foldHead),section.collapsed>.presets>:not(h2){display:none!important}
 #flows h2{justify-content:flex-start}#flows h2 small{margin-left:8px}section.collapsed>.presets{border:0;padding:0}section.collapsed>.presets h2{margin:0}
 /* The tall load panel must not stretch 01 when the cards beside it are folded. */
@@ -375,7 +375,7 @@ section.collapsed>:not(.foldHead),section.collapsed>.presets>:not(h2){display:no
 <div class="tasks single"><div>
 <label>任务 <select id="onlineKind"><option value="ask">问答 / Ask</option><option value="bench">并发基准 / Bench</option></select>
 <select id="onlineMode" aria-label="在线输入"><option value="text">文本 / Text</option><option value="audio">语音 / ASR</option></select></label>
-<label>兼容索引 / Index <select id="index"></select></label>
+<label>资料库 <select id="index"></select></label>
 <a href="#library" id="noIndex">先建库 / Build a library first</a>
 <div class="prepare-actions"><button id="onlinePreview">预览 / Preview</button><button id="onlineTrial" disabled>试跑 / Trial</button><button id="onlineWarm" disabled>链路预热 / Warmup</button></div>
 <small class="next" id="onlineNext"></small><div id="onlinePrep" role="status"></div><ul class="prepare-results" id="onlineSelection"></ul><div class="chainResult" id="onlineResult"></div>

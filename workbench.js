@@ -252,7 +252,7 @@ function indexes(items,preferred){
  const s=$('#index'),previous=s.value;
  const profile=info.options.query_embedding?.[draftRoute.query_embedding]?.profile||info.profile.query_embedding;
  const matches=Object.entries(items).filter(([id])=>JSON.stringify(info.index_models?.[id])===JSON.stringify(profile.slice(0,2)));
- s.replaceChildren(new Option(matches.length?'选择已建索引 / Select index':'无兼容索引 / No match',''),...matches.map(([id,name])=>new Option(name,id)));
+ s.replaceChildren(new Option(matches.length?'选择资料库 / Select library':'没有可用的资料库 / No match',''),...matches.map(([id,name])=>new Option(name,id)));
  s.value=matches.some(([id])=>id===preferred)?preferred:previous;
  if(s.selectedIndex<0)s.selectedIndex=0;
  $('#noIndex').hidden=!!matches.length;
@@ -717,7 +717,7 @@ function syncSteps(){
   const missing=required.filter(k=>!ready(k,plan.route[k])||
    (ocrRoles.includes(k)||k==='asr')&&!isModel(k));
   const blocked=missing.length?'未就绪，请在模型编排中启动或更换节点 / Not ready · '+missing.map(k=>labels[k]).join(' · '):
-   side==='online'&&!plan.index?'请选择兼容索引 / Select compatible index':'';
+   side==='online'&&!plan.index?'请选择资料库 / Select a library':'';
   if(blocked){
    step.prepared=null;
    if(step.preview){step.preview=null;$('#'+side+'Selection').replaceChildren();$('#'+side+'Result').textContent=''}
@@ -1737,5 +1737,19 @@ for(const card of document.querySelectorAll('main section[id]')){
  title.onclick=()=>fold(card,!card.classList.contains('collapsed'));
  title.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();title.onclick()}};
  fold(card,foldedSections.has(card.id));
+}
+// The result tables of 03 fold one by one at their own headings; each takes what follows it up to the next.
+for(const [name,selector] of [['perf','#libPerfBox>h3'],['kind','#libKindBox>h3'],['load','#libLoadBox>h3'],['compare','#libCompareBox>h3']]){
+ const title=$(selector),key='lib-'+name,body=[];
+ for(let n=title.nextElementSibling;n&&!n.querySelector('h3');n=n.nextElementSibling)body.push(n);
+ const show=on=>{
+  title.parentNode.classList.toggle('collapsedBlock',on);title.setAttribute('aria-expanded',!on);
+  for(const n of body)n.classList.toggle('foldedAway',on);
+  foldedSections[on?'add':'delete'](key);localStorage.foldedSections=JSON.stringify([...foldedSections]);
+ };
+ title.classList.add('foldTitle');title.tabIndex=0;title.setAttribute('role','button');title.title='点击折叠或展开 / Fold';
+ title.onclick=()=>show(!foldedSections.has(key));
+ title.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();title.onclick()}};
+ show(foldedSections.has(key));
 }
 init().catch(error);

@@ -77,7 +77,7 @@ def check_index(session, kind, index, metadata):
         raise InputError("离线建库不使用已有索引 / Offline build does not take an index")
     if kind != "build" and (not isinstance(index, str) or
                             session.index_specs.get(index) != tuple(metadata["query_embedding"][:2])):
-        raise InputError("请选择兼容的会话索引 / Select a compatible workspace index")
+        raise InputError("请选择和当前文本向量一致的资料库 / Select a matching library")
 
 
 def session_view(desk, session):

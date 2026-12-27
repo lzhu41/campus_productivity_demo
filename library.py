@@ -937,7 +937,7 @@ def publish(base, session):
         if ident not in session.indexes:
             shutil.copytree(path/"index", session.root/ident, dirs_exist_ok=True)
             session.index_specs[ident] = tuple(manifest["doc_model"])
-            session.indexes[ident] = f"资料库 · {path.name} · {manifest['chunks']:,} 块"
+            session.indexes[ident] = path.name
     for ident in [i for i in session.indexes if i.startswith("lib-") and i not in wanted]:
         session.indexes.pop(ident)
         session.index_specs.pop(ident, None)
