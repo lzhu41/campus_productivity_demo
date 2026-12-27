@@ -206,14 +206,14 @@ main[data-load-cols="3"] #plots .charts:has(>:nth-child(4 of figure:not([hidden]
 #inputAudio{width:100%;max-width:420px;height:34px}#inputAudio[hidden]{display:none}#serviceInput{max-width:100%}
 #results tr[aria-expanded]{cursor:pointer}#results td[data-mark]:before{content:attr(data-mark) " ";color:var(--muted)}
 #results tr[hidden]{display:none}#results .resultDetail>td{background:var(--paper);white-space:normal}
-.lib-grid{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:14px;margin-top:8px}
+.lib-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;margin-top:8px}
 @media(max-width:750px){.lib-grid{grid-template-columns:minmax(0,1fr)}}
 .ocrConfig{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;border:1px solid var(--line);border-radius:8px;padding:6px 10px;margin:6px 0;font-size:13px}.ocrConfig>small,.ocrConfig>#ocrRows{flex-basis:100%}.ocrActs{margin-left:auto}.ocrRow{display:grid;grid-template-columns:7em minmax(0,3fr) minmax(0,1.2fr) minmax(0,1.6fr) minmax(0,1.4fr) 5em 4.5em;gap:4px 8px;align-items:center;padding:3px 4px;border-top:1px solid var(--line);cursor:pointer}.ocrRow.head{color:var(--muted);cursor:default;border-top:0}.ocrRow[data-selected]{background:var(--tint)}.ocrRow[data-state=online] .ocrState{color:#16a34a}.ocrRow[data-state=fault] .ocrState{color:var(--alert)}.ocrRow select,.ocrRow button{width:100%;margin:0;padding:3px 6px}.ocrRow>*{min-width:0;overflow-wrap:anywhere}.ocrRow>small{grid-column:2/-1;color:var(--alert)}@media(max-width:750px){.ocrRow{grid-template-columns:1fr 1fr}.ocrRow.head{display:none}.ocrRow>small{grid-column:1/-1}}.ocrConfig>[hidden]{display:none}
 .run-open{border:0;background:none;color:var(--accent);padding:0;margin:0;cursor:pointer;text-align:left}.run-detail{text-align:left;max-width:70em;padding:4px 0 8px}.run-detail p{margin:4px 0 8px}.run-step{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,3fr) minmax(0,1fr) minmax(0,1.6fr);gap:2px 12px;padding:2px 0;border-top:1px solid var(--line)}.run-step.head{color:var(--muted);border-top:0}.run-step>span{overflow-wrap:anywhere}
 .lib-grid>div{min-width:0}.lib-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;align-content:start}.lib-form>*{grid-column:1/-1;margin:0;min-width:0}.lib-form>.half{grid-column:span 1}.lib-form>.field{display:flex;flex-direction:column;justify-content:flex-end;gap:2px}.lib-form>.field>select,.lib-form>.field>input{width:100%;box-sizing:border-box;margin:0}.lib-form>[hidden]{display:none}@media(max-width:600px){.lib-form>.half{grid-column:1/-1}}#libImage{max-width:100%}
 #libFolders{max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:6px 8px;margin-bottom:8px}
 .lib-folder{display:flex;gap:6px;align-items:baseline;flex-wrap:wrap}
-.lib-models{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px}.searchModel{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;flex-basis:100%;font-size:13px}.searchModel b{width:5em;font-weight:550}.searchModel select{min-height:28px;padding:2px 8px;font-size:12px;max-width:100%}.searchModel button{min-height:26px;padding:2px 10px;font-size:12px}.lib-on:before{content:"● ";color:#22c55e}.lib-off{color:var(--muted)}.lib-off:before{content:"○ "}
+.lib-models{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px}.lib-search>h3{margin:0 0 6px}.searchModel{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:2px 8px;margin-bottom:6px}.lib-models>.searchModel{flex-basis:100%}.searchModel>b{grid-column:1/-1;font-weight:400;font-size:inherit}.searchModel>select{width:100%;min-width:0;box-sizing:border-box;margin:0}.searchModel>span{font-size:13px}.searchModel>small{grid-column:1/-1}.lib-on:before{content:"● ";color:#22c55e}.lib-off{color:var(--muted)}.lib-off:before{content:"○ "}
 #libProgress{width:100%}#libQuery{flex:1;min-width:12em}#libError:not(:empty),#libCutError:not(:empty){color:#dc2626;margin:6px 0}#libSize[aria-invalid=true],#libOverlap[aria-invalid=true]{border-color:#dc2626;outline:1px solid #dc2626}
 #libImages{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-top:8px}
 #libImages figure{margin:0;border:1px solid var(--line);border-radius:8px;padding:6px;min-width:0}
@@ -345,7 +345,7 @@ section.collapsed>:not(.foldHead),section.collapsed>.presets>:not(h2){display:no
 <progress id="libProgress" aria-label="建库进度" hidden></progress><div id="libSummary" role="status"></div>
 <details id="libProblems" hidden><summary></summary><ul></ul></details></div>
 <div class="lib-search"><h3>检索 / Search</h3>
-<div class="toolbar"><label>资料库 <select id="libSelect"></select></label><button id="libDelete" type="button" disabled>删除 / Delete</button></div>
+<div class="searchModel"><b><label for="libSelect">资料库</label></b><select id="libSelect"></select><button id="libDelete" type="button" disabled>删除 / Delete</button></div>
 <small id="libInfo"></small>
 <div class="lib-models" id="libSearchModels"></div>
 <small id="libSearchNote"></small>
@@ -384,14 +384,14 @@ section.collapsed>:not(.foldHead),section.collapsed>.presets>:not(h2){display:no
 <div id="audioOptions" hidden><label>语音 <input id="wav" type="file" accept=".wav"></label><small>16 kHz PCM16 · 单声道 ≤30 s</small></div>
 <div id="benchOptions" hidden><label>并发 <select id="parallel"></select></label> <label>请求 <input type="number" id="total" value="4" min="1" max="24"></label></div>
 <button class="primary" id="onlineRun" disabled>执行问答 / Ask</button></div></div></div></section>
-<section id="historyPanel" style="grid-column:1/-1"><h2>任务记录 / History</h2><label>类型 <select id="historyKind"><option value="online">在线问答 / 基准测试</option><option value="probe">单模型测速</option></select></label>
+<section id="historyPanel" style="grid-column:1/-1"><h2><i>05</i>任务记录 / History</h2><label>类型 <select id="historyKind"><option value="online">在线问答 / 基准测试</option><option value="probe">单模型测速</option></select></label>
 <select id="history" aria-label="任务记录"></select>
 <button id="export" disabled>下载 JSON</button>
 <div id="summary" aria-live="polite"></div>
 <div id="rows"></div><h2>请求耗时 / Stage details</h2>
 <small>实测数量 ÷ 阶段秒数；输出 token 取自服务。↳ 子指标已包含在上级。— 不适用，N/A 未提供。GB = 10⁹ 字节。</small>
 <div class="scroll"><table><thead><tr><th>阶段 / Stage</th><th>模型或算法 · 精度<br>参数量 · 权重 GB</th><th>引擎 / Device</th><th>客户端 / Client ms</th><th>原生内部 / Internal ms</th><th>吞吐 / Rate</th></tr></thead><tbody id="stageRows"></tbody></table></div></section>
-<section id="results" style="grid-column:1/-1"><h2>测试汇总 / Results</h2>
+<section id="results" style="grid-column:1/-1"><h2><i>06</i>测试汇总 / Results</h2>
 <div class="toolbar"><label>模型 <select id="resultModel"><option value="">全部 / All</option></select></label> <button id="resultReload" type="button">刷新 / Reload</button> <a href="/results.csv" download>下载 CSV</a> <small id="resultNote"></small></div>
 <small>单模型快测、延迟、吞吐的结果保存在本平台，重启和换浏览器后仍在；所有访问者共用。点击某一行查看详情。页面显示最近 200 条，CSV 含全部。</small>
 <div class="scroll"><table><thead><tr><th>时间</th><th>模型 · 精度</th><th>引擎 · 设备</th><th>配置</th><th>测试</th><th>成功 / 失败</th><th>P50 ms</th><th>P95 ms</th><th>QPS</th><th>业务吞吐</th><th>其他指标</th></tr></thead><tbody id="resultRows"></tbody></table></div></section>
