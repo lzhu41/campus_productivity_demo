@@ -2,6 +2,8 @@
 !/.gitignore
 !/sysload.py
 !/tts.py
+!/npu.py
+!/test_npu.py
 !/bline.py
 !/test_bline.py
 !/test_tts.py

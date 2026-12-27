@@ -7,6 +7,7 @@ import wave
 from pathlib import Path
 
 from ingest import InputError
+import npu
 import testdata
 
 
@@ -127,7 +128,7 @@ def load(folder, target, kind):
     folder, core = Path(folder), ov.Core()
     if kind == "whisper":
         import openvino_genai as genai
-        pipeline = genai.WhisperPipeline(str(folder), target)
+        pipeline = genai.WhisperPipeline(str(folder), target, **(npu.config() if target == "NPU" else {}))
 
         def transcribe(data):
             with wave.open(io.BytesIO(base64.b64decode(data))) as clip:
@@ -136,7 +137,15 @@ def load(folder, target, kind):
                 audio = np.frombuffer(clip.readframes(clip.getnframes()), np.int16) / 32768
             return str(pipeline.generate(audio.astype("float32").tolist(), max_new_tokens=440))
         return transcribe
-    models = {g: core.compile_model(str(folder/g/"1"/"model.xml"), target) for g in MODELS[kind][3]}
+    def graph(g):
+        path = folder/g/"1"/"model.xml"
+        if target != "NPU":
+            return core.compile_model(str(path), target)
+        if kind.startswith("vl_"):  # input_ids [1, LENGTH] and last_idx [1]
+            return npu.compile_static(core, path, lambda name, rank: [1] if rank == 1 else [1, LENGTH])
+        return npu.compile_static(core, path, lambda name, rank: [1, 3, 224, 224] if g == "vision" else [1, 64])
+
+    models = {g: graph(g) for g in MODELS[kind][3]}
     tokenizer = Tokenizer.from_file(str(folder/"tokenizer.json"))
 
     def unit(vector):

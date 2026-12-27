@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 
 import bline
 import extra_models
+import npu
 import ovms_extra
 import std_ocr
 import vllm_pooling
@@ -82,6 +83,8 @@ def hardware():
         elif (device.startswith("GPU") and card_present()
               and "B70" in str(core.get_property(device, "FULL_DEVICE_NAME"))):
             targets["B70"] = device
+        elif device == "NPU":
+            targets["NPU"] = device
     return targets
 
 
@@ -98,7 +101,7 @@ def has_card():
 
 
 def device_label(device):
-    return dict(UHD770="Intel "+SITE["igpu"], B70="Intel Arc Pro B70").get(device, SITE["cpu"]+" CPU")
+    return dict(UHD770="Intel "+SITE["igpu"], B70="Intel Arc Pro B70", NPU="Intel AI Boost NPU").get(device, SITE["cpu"]+" CPU")
 
 
 class Catalog:
@@ -155,6 +158,7 @@ class Catalog:
         if args.weights and args.mode != "demo":
             self.discover_ovms(args.weights.resolve())
             self.discover_bline(args.weights.resolve())
+            self.discover_npu(args.weights.resolve(), args.ir_root.resolve() if args.ir_root else None)
         if args.vl_root:
             for role in ("Embedding", "Reranker"):
                 name = f"Qwen3-VL-{role}-2B"
@@ -197,6 +201,8 @@ class Catalog:
         complete = lambda folders: all((f/"1"/"model.bin").is_file() for f in folders)
         official = extra and extra/"official_ocr"
         for device, target in targets.items():
+            if device == "NPU":  # the pipelines feed their models pictures of any size
+                continue
             own = weights/"uhd" if device != "CPU" and complete([weights/"uhd"/"det", weights/"uhd"/"rec"]) else weights
             found = []
             if official and std_ocr.Pool.python(weights.parent/"official").is_file() \
@@ -255,6 +261,34 @@ class Catalog:
                     self.add(item.key, ident, device, meta, "start", True)
             self.inventory[f"{item.title} · {item.precision}"] = "可启动 / On demand"
 
+    def discover_npu(self, weights, ir_root):
+        """BGE on the NPU, from the IRs the other services already use (INT8)."""
+        try:
+            version("tokenizers")
+            runtime, targets = version("openvino"), hardware()
+        except (ImportError, PackageNotFoundError):
+            return
+        if "NPU" not in targets:
+            return
+        found = [("bge-large-zh-v1.5", weights/"embedding", "embedding", ("doc", "query_embedding"), None),
+                 ("bge-reranker-large", weights/"rerank", "rerank", ("rerank",), None)]
+        if ir_root:
+            found.append(("bge-reranker-base", ir_root/"bge-reranker-base"/"int8", "rerank", ("rerank",), "278,044,931"))
+        for name, folder, kind, roles, parameters in found:
+            files = ("openvino_model.xml", "openvino_model.bin", "tokenizer.json")
+            if not all((folder/f).is_file() for f in files):
+                continue
+            ident = f"{name}:int8:NPU"
+            self.native[ident] = (folder, "NPU", kind)
+            for key in roles:
+                meta = list(self.profile[key])
+                meta[0:2] = ["BAAI/"+name, "INT8"]
+                if parameters:
+                    meta[2] = parameters
+                meta[3:] = [round((folder/"openvino_model.bin").stat().st_size/1e9, 3),
+                            "OpenVINO Runtime "+runtime, device_label("NPU")]
+                self.add(key, ident, "NPU", meta, "start", True)
+
     def discover_bline(self, weights):
         """A second large model, on machines whose own B70 serves the first one."""
         if not (card_present() and "B70" in self.remote.get("answer", ()) and bline.present(weights)):
@@ -278,6 +312,8 @@ class Catalog:
                 self.inventory[(label or "PP-OCRv5")+" Runtime "+key] = "不可用 / Missing IR"
                 continue
             for device, target in targets.items():
+                if device == "NPU" and key == "det" and prefix not in npu.DET:
+                    continue
                 ident = f"{prefix}:{key}:{device}"
                 self.native[ident] = (folder, target, key)
                 meta = list(self.profile[key])
@@ -307,6 +343,8 @@ class Catalog:
                     self.inventory.setdefault("BAAI/"+name+" · "+precision.upper(), "不兼容 / IR or runtime missing")
                     continue
                 for device, target in targets.items():
+                    if device == "NPU":  # added by discover_npu, with its own loader
+                        continue
                     ident = f"{name}:{precision}:{device}"
                     self.native[ident] = (folder, target, "rerank" if roles == ("rerank",) else "embedding")
                     for key in roles:

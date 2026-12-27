@@ -264,3 +264,9 @@ mkdir models && tar -xjf vits-melo-tts-zh_en.tar.bz2 -C models   # k2-fsa/sherpa
 
 `<root>/models/qwen4-35b-a3b-bline/`（权重，可从 `~/models` 硬链接）加本机 Docker 镜像 `bline:ad1405d-neo26.44` 即出现在 01。
 它独占 B70，和 vLLM 35B 二选一；先停一个再启动另一个。密钥由启停代理生成在 `<root>/private/bline-api-key`。
+
+## NPU 服务（Core Ultra）
+
+有 NPU 的机器在 01 的 NPU 区块列出：BGE 向量与重排（INT8）、Whisper INT8、SigLIP2、Qwen3-VL 向量与重排、PP-OCRv5 识别、PP-OCRv5 server 检测。
+NPU 只编译固定形状（`npu.py`）；首次启动编译需几分钟，缓存在 `~/.cache/campus-npu`。
+PP-OCRv5 mobile 检测和 server 检测 INT8 在 NPU 上结果不一致或编译失败，没有提供。大模型不做 NPU 版本。

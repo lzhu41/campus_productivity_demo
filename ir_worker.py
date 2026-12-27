@@ -13,6 +13,7 @@ from pathlib import Path
 from queue import Full, Queue
 
 import extra_models
+import npu
 
 
 def rank_pairs(rerank, query, texts):
@@ -24,6 +25,8 @@ def rank_pairs(rerank, query, texts):
 def load(folder, target, kind):
     if kind in extra_models.KINDS:
         return extra_models.load(folder, target, kind)
+    if target == "NPU":
+        return npu.load(folder, kind)
     if kind in ("det", "rec"):
         import openvino as ov
         model = ov.Core().compile_model(str(Path(folder) / "model.xml"), target)

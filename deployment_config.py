@@ -39,7 +39,7 @@ def validate_settings(device, settings):
             raise InputError("TP 1/2/4 · DP 1–4 · TP×DP 不超过卡数")
         if settings["mtp"] is not False or type(tokens) is not int or tokens != 0:
             raise InputError(MTP_REASON)
-    elif device != "UHD770" or settings:
+    elif device not in ("UHD770", "NPU") or settings:
         raise InputError("不支持此设备配置 / Unsupported device settings")
     return settings.copy()
 
