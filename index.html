@@ -233,7 +233,7 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <div class="toolbar"><h2><i>01</i><span data-site="name">P1</span> 模型编排 / Model Orchestrator</h2><span id="serviceCounts" role="status">探测中 / Checking</span><label id="autoRefreshLabel" title="取消勾选后，本机停止采集资源指标、页面停止查询状态；对所有打开本机页面的人生效"><input type="checkbox" id="autoRefresh" checked> 监控采集与刷新 / Monitoring</label><button id="checkServices">刷新 / Check</button></div>
 <div id="boards" aria-label="模型组合 / Model sets"></div>
 <div id="ocrConfig" class="ocrConfig" aria-label="OCR 配置 / OCR setup"><b>OCR 配置</b>
-<label title="整条：整条 OCR 流水线起一个服务；拆分：每个模型单独起服务">OCR 部署 <select id="libDeploy"><option value="split" selected>拆分成多个模型服务</option><option value="whole">整条流水线一个服务</option></select></label>
+<label title="整条：整条 OCR 流水线起一个服务；拆分：每个模型单独起服务">OCR 部署 <select id="libDeploy"><option value="whole" selected>整条流水线一个服务</option><option value="split">拆分成多个模型服务</option></select></label>
 <label title="官方：PaddleOCR 通用 OCR 流水线的渲染、前后处理和步骤；本项目：此前自行实现的 OCR">OCR 实现 <select id="libImpl"><option value="official" selected>官方 PaddleOCR 流水线</option><option value="own">本项目实现</option></select></label>
 <label id="libStdBox">OCR 设备 <select id="libStd"></select></label>
 <div class="ocrActs"><button type="button" id="ocrStartAll">全部启动</button><button type="button" id="ocrStopAll">全部停止</button></div>

@@ -131,6 +131,7 @@ class OcrUi(unittest.TestCase):
                 xs = page.locator("#offline article").evaluate_all("a=>a.map(n=>n.offsetLeft)")
                 self.assertEqual(len(set(xs)), columns)
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+            page.click("#base")  # a new page starts its OCR models on the iGPU; this case starts from CPU
             card.click()
             page.click('[data-role="rec"]')
             page.select_option("#engine", "UHD770")

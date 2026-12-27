@@ -15,7 +15,7 @@ class Boards(unittest.TestCase):
     def test_list_and_combinations(self):
         with tempfile.TemporaryDirectory() as root:
             path = Path(root)/"boards.json"
-            self.assertEqual(boards.read(path), dict(list=[], active=None, combos=[]))
+            self.assertEqual(boards.read(path), dict(list=list(boards.DEFAULT), active=None, combos=[]))
             boards.change(path, dict(action="add", id="CPU/a"))
             state = boards.change(path, dict(action="save", name=" ocr ", ids=["CPU/a", "B70/b", "CPU/a"]))
             self.assertEqual(state["combos"], [dict(name="ocr", ids=["CPU/a", "B70/b"])])
@@ -61,11 +61,11 @@ class Boards(unittest.TestCase):
                 except urllib.error.HTTPError as exc:
                     return exc.code, None
             try:
-                self.assertEqual(call()[1], dict(list=[], active=None, combos=[]))
+                self.assertEqual(call()[1], dict(list=list(boards.DEFAULT), active=None, combos=[]))
                 self.assertEqual(call(dict(action="add", id="CPU/a"), page=False)[0], 403)
-                self.assertEqual(call(dict(action="add", id="CPU/a"))[1]["list"], ["CPU/a"])
+                self.assertEqual(call(dict(action="add", id="CPU/a"))[1]["list"], [*boards.DEFAULT, "CPU/a"])
                 self.assertEqual(call(dict(action="load", name="none"))[0], 400)
-                self.assertEqual(call()[1]["list"], ["CPU/a"])
+                self.assertEqual(call()[1]["list"], [*boards.DEFAULT, "CPU/a"])
             finally:
                 server.shutdown()
 

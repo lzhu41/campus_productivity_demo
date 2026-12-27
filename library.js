@@ -140,9 +140,9 @@ function modelView(){
  const role=deviceRole(),devices=services.filter(s=>s.roles.includes(role)),seen=JSON.stringify([role,devices.map(s=>s.device)]);
  if(seen!==stdSeen){
   stdSeen=seen;
-  const stored=localStorage.libraryStd;
+  const stored=localStorage.ocrDevice;
   $('#libStd').replaceChildren(...devices.map(s=>new Option(s.device,s.device)));
-  $('#libStd').value=devices.some(s=>s.device===stored)?stored:devices[0]?.device||'';
+  $('#libStd').value=[stored,'UHD770','CPU',devices[0]?.device].find(d=>d&&devices.some(s=>s.device===d))||'';
  }
  $('#libStdBox').hidden=!role;
  $('#libPdf').disabled=official();
@@ -400,9 +400,9 @@ function applyPreset(p){
  $('#libPipeline').value=localStorage.libraryPipeline=p.pipeline||'light';
  if(p.image)localStorage.libraryImage=p.image;
  $('#libPdf').value=localStorage.libraryPdf=p.pdf||'text';
- $('#libImpl').value=localStorage.libraryImpl=p.impl||'own';
- $('#libDeploy').value=localStorage.libraryDeploy=p.deploy||'split';
- if(p.std)$('#libStd').value=localStorage.libraryStd=p.std;
+ $('#libImpl').value=localStorage.ocrImpl=p.impl||'own';
+ $('#libDeploy').value=localStorage.ocrDeploy=p.deploy||'split';
+ if(p.std)$('#libStd').value=localStorage.ocrDevice=p.std;
  $('#libChunk').value=localStorage.libraryChunk=p.chunking||'paragraph';
  [$('#libSize').value,$('#libOverlap').value]=sizeOf(p);localStorage.libraryCut=JSON.stringify(sizeOf(p));
  models='';
@@ -469,14 +469,14 @@ async function search(extra){
 }
 $('#libPipeline').value=localStorage.libraryPipeline==='text'?'text':'light';
 $('#libPdf').value=localStorage.libraryPdf==='text'?'text':'ocr';
-$('#libImpl').value=localStorage.libraryImpl==='own'?'own':'official';
-$('#libDeploy').value=localStorage.libraryDeploy==='whole'?'whole':'split';
-$('#libDeploy').onchange=()=>{localStorage.libraryDeploy=deploy();modelView();chipView()};
-$('#libImpl').onchange=()=>{localStorage.libraryImpl=impl();modelView();chipView()};
+$('#libImpl').value=localStorage.ocrImpl==='own'?'own':'official';
+$('#libDeploy').value=localStorage.ocrDeploy==='split'?'split':'whole';
+$('#libDeploy').onchange=()=>{localStorage.ocrDeploy=deploy();modelView();chipView()};
+$('#libImpl').onchange=()=>{localStorage.ocrImpl=impl();modelView();chipView()};
 $('#ocrStartAll').onclick=async()=>{await startAll(ocrNeeded.filter(s=>s.state==='stopped'&&s.managed));ocrView()};
 $('#ocrStopAll').onclick=()=>stopAll();
 afterServices=ocrView;
-$('#libStd').onchange=()=>{localStorage.libraryStd=$('#libStd').value;modelView();chipView()};
+$('#libStd').onchange=()=>{localStorage.ocrDevice=$('#libStd').value;modelView();chipView()};
 $('#libChunk').value=localStorage.libraryChunk==='merge'?'merge':'paragraph';
 try{[$('#libSize').value,$('#libOverlap').value]=JSON.parse(localStorage.libraryCut)}catch{}
 $('#libSize').oninput=$('#libOverlap').oninput=()=>{localStorage.libraryCut=JSON.stringify([cut().size,cut().overlap]);modelView();chipView()};

@@ -149,6 +149,9 @@ function preset(saved,hybrid=false){
  describe();
  return true;
 }
+const firstChoice={asr:'CPU',doc:'UHD770',query_embedding:'UHD770',det:'UHD770',rec:'UHD770'};
+const firstRoute=()=>Object.fromEntries(Object.entries(defaults(false)).map(([k,v])=>
+ [k,info.options[k][firstChoice[k]]?firstChoice[k]:v]));
 function routes(saved){
  $('#inventory').replaceChildren(...Object.entries(info.inventory).map(([name,state])=>el('div',`${name} · ${state}`)));
  $('#preset').textContent=`模型清单 / Inventory · ${Object.keys(info.inventory).length} · 展开查看状态与原因`;
@@ -171,7 +174,7 @@ function routes(saved){
    if(preset(r))$('#migration').textContent=moved.length?`旧实例已合并为单一服务 / Merged · ${moved.join(' / ')}`:'';
   }catch(e){error(e)}
  };
- draftRoute=saved||defaults(false);
+ draftRoute=saved||firstRoute();
  describe();
 }
 const tools={
