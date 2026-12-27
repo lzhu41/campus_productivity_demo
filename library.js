@@ -157,7 +157,9 @@ function modelView(){
  else if(official())used.unshift(...stdKinds.map(([kind,name])=>[name,stdService(kind,$('#libStd').value)]));
  const light=pipeline()==='light';
  if(light)used.push(['图像向量',list.find(s=>s.id===select.value)]);
- $('#libHistory').hidden=!current||current.status==='running';
+ // Only worth saying when the task 02 is showing ran these roles differently from what a build would use now.
+ $('#libHistory').hidden=!current||current.status==='running'||
+  !['det','rec','doc','query_embedding','rerank'].some(k=>current.route?.[k]&&current.route[k]!==draftRoute[k]);
  $('#libImageBox').hidden=$('#libImageWorkers').hidden=!light;
  $('#libPdfNote').textContent=official()?'':pdfMode()==='ocr'
   ?`不使用 pdftotext：pdftoppm 把每一页渲染成长边 2,000 像素的图 → PP-OCRv5 检测（整页缩到 736×960，保持比例）→ 从原图裁出文字行，长行在空白处切段 → 逐行识别 → 按空行和 ${cut().size} 字分块。`
