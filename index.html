@@ -266,6 +266,12 @@ section.collapsed>:not(.foldHead){display:none!important}
 :is(#services,#flows,#library,#onlinePanel,#historyPanel,#results)>.foldHead{position:sticky;top:var(--head-top);z-index:5;background:var(--card);margin:-16px -16px 10px;padding:10px 16px 8px;border-bottom:1px solid var(--line);border-radius:11px 11px 0 0}
 :is(#services,#flows,#library,#onlinePanel,#historyPanel,#results).collapsed>.foldHead{position:static;margin:-16px;border:0}
 :is(#services,#flows,#library,#onlinePanel,#historyPanel,#results)>.foldHead button{min-height:28px;padding:2px 10px;margin:0;font-size:13px}
+/* One look for the six card titles: the same size, subtitle and bar height. */
+main section[id]>.foldHead{min-height:49px}
+:is(#services,#flows,#library,#onlinePanel,#historyPanel,#results)>.foldHead h2.foldTitle{margin:0}
+:is(#services,#flows,#library,#onlinePanel,#historyPanel,#results) h2.foldTitle{font-size:17px;font-weight:700;line-height:30px}
+:is(#services,#flows,#library,#onlinePanel,#historyPanel,#results) h2.foldTitle small{font-size:13px;font-weight:400;color:var(--muted);margin-left:8px}
+@media(min-width:981px){main{row-gap:12px}}
 @media(min-width:981px){aside{top:calc(var(--head-top) + 8px);max-height:calc(100vh - var(--head-top) - 16px)}}
 @media(min-width:1501px){#endpoint{top:calc(var(--head-top) + 62px);max-height:calc(100vh - var(--head-top) - 72px)}}
 @media(max-width:750px){:is(#services,#flows,#library,#onlinePanel,#historyPanel,#results)>.foldHead{margin:-10px -10px 8px;padding:8px 10px 6px}:is(#services,#flows,#library,#onlinePanel,#historyPanel,#results).collapsed>.foldHead{margin:-10px}#platforms{flex-wrap:nowrap;overflow-x:auto;padding:6px 7px 2px}#platforms a{flex:none}#overview{margin:4px 7px 0}#pageHead{padding:4px 7px 0}}
