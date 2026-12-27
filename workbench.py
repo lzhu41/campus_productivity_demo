@@ -4,6 +4,7 @@ import base64
 import csv
 import io
 import json
+import re
 import math
 import secrets
 import shutil
@@ -405,6 +406,7 @@ class Workbench:
         self.root = root
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.results = None  # file that keeps test results across restarts; set by the server
+        self.history = None  # folder that keeps finished tasks across restarts; set by the server
         self.limit = limit
         self.sessions = {}
         self.lock = threading.RLock()
@@ -418,6 +420,43 @@ class Workbench:
                 f.write(line+"\n")
         except (OSError, TypeError, ValueError, KeyError, IndexError) as exc:
             print("test result not saved:", type(exc).__name__, exc, flush=True)
+
+    def remember(self, job, status):
+        """One file per finished task, shared by every viewer; the newest 50 of each kind are kept."""
+        try:
+            record = dict(ts=int(time.time()*1000), job=dict(job.view(export=True), status=status))
+            text = json.dumps(record, ensure_ascii=False)
+            with self.lock:
+                self.history.mkdir(mode=0o700, parents=True, exist_ok=True)
+                part = self.history / (job.id+".part")
+                part.write_text(text, encoding="utf-8")
+                part.replace(self.history / (job.id+".json"))
+                group = [r for r in self.remembered() if history_group(r["kind"]) == history_group(job.kind)]
+                for old in group[50:]:
+                    (self.history / (old["id"]+".json")).unlink(missing_ok=True)
+        except (OSError, TypeError, ValueError, KeyError, IndexError) as exc:
+            print("task history not saved:", type(exc).__name__, exc, flush=True)
+
+    def remembered(self):
+        """What is on disk, newest first; a file that cannot be read is skipped."""
+        found = []
+        for path in self.history.glob("*.json") if self.history else ():
+            try:
+                record = json.loads(path.read_text(encoding="utf-8"))
+                job = record["job"]
+                found.append(dict(id=job["id"], kind=job["kind"], status=job["status"], ts=record["ts"]))
+            except (OSError, ValueError, TypeError, KeyError):
+                continue
+        return sorted(found, key=lambda r: r["ts"], reverse=True)
+
+    def recall(self, ident):
+        """The saved view of one task, or None."""
+        if not self.history or not isinstance(ident, str) or not re.fullmatch(r"[0-9a-f]{20}", ident):
+            return None
+        try:
+            return json.loads((self.history / (ident+".json")).read_text(encoding="utf-8"))["job"]
+        except (OSError, ValueError, TypeError, KeyError):
+            return None
 
     def session(self, token, create=False):
         with self.lock:
@@ -495,6 +534,8 @@ class Workbench:
             final = "stopped" if job.cancel.is_set() else status
             if job.kind == "probe" and self.results:
                 self.keep(job, final)  # before the status, so a page that sees it done finds the line
+            if self.history:
+                self.remember(job, final)
             job.status = final
             if job.kind == "build" and job.created and job.status != "done":
                 session.indexes.pop(job.created, None)

@@ -83,7 +83,9 @@ def check_index(session, kind, index, metadata):
 def session_view(desk, session):
     with desk.lock:
         return dict(indexes=session.indexes.copy(), index_models=session.index_specs.copy(),
-                    jobs=[dict(id=j.id, kind=j.kind, status=j.status) for j in session.jobs])
+                    jobs=[dict(id=j.id, kind=j.kind, status=j.status) for j in session.jobs
+                          if j.status == "running"]+desk.remembered() if desk.history else
+                    [dict(id=j.id, kind=j.kind, status=j.status) for j in session.jobs])
 
 
 def same_instances(observations, frozen):
@@ -418,6 +420,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(202, id=job_id)
         job = next((j for j in session.jobs if j.id == data.get("id")), None)
         if not job:
+            saved = desk.recall(data.get("id")) if self.path in ("/poll", "/export") else None
+            if saved:
+                return self.respond(200, job=saved, indexes=session.indexes.copy())
             return self.respond(404, error="任务不存在 / Job unavailable")
         if self.path == "/stop":
             job.cancel.set()
@@ -915,6 +920,7 @@ if __name__ == "__main__":
         server.mode = args.mode
         server.desk = Workbench(args.workspaces, args.max_concurrency)
         server.desk.results = args.workspaces.parent/"probe-results.jsonl"
+        server.desk.history = args.workspaces.parent/"task-history"
         testdata.UPLOADS = args.workspaces.parent/"testdata"
         server.libraries = args.workspaces.parent/"libraries"
         server.boards = args.workspaces.parent/"boards.json"

@@ -1343,7 +1343,7 @@ function resultTable(){
 function historyList(id){
  const history=$('#history'),kind=$('#historyKind').value;
  const items=jobs.filter(j=>kind==='online'?['ask','bench'].includes(j.kind):j.kind===kind);
- history.replaceChildren(new Option(items.length?'选择记录 / Select result':'本次会话没有记录 / No records',''),...items.map(j=>new Option(`${j.kind} · ${j.status} · ${j.id.slice(0,6)}`,j.id)));
+ history.replaceChildren(new Option(items.length?'选择记录 / Select result':'本次会话没有记录 / No records',''),...items.map(j=>new Option(`${j.ts?new Date(j.ts).toLocaleString()+' · ':''}${j.kind} · ${j.status} · ${j.id.slice(0,6)}`,j.id)));
  if(id)history.value=id;
  return items;
 }
@@ -1525,7 +1525,8 @@ async function init(){
   }catch(e){error(e)}
  };
  jobs=info.jobs;
- if(jobs.length)await watch(jobs[0].id,null,false,true);else{historyList();busy(false)}
+ // Only a task still running takes 02 over; finished ones wait in the history list, so 02 opens ready to configure.
+ if(jobs[0]?.status==='running')await watch(jobs[0].id,null,false,true);else{historyList();busy(false)}
 }
 const fmt=n=>Number.isFinite(n)?num(n):'N/A';
 const clock=t=>new Date(t).toLocaleTimeString('en-GB',{hour12:false});

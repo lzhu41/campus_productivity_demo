@@ -286,3 +286,31 @@ class HttpWorkflowTests(unittest.TestCase):
                 worker.join()
                 for session in srv.desk.sessions.values():
                     session.tmp.cleanup()
+
+
+class HistoryTests(unittest.TestCase):
+    """Finished tasks outlive the process that ran them."""
+
+    def test_kept_bounded_and_read_back(self):
+        import tempfile
+        from pathlib import Path
+        from workbench import Job, Workbench
+
+        with tempfile.TemporaryDirectory() as folder:
+            desk = Workbench(Path(folder)/"ws", 4)
+            desk.history = Path(folder)/"task-history"
+            jobs = []
+            for number in range(52):
+                job = Job(dict(kind="ask"))
+                with patch("workbench.time.time", return_value=1000+number):
+                    desk.remember(job, "done")
+                jobs.append(job)
+            again = Workbench(Path(folder)/"ws", 4)
+            again.history = desk.history
+            listed = again.remembered()
+            self.assertEqual([r["id"] for r in listed], [j.id for j in jobs[:1:-1]])
+            self.assertEqual(again.recall(jobs[-1].id)["status"], "done")
+            self.assertIsNone(again.recall(jobs[0].id))
+            self.assertIsNone(again.recall("../secrets"))
+
+
