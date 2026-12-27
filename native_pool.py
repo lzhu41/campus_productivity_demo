@@ -41,6 +41,23 @@ class Client:
         return result
 
 
+class Pipeline:
+    """A whole-pipeline service for the build, which calls it from its file threads."""
+
+    def __init__(self, client):
+        self.url, self.auth = client.url, client.auth
+
+    def ask(self, request):
+        import httpx
+        try:
+            response = httpx.post(self.url, headers={"Authorization": self.auth}, json=[request],
+                                  timeout=120, trust_env=False)
+            response.raise_for_status()
+            return response.json()
+        except (httpx.HTTPError, ValueError):
+            raise RuntimeError("OCR 服务调用失败 / OCR service failed") from None
+
+
 class Child:
     def __init__(self, spec, settings=None):
         self.spec = spec

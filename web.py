@@ -19,6 +19,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from services import Demo, External, Extractive
 from ingest import InputError
 import library
+import native_pool
 import boards
 import std_ocr
 import metrics_export
@@ -552,7 +553,7 @@ class Handler(BaseHTTPRequestHandler):
                 srv.health = None
             srv.desk.slot.release()
 
-    def library_services(self, data, keys, std=None):
+    def library_services(self, data, keys, swap=()):
         """Route, metadata and observed services for a library call; image names the picture model."""
         srv = self.server
         catalog, services = srv.catalog, srv.services
@@ -568,12 +569,13 @@ class Handler(BaseHTTPRequestHandler):
         if extra:
             metadata["image"] = extra["profile"]
         ids = {key: image if key == "image" else services.resolve(key, route[key]) for key in keys}
-        if std:  # the official pipeline's five models, all on the chosen device
-            keys = [key for key in ids if key not in ("det", "rec")]
-            ids = {**{key: ids[key] for key in keys}, **{name: f"{name}:{std}" for name in std_ocr.MODELS}}
-            for name in std_ocr.MODELS:
+        if swap:  # services that take the place of det and rec, all on the chosen device
+            device = data.get("std", "CPU")
+            ids = {key: ident for key, ident in ids.items() if key not in ("det", "rec")}
+            for name in swap:
+                ids[name] = f"{name}:{device}"
                 if ids[name] not in catalog.extra:
-                    raise InputError("这台机器没有官方流水线的模型服务 / Official models not prepared")
+                    raise InputError("这台机器没有这个 OCR 服务 / OCR service not prepared")
                 metadata[name] = catalog.extra[ids[name]]["profile"]
         if any(ident not in services.items for ident in ids.values()):
             raise InputError("非模型服务 / Not a model endpoint")
@@ -581,8 +583,7 @@ class Handler(BaseHTTPRequestHandler):
         online = {ident: inode for ident, (state, inode) in observed.items() if state == "online" and inode}
         kind = extra["key"] if extra else None
         bound = dict(route, **{kind: image}) if extra else dict(route)
-        if std:
-            bound.update({name: ids[name] for name in std_ocr.MODELS})
+        bound.update({name: ids[name] for name in swap})
         return services, config, metadata, ids, online, bound, kind
 
     def library_action(self, data):
@@ -636,9 +637,14 @@ class Handler(BaseHTTPRequestHandler):
             impl, std = data.get("impl", "official"), data.get("std", "CPU")
             if impl not in library.IMPLS or std not in ("CPU", "UHD770", "B70"):
                 raise InputError("无效 OCR 实现 / Unknown OCR implementation")
+            deploy = data.get("deploy", "split")
+            if deploy not in library.DEPLOYS:
+                raise InputError("无效 OCR 部署方式 / Unknown OCR deployment")
             official = impl == "official"
+            whole = ("ocr_std" if official else "ocr_own") if deploy == "whole" else None
+            swap = (whole,) if whole else tuple(std_ocr.MODELS) if official else ()
             home = srv.catalog.args.weights and srv.catalog.args.weights.resolve().parent/"official"
-            if official and not (home and std_ocr.Pool.python(home).is_file()):
+            if official and not whole and not (home and std_ocr.Pool.python(home).is_file()):
                 raise InputError("这台机器没有安装官方流水线 / Official pipeline not installed")
             pdf, chunking = "ocr" if official else data.get("pdf", "ocr"), data.get("chunking", "paragraph")
             if chunking not in library.CHUNK_MODES:
@@ -649,7 +655,7 @@ class Handler(BaseHTTPRequestHandler):
             if pdf not in library.PDF_MODES:
                 raise InputError("无效 PDF 处理方式 / Unknown PDF mode")
             services, config, metadata, ids, instances, bound, kind = self.library_services(
-                data, library.PIPELINES[pipeline]["build"], std if official else None)
+                data, library.PIPELINES[pipeline]["build"], swap)
             offline = sorted({ident for ident in ids.values() if ident not in instances})
             if offline:
                 raise InputError("请先启动服务 / Start first: "+", ".join(offline))
@@ -662,7 +668,7 @@ class Handler(BaseHTTPRequestHandler):
             # what a saved configuration holds, so the page can match it to measured times
             used = dict(route=data["route"], image=data["image"] if kind else "", workers=workers,
                         pipeline=pipeline, pdf=pdf, chunking=chunking, size=size, overlap=overlap,
-                        impl=impl, std=std)
+                        impl=impl, std=std, deploy=deploy)
             models = {key: " · ".join([*metadata[key][:2], metadata[key][-1]]) for key in ids}
             models["doc_model"] = metadata["doc"][:2]
             runs = srv.libraries.parent/"library-runs.jsonl"
@@ -671,7 +677,7 @@ class Handler(BaseHTTPRequestHandler):
                 measure = functools.partial(metrics_export.summary, samples)
             srv.libraries.mkdir(parents=True, exist_ok=True)
             services.lease(tuple(instances))
-            pool = std_ocr.Pool(home, (workers or {}).get("ocr", 1)) if official else None
+            pool = std_ocr.Pool(home, (workers or {}).get("ocr", 1)) if official and not whole else None
 
             def work(progress, cancel):
                 async def operation(api):
@@ -679,6 +685,10 @@ class Handler(BaseHTTPRequestHandler):
                     if pool:
                         urls = {name: services.items[ids[name]].url for name in std_ocr.MODELS}
                         api.config = dict(api.config, ocr=dict(api.config.get("ocr", {}), std=dict(pool=pool, urls=urls)))
+                    if whole:  # the build calls it from its file threads, so without the event loop
+                        service = dict(pool=native_pool.Pipeline(api.native[whole]), urls={})
+                        api.config = dict(api.config, ocr=dict(api.config.get("ocr", {}),
+                                                               **{"std" if official else "service": service}))
 
                     async def healthy():
                         if not same_instances(await services.observe(tuple(instances)), instances):
@@ -687,7 +697,7 @@ class Handler(BaseHTTPRequestHandler):
                     return await target.build(files, skipped, dirs, signature, api, kind,
                                               progress, cancel, healthy, reuse, models, runs,
                                               workers, used, pipeline, measure, pdf, chunking,
-                                              size, overlap, impl)
+                                              size, overlap, impl, deploy)
                 return asyncio.run(office(srv.mode, config, operation))
 
             def finish():
@@ -700,7 +710,7 @@ class Handler(BaseHTTPRequestHandler):
 
             srv.builder.start(target.name, work, finish, pipeline=pipeline,
                               mode="parallel" if workers else "serial", workers=workers, pdf=pdf, chunking=chunking,
-                              size=size, overlap=overlap, impl=impl, std=std)
+                              size=size, overlap=overlap, impl=impl, std=std, deploy=deploy)
             transferred = True
         finally:
             if not transferred:

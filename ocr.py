@@ -95,7 +95,10 @@ def recognize(path, config, trace=None, full=False):
         start = time.perf_counter()
         done = False
         try:
-            out = infer(client, config[name], arr, config.get(name+"_headers"), trace, name)
+            if config.get("local"):  # the models are in this process, not behind a service
+                out = config["local"][name](np.ascontiguousarray(arr.transpose(2, 0, 1)[None], dtype="float32"))
+            else:
+                out = infer(client, config[name], arr, config.get(name+"_headers"), trace, name)
             done = True
             return out
         finally:

@@ -21,14 +21,18 @@ MODELS = {
 # the models of the official PaddleOCR pipeline, and the input a single-model test gives each
 STD = {"std_doc_ori": (1, 3, 224, 224), "std_unwarp": (1, 3, 960, 736), "std_det": (1, 3, 960, 736),
        "std_line_ori": (1, 3, 80, 160), "std_rec": (1, 3, 48, 320)}
-KINDS = tuple(MODELS)+("vllm_embedding", "vllm_rerank")+tuple(STD)
+# a whole OCR pipeline as one service: PaddleOCR's own, and this demo's
+PIPES = ("ocr_std", "ocr_own")
+KINDS = tuple(MODELS)+("vllm_embedding", "vllm_rerank")+tuple(STD)+PIPES
 GENAI = ("whisper",)  # run through a GenAI pipeline; the others call the Runtime directly
 UNITS = dict(vllm_embedding="queries", vllm_rerank="pairs", siglip="pairs", siglip_int8="pairs", whisper="clips", vl_embedding="queries", vl_rerank="pairs",
-             std_doc_ori="pages", std_unwarp="pages", std_det="pages", std_line_ori="lines", std_rec="lines")
+             std_doc_ori="pages", std_unwarp="pages", std_det="pages", std_line_ori="lines", std_rec="lines",
+             ocr_std="pages", ocr_own="pages")
 SPECS = dict(vllm_embedding="1 text", vllm_rerank="4 pairs", siglip="1 image 224×224 + 1 text", siglip_int8="1 image 224×224 + 1 text",
              whisper="2 s synthetic audio", vl_embedding="1 text · 256 tokens",
              vl_rerank="4 pairs · 256 tokens",
-             **{kind: "1 image %d×%d" % shape[2:] for kind, shape in STD.items()})
+             **{kind: "1 image %d×%d" % shape[2:] for kind, shape in STD.items()},
+             ocr_std="1 page", ocr_own="1 page")
 WHISPER_FILES = tuple(f"openvino_{part}.{suffix}" for part in ("encoder_model", "decoder_model", "tokenizer",
                                                                 "detokenizer") for suffix in ("xml", "bin"))
 
@@ -73,7 +77,49 @@ def size(folder, kind):
     return sum((folder/graph/"1"/"model.bin").stat().st_size for graph in MODELS[kind][3]) / 1e9
 
 
+def whole_pipeline(folder, target, kind):
+    """A whole OCR pipeline; one request is one page (render) or one picture (ocr)."""
+    if kind == "ocr_std":  # runs under the official environment, in a process of its own
+        import std_ocr
+        home = folder.parent.parent/"official"
+        worker = std_ocr.Worker(std_ocr.Pool.python(home), home/"paddlex", target, folder)
+
+        def official(request):
+            answer = worker.ask(request)
+            if "error" in answer:
+                raise ValueError(answer["error"])
+            return answer
+        return official
+
+    import cv2
+    import numpy as np
+    import openvino as ov
+
+    import ocr
+    from campus import Trace
+    core = ov.Core()
+    models = {key: core.compile_model(str(folder/key/"1"/"model.xml"), target) for key in ("det", "rec")}
+    charset = folder/"inference.yml"
+    if not charset.is_file():
+        charset = folder.parent/"inference.yml"
+    config = dict(charset=str(charset), local={key: (lambda model: lambda x: model([x])[0])(model)
+                                               for key, model in models.items()})
+
+    def own(request):
+        import tempfile
+        with tempfile.NamedTemporaryFile(suffix=".png") as sent:
+            if "png" in request:
+                sent.write(base64.b64decode(request["png"]))
+                sent.flush()
+            trace = Trace()
+            text = ocr.recognize(Path(request.get("image", sent.name)), config, trace, full=True)
+        return dict(text=text, spent={key: [trace.counts.get(key, 0), trace.get(key, 0)] for key in models})
+    return own
+
+
 def load(folder, target, kind):
+    if kind in PIPES:
+        return whole_pipeline(Path(folder), target, kind)
     import numpy as np
     import openvino as ov
     from tokenizers import Tokenizer
@@ -146,6 +192,8 @@ def valid(kind, args):
 
     if not isinstance(args, list):
         return False
+    if kind in PIPES:
+        return len(args) == 1 and isinstance(args[0], dict) and args[0].get("op") in ("ocr", "render")
     if kind == "whisper":
         return len(args) == 1 and isinstance(args[0], str)
     if kind == "vl_embedding":
@@ -159,6 +207,8 @@ def valid(kind, args):
 def sample(kind, data=None):
     """Arguments and a check of the reply for one request made from a test input file."""
     value = (data or testdata.load(kind))["value"]
+    if kind in PIPES:
+        return (dict(op="ocr", png=base64.b64encode(value).decode()),), lambda r: isinstance(r.get("text"), str)
     if kind in STD:
         return (value,), lambda r: r.ndim >= 2 and r.size > 0
     if kind == "whisper":

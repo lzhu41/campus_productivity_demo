@@ -55,6 +55,7 @@ td:last-child,td:nth-last-child(2){text-align:right}td,th{border-color:var(--lin
 .lamp{position:absolute;top:5px;right:5px;width:9px;height:9px;border-radius:50%;background:#a3adba}
 .lamp[data-lamp=green]{background:#16a34a;box-shadow:0 0 7px 2px #16a34a99}.lamp[data-lamp=yellow]{background:#eab308;box-shadow:0 0 7px 2px #eab30899}.lamp[data-lamp=red]{background:#dc2626;box-shadow:0 0 7px 2px #dc262699}
 .legend{display:inline-flex;flex-wrap:wrap;gap:4px 12px;margin-left:auto;font-size:12px;color:var(--muted)}.legend span{display:inline-flex;align-items:center;gap:5px}.legend .lamp{position:static}
+#optNotes{font-size:13px}#optNotes table{width:100%;border-collapse:collapse;margin-top:6px}#optNotes th,#optNotes td{border:1px solid var(--line);padding:4px 8px;text-align:left;vertical-align:top}#optNotes td:nth-child(-n+2){white-space:nowrap}
 #errorBox{color:var(--alert);font-size:13px}#errorBox ul{margin:6px 0;padding-left:18px;overflow-wrap:anywhere}
 .chain svg{position:absolute;left:100%;top:calc(50% - 6px);width:20px;height:12px;color:var(--muted)}
 .chain .done,.chain .reuse{border-color:var(--accent);background:var(--tint)}
@@ -268,6 +269,16 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <details id="errorBox" hidden><summary></summary><ul id="errorList"></ul><button type="button" id="errorClear">清除记录</button></details>
 <div><h2>离线建库 / Offline <small id="offProgress"></small></h2><div class="chain" id="offline"></div></div>
 <div><h2>在线问答 / Online <small id="onProgress"></small></h2><div class="chain" id="online"></div></div>
+<details id="optNotes"><summary>优化点说明 / Optimizations：各环节在官方做法之外做了什么</summary>
+<table><thead><tr><th>环节</th><th>OCR 实现</th><th>做法</th><th>影响</th></tr></thead><tbody>
+<tr><td>文字识别</td><td>官方（整条、拆分）</td><td>在识别模型末尾加 TopK(1)：每个时间步只输出概率最高的字（官方解码只用这一个），不再输出约 1.8 万字的整张表。</td><td>识别结果不变。拆分部署、P1 CPU、9 页：78 s → 13 s。</td></tr>
+<tr><td>模型精度</td><td>官方</td><td>权重用 FP32；核显指定 f32 推理。这是还原官方精度，不是加速。</td><td>核显默认 FP16 时扭曲矫正明显退化（相似度 93.7%，f32 为 99.86%）。</td></tr>
+<tr><td>推理引擎</td><td>官方</td><td>推理由 Paddle 换成 OpenVINO，渲染、前后处理和步骤顺序仍是官方代码。</td><td>P1 CPU、9 页，与原生 PaddleOCR 文字相似度平均 99.8%。</td></tr>
+<tr><td>OCR 全程</td><td>本项目</td><td>pdftoppm 渲染；检测固定 736×960、识别固定 48×320；长行在空白处切段；逐行识别；pdfimages 取插图；模型用 FP16。</td><td>结果与官方流水线不完全相同。</td></tr>
+<tr><td>分块</td><td>两种</td><td>短段落合并可选，默认不合并。</td><td>合并后块数变少，向量化和检索的量随之变化。</td></tr>
+<tr><td>文本向量</td><td>两种</td><td>每批 8 块一起请求；精度（FP16 / INT8）在 02 选模型时决定。</td><td>影响建库耗时。</td></tr>
+<tr><td>建库执行</td><td>两种</td><td>并行执行、沿用缓存可选，默认串行、不沿用缓存；预热不计入吞吐。</td><td>比较性能时保持默认。</td></tr>
+</tbody></table></details>
 </section>
 <section id="library">
 <div class="toolbar"><h2><i>03</i>建库与检索 / Build &amp; search <small>目录建库 · 文搜文、文搜图、图搜图</small></h2><span id="libState" role="status"></span><button id="libReload" type="button">刷新目录 / Rescan</button></div>
@@ -276,8 +287,9 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <div class="lib-grid">
 <div><h3>建库 / Build</h3>
 <label>流水线 <select id="libPipeline"><option value="text">文本型 · OCR + 文本向量 + 重排</option><option value="light" selected>轻量多模态 · 文本向量 + SigLIP2 图像向量</option></select></label>
+<label title="整条：整条 OCR 流水线起一个服务；拆分：每个模型单独起服务">OCR 部署 <select id="libDeploy"><option value="split" selected>拆分成多个模型服务</option><option value="whole">整条流水线一个服务</option></select></label>
 <label title="官方：PaddleOCR 通用 OCR 流水线的渲染、前后处理和步骤；本项目：此前自行实现的 OCR">OCR 实现 <select id="libImpl"><option value="official" selected>官方 PaddleOCR 流水线</option><option value="own">本项目实现</option></select></label>
-<label id="libStdBox">官方模型设备 <select id="libStd"></select></label>
+<label id="libStdBox">OCR 设备 <select id="libStd"></select></label>
 <small id="libImplNote"></small>
 <label title="用于比较两种读法：直接读 PDF 文字层，或把每页渲染成图做 OCR">PDF 处理 <select id="libPdf"><option value="ocr" selected>全部页面做 OCR（pdftoppm 渲染 + PP-OCRv5）</option><option value="text">读文字层（pdftotext），扫描页和插图做 OCR</option></select></label>
 <small id="libPdfNote"></small>
@@ -341,7 +353,7 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 <div id="summary" aria-live="polite"></div>
 <div id="rows"></div><h2>请求耗时 / Stage details</h2>
 <small>实测数量 ÷ 阶段秒数；输出 token 取自服务。↳ 子指标已包含在上级。— 不适用，N/A 未提供。GB = 10⁹ 字节。</small>
-<div class="scroll"><table><thead><tr><th>阶段 / Stage</th><th>模型或算法 · 精度<br>参数量 · 权重 GB</th><th>引擎 / Device</th><th>客户端 / Client ms</th><th>原生内部 / Internal ms</th><th>吞吐 / Rate</th></tr></thead><tbody></tbody></table></div></section>
+<div class="scroll"><table><thead><tr><th>阶段 / Stage</th><th>模型或算法 · 精度<br>参数量 · 权重 GB</th><th>引擎 / Device</th><th>客户端 / Client ms</th><th>原生内部 / Internal ms</th><th>吞吐 / Rate</th></tr></thead><tbody id="stageRows"></tbody></table></div></section>
 <section id="results" style="grid-column:1/-1"><h2>测试汇总 / Results</h2>
 <div class="toolbar"><label>模型 <select id="resultModel"><option value="">全部 / All</option></select></label> <button id="resultReload" type="button">刷新 / Reload</button> <a href="/results.csv" download>下载 CSV</a> <small id="resultNote"></small></div>
 <small>单模型快测、延迟、吞吐的结果保存在本平台，重启和换浏览器后仍在；所有访问者共用。点击某一行查看详情。页面显示最近 200 条，CSV 含全部。</small>

@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 
 import extra_models
 import ovms_extra
+import std_ocr
 import vllm_pooling
 from ingest import InputError
 from site_info import SITE
@@ -139,6 +140,8 @@ class Catalog:
                 self.discover_ocr(extra.resolve()/f"ppocrv5_{size}_int8", f"ppocrv5-{size}-int8",
                                   f"PP-OCRv5 {size}", "INT8")
             self.discover_extra(extra.resolve())
+        if args.weights and args.mode != "demo":
+            self.discover_pipelines(args.weights.resolve(), extra.resolve() if extra else None)
         if args.weights and args.mode != "demo" and "B70" in self.remote.get("rerank", ()):
             for kind in vllm_pooling.KINDS:
                 if not vllm_pooling.present(args.weights, kind):
@@ -182,6 +185,32 @@ class Catalog:
                      "missing": "未部署 / Endpoint unavailable"}[state]
             if title not in self.inventory or state == "ready" or self.inventory[title].startswith("未部署"):
                 self.inventory[title] = label
+
+    def discover_pipelines(self, weights, extra):
+        """Each whole OCR pipeline as one process service, on every device of the machine."""
+        try:
+            runtime, targets = version("openvino"), hardware()
+        except (ImportError, PackageNotFoundError):
+            return
+        complete = lambda folders: all((f/"1"/"model.bin").is_file() for f in folders)
+        official = extra and extra/"official_ocr"
+        for device, target in targets.items():
+            own = weights/"uhd" if device != "CPU" and complete([weights/"uhd"/"det", weights/"uhd"/"rec"]) else weights
+            found = []
+            if official and std_ocr.Pool.python(weights.parent/"official").is_file() \
+                    and complete([official/name for name, _ in std_ocr.MODELS.values()]):
+                found.append(("ocr_std", official, "官方 PaddleOCR 整条流水线", "FP32", "PaddleX 3.8.0 + "))
+            if complete([own/"det", own/"rec"]) and (weights/"inference.yml").is_file():
+                found.append(("ocr_own", own, "本项目 OCR 整条流水线", "FP16", ""))
+            for kind, folder, name, precision, frame in found:
+                ident = f"{kind}:{device}"
+                self.native[ident] = (folder, target, kind)
+                weight = sum(p.stat().st_size for p in folder.glob("*/1/model.bin") if kind == "ocr_std"
+                             or p.parents[1].name in ("det", "rec"))
+                profile = [name, precision, "N/A", round(weight/1e9, 3), frame+"OpenVINO Runtime "+runtime,
+                           device_label(device)]
+                self.extra[ident] = dict(key=kind, device=device, profile=profile)
+                self.inventory[f"{name} · {precision}"] = "可启动 / On demand"
 
     def discover_extra(self, root):
         try:

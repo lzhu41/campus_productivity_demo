@@ -186,7 +186,11 @@ class Services:
             choice = ident
             info = self.pool.state(ident)
             if info.get("pid"):
-                result["memory"] = process_memory([info["pid"]])
+                try:  # the official pipeline runs in a child of the service process
+                    children = Path(f"/proc/{info['pid']}/task/{info['pid']}/children").read_text().split()
+                except OSError:
+                    children = []
+                result["memory"] = process_memory([info["pid"], *map(int, children)])
             for key in ("url", "start_ms", "load_ms", "error"):
                 result[key] = info.get(key)
             if info["state"] != "online" or (state != "fault" and instance != info["instance"]):

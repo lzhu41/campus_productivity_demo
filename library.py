@@ -46,6 +46,7 @@ PIPELINES = {
 PDF_MODES = ("text", "ocr")
 # "official" is PaddleOCR's own pipeline (std_ocr.py); "own" is this demo's OCR with its PDF handling
 IMPLS = ("official", "own")
+DEPLOYS = ("whole", "split")  # the OCR pipeline as one service, or each model as its own
 CHUNK_MODES = ("paragraph", "merge")
 CHUNK_SIZE, CHUNK_OVERLAP = 400, 40  # characters
 # bge-large-zh takes 512 tokens and a Chinese character is about one
@@ -214,6 +215,8 @@ def read_text(image, work, config, trace=None):
         image = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
     path = work / "ocr.png"
     cv2.imwrite(str(path), image)
+    if config.get("service"):  # this demo's OCR as one service
+        return official(config["service"], trace, op="ocr", image=str(path))["text"]
     return recognize(path, config, trace, full=True)
 
 
@@ -417,7 +420,7 @@ class Library:
     async def build(self, files, skipped, dirs, signature, api, image_kind, progress, cancel, healthy,
                     reuse=False, models=None, runs=None, workers=None, config=None, pipeline="light",
                     measure=None, pdf="text", chunking="paragraph",
-                    size=CHUNK_SIZE, overlap=CHUNK_OVERLAP, impl="own"):
+                    size=CHUNK_SIZE, overlap=CHUNK_OVERLAP, impl="own", deploy="split"):
         """signature names the models; a change redoes every file. progress is a shared dict.
 
         Without workers the files go through the chain one at a time. With workers =
@@ -594,6 +597,7 @@ class Library:
                     # the way PDFs were read is part of what a cached file is
                     key = [info.st_size, info.st_mtime_ns, *(["ocr"] if pdf == "ocr" else []),
                            *(["official"] if impl == "official" else []),
+                           *(["whole"] if deploy == "whole" else []),
                            *(["merge"] if chunking == "merge" else []),
                            *([size, overlap] if (size, overlap) != (CHUNK_SIZE, CHUNK_OVERLAP) else [])]
                     entry = self.cached(ident, key, signature) if reuse else None
@@ -636,7 +640,7 @@ class Library:
                     raise broken[0]
                 status = "done" if progress["done"] == len(files) else "stopped"
             done = dict(sorted(done.items(), key=lambda item: item[1]))
-            manifest = dict(name=self.name, pipeline=pipeline, impl=impl, pdf=pdf, chunking=chunking, size=size, overlap=overlap,
+            manifest = dict(name=self.name, pipeline=pipeline, impl=impl, deploy=deploy, pdf=pdf, chunking=chunking, size=size, overlap=overlap,
                             dirs=dirs, signature=signature, files=done,
                             total=len(files),
                             chunks=progress["chunks"], images=progress["images"], failed=failed[:200],
@@ -659,7 +663,7 @@ class Library:
                               skipped=len(skipped), reused=progress["reused"], chunks=progress["chunks"],
                               images=progress["images"], seconds=round(time.monotonic()-started, 3),
                               errors=list(progress.get("error_log", [])), kinds=progress["kinds"],
-                              pipeline=pipeline, impl=impl, pdf=pdf, chunking=chunking, size=size, overlap=overlap, mode="parallel" if workers else "serial",
+                              pipeline=pipeline, impl=impl, deploy=deploy, pdf=pdf, chunking=chunking, size=size, overlap=overlap, mode="parallel" if workers else "serial",
                               workers=workers, config=config,
                               models={k: v for k, v in (models or {}).items() if k != "doc_model"},
                               stages=table())
@@ -841,10 +845,11 @@ def save_preset(path, name, config, rename=None):
     if config is not None:
         route = config.get("route") if isinstance(config, dict) else None
         workers = config.get("workers") if isinstance(config, dict) else None
-        if (not isinstance(route, dict) or set(config)-{"pdf", "chunking", "size", "overlap", "impl", "std"} != {"route", "image", "workers", "pipeline"}
+        if (not isinstance(route, dict) or set(config)-{"pdf", "chunking", "size", "overlap", "impl", "std", "deploy"} != {"route", "image", "workers", "pipeline"}
                 or config.get("pdf", "text") not in PDF_MODES
                 or config.get("impl", "own") not in IMPLS
                 or config.get("std", "CPU") not in ("CPU", "UHD770", "B70")
+                or config.get("deploy", "split") not in DEPLOYS
                 or config.get("chunking", "paragraph") not in CHUNK_MODES
                 or not valid_cut(config.get("size", CHUNK_SIZE), config.get("overlap", CHUNK_OVERLAP))
                 or config["pipeline"] not in PIPELINES or len(route) > 20

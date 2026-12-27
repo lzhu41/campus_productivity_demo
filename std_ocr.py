@@ -58,7 +58,12 @@ def table(pairs):
     return scores
 
 
-def serve():
+def serve(local=None):
+    """local=(device, folder of the converted models) runs the models in this process: the whole
+    pipeline as one service. Otherwise every model call goes to its own service."""
+    import base64
+    import tempfile
+
     import httpx
     import numpy as np
     from paddlex.inference.common.batch_sampler import ImageBatchSampler
@@ -81,8 +86,25 @@ def serve():
             return [table(out) if kind == "std_rec" else np.array(out)]
         return model
 
-    for kind, holder in predictors(ocr).items():
-        holder.runner = runner(kind)
+    def inside(kind, compiled):
+        def model(x):
+            start = time.perf_counter()
+            out = np.array(compiled(np.ascontiguousarray(x[0], dtype="float32"))[0])
+            calls = spent.setdefault(STAGE[kind], [0, 0.0])
+            calls[0] += 1
+            calls[1] += (time.perf_counter()-start)*1000
+            return [table(out) if kind == "std_rec" else out]
+        return model
+
+    if local:
+        import openvino as ov
+        core, (device, folder) = ov.Core(), local
+        for kind, holder in predictors(ocr).items():  # a model the device cannot take ends the start
+            holder.runner = inside(kind, core.compile_model(
+                str(Path(folder)/MODELS[kind][0]/"1"/"model.xml"), device, {"INFERENCE_PRECISION_HINT": "f32"}))
+    else:
+        for kind, holder in predictors(ocr).items():
+            holder.runner = runner(kind)
     print(json.dumps(dict(ready=True)), file=reply, flush=True)
     reader = ImageBatchSampler().pdf_reader  # the pipeline's own, with its scale and limits
     document, opened = None, None
@@ -104,8 +126,12 @@ def serve():
                 answer = {}
             else:
                 urls.clear()
-                urls.update(request["urls"])
-                result = next(iter(ocr.predict(request["image"])))
+                urls.update(request.get("urls", {}))
+                with tempfile.NamedTemporaryFile(suffix=".png") as sent:
+                    if "png" in request:
+                        sent.write(base64.b64decode(request["png"]))
+                        sent.flush()
+                    result = next(iter(ocr.predict(request.get("image", sent.name))))
                 answer = dict(text="\n".join(result["rec_texts"]))
         except Exception as exc:  # the caller reports it against the page
             answer = dict(error=f"{type(exc).__name__}: {exc}"[:300])
@@ -113,10 +139,10 @@ def serve():
 
 
 class Worker:
-    def __init__(self, python, cache):
+    def __init__(self, python, cache, *local):
         env = dict(os.environ, PADDLE_PDX_CACHE_HOME=str(cache), PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK="True")
         with (Path(python).parents[2]/"worker.log").open("w") as log:
-            self.process = subprocess.Popen([str(python), str(Path(__file__).resolve())], env=env, text=True,
+            self.process = subprocess.Popen([str(python), str(Path(__file__).resolve()), *map(str, local)], env=env, text=True,
                                             encoding="utf-8", stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                             stderr=log)
         self.reply()
@@ -172,4 +198,4 @@ class Pool:
 
 
 if __name__ == "__main__":
-    serve()
+    serve(tuple(sys.argv[1:3]) or None)
