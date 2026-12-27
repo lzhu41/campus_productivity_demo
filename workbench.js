@@ -184,7 +184,7 @@ function panel(){
   if(current.kind==='probe'&&current.options.role===k){
    resultCards($('#nodeResult'),current,row);return;
   }
-  $('#nodeResult').textContent=`只读 / Read only · ${states[current.status]}\n${n?states[n.state]+(n.ms==null?'':` · ${n.ms} ms`):current.reused||current.kind==='probe'?'未执行':current.phase}`;
+  $('#nodeResult').textContent=`只读 / Read only · ${states[current.status]}\n${n?states[n.state]+(n.ms==null?'':` · ${num(n.ms)} ms`):current.reused||current.kind==='probe'?'未执行':current.phase}`;
   if(ocrRoles.includes(k)&&n?.state==='failed')$('#nodeResult').textContent+='\n'+(row.error||current.problem||'');
  }else nodeGates();
 }
@@ -1041,7 +1041,7 @@ function flow(list,nodes={},reuse=false){
  lamps();
  if(focused)root.querySelector(`[data-stage="${focused}"]`)?.focus({preventScroll:true});
  $(net?'#onProgress':'#offProgress').textContent=reuse?'复用索引 / Reused':!net&&probe?`${labels[probe]} · 单模型测试`:(!net&&!current&&buildState.pdf!==undefined?'':`${done} 完成 · ${skip} 跳过 / ${steps.length}`)+
-  (net&&nodes.ttft?.ms!=null?` · TTFT ${nodes.ttft.ms} ms`:'');
+  (net&&nodes.ttft?.ms!=null?` · TTFT ${num(nodes.ttft.ms)} ms`:'');
 }
 function details(list,row){
  trace=row;
@@ -1049,10 +1049,11 @@ function details(list,row){
  $('#stageRows').replaceChildren(...list.map(k=>{
   const n=k==='ocr'?ocrNode(row?.nodes||{}):row?.nodes[k],[model,precision,params,size,engine,hw]=profile[k];
   const tr=el('tr','',n?.state);
-  const rate=n?.rate==null?'N/A':`${n.rate} ${n.unit}/s\n${n.count} / ${n.ms/1000} s`;
+  // counted things stay whole numbers; measured ones (audio seconds) follow the display rule
+  const rate=n?.rate==null?'N/A':`${num(n.rate)} ${n.unit}/s\n${Number.isInteger(n.count)?count(n.count):val(n.count)} / ${num(n.ms)} ms`;
   const backend=k==='ocr'?'OpenCV 预处理 · CPU\n推理见检测与识别':`${engine}\n${hw}`;
   for(const x of [labels[k],`${model} · ${precision}\n${params} · ${val(size)} GB`,backend,val(n?.ms),val(row?.internal_ms?.[k]),
-   rate+(n?.usage?.prompt_tokens!=null?`\n输入 ${n.usage.prompt_tokens} tokens`:'')])tr.append(el('td',x));
+   rate+(n?.usage?.prompt_tokens!=null?`\n输入 ${count(n.usage.prompt_tokens)} tokens`:'')])tr.append(el('td',x));
   return tr;
  }));
 }

@@ -242,10 +242,12 @@ section.collapsed>:not(.foldHead){display:none!important}
 .issue.idle,.ocrState[data-state=stopped],.lib-off,#services .svcRow .svcPick[data-state=stopped]{color:var(--idle)}
 .lib-off:before,.ocrState[data-state=stopped]:before,#services .svcRow .svcPick[data-state=stopped]::before{content:"";display:inline-block;box-sizing:border-box;width:9px;height:9px;margin-right:5px;border:2px solid var(--idle);border-radius:50%;background:none}
 .lamp[data-lamp=grey]{box-sizing:border-box;background:none;border:2px solid var(--idle)}
-.lamp[data-lamp=loading],.ocrState[data-state=loading]:before,.lib-loading:before,#services .svcRow .svcPick[data-state=loading]::before{box-sizing:border-box;border:2px solid var(--idle);border-radius:50%;background:linear-gradient(90deg,var(--idle) 50%,transparent 50%);box-shadow:none;animation:loading 1.2s linear infinite}
+.lamp[data-lamp=loading],.ocrState[data-state=loading]:before,.lib-loading:before,#services .svcRow .svcPick[data-state=loading]::before{box-sizing:border-box;border:2px solid var(--idle);border-radius:50%;background:linear-gradient(90deg,var(--idle) 50%,transparent 50%);animation:loading 1.2s linear infinite}
 .ocrState[data-state=loading]:before,.lib-loading:before,#services .svcRow .svcPick[data-state=loading]::before{content:"";display:inline-block;width:10px;height:10px;margin-right:5px;vertical-align:-1px}
 .ocrState[data-state=loading],.lib-loading,#services .svcRow .svcPick[data-state=loading]{color:var(--idle)}
 @keyframes loading{to{rotate:360deg}}
+/* The purple lamps glow like the green, yellow and red ones. */
+.lamp[data-lamp=grey],.lamp[data-lamp=loading],.lib-off:before,.lib-loading:before,.ocrState:is([data-state=stopped],[data-state=loading]):before,#services .svcRow .svcPick:is([data-state=stopped],[data-state=loading])::before{box-shadow:0 0 7px 2px color-mix(in srgb,var(--idle) 60%,transparent)}
 @media(prefers-reduced-motion:reduce){.lamp[data-lamp=loading],.ocrState[data-state=loading]:before,.lib-loading:before,#services .svcRow .svcPick[data-state=loading]::before{animation:none}}
 #onlineAnswer{display:flex;flex-direction:column;gap:4px;margin:8px 0}#onlineAnswer[hidden]{display:none}#onlineAnswerText{white-space:pre-wrap;overflow:auto;max-height:420px;border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--card)}#onlineAnswerText:empty{display:none}
 .chainResult details table{width:auto;margin:6px 0}.chainResult details td,.chainResult details th{padding:2px 14px 2px 0;text-align:left}.chainResult details td+td,.chainResult details th+th{text-align:right}.chainResult summary{cursor:pointer}
@@ -420,7 +422,7 @@ main section[id]>.foldHead{min-height:49px}
 <button id="export" disabled>下载 JSON</button>
 <div id="summary" aria-live="polite"></div>
 <div id="rows"></div><h2>请求耗时 / Stage details</h2>
-<small>实测数量 ÷ 阶段秒数；输出 token 取自服务。↳ 子指标已包含在上级。— 不适用，N/A 未提供。GB = 10⁹ 字节。</small>
+<small>实测数量 ÷ 阶段耗时；输出 token 取自服务。↳ 子指标已包含在上级。— 不适用，N/A 未提供。GB = 10⁹ 字节。</small>
 <div class="scroll"><table><thead><tr><th>阶段 / Stage</th><th>模型或算法 · 精度<br>参数量 · 权重 GB</th><th>引擎 / Device</th><th>客户端 / Client ms</th><th>原生内部 / Internal ms</th><th>吞吐 / Rate</th></tr></thead><tbody id="stageRows"></tbody></table></div></section>
 <section id="results" style="grid-column:1/-1"><h2><i>06</i>测试汇总 / Results</h2>
 <div class="toolbar"><label>模型 <select id="resultModel"><option value="">全部 / All</option></select></label> <button id="resultReload" type="button">刷新 / Reload</button> <a href="/results.csv" download>下载 CSV</a> <small id="resultNote"></small></div>
