@@ -67,6 +67,11 @@ td:last-child,td:nth-last-child(2){text-align:right}td,th{border-color:var(--lin
 #runPanel{background:var(--tint);padding:10px;border-radius:8px;white-space:pre-line}progress{width:100%;accent-color:var(--accent)}
 aside details{margin-top:10px;border-top:1px solid #476074;padding-top:8px;white-space:pre-line}
 #loadColsBox{display:block;font-size:13px;margin:6px 0}aside summary{color:#e6f2ff}aside h2{margin:0}#metricsExport{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:8px 0;font-size:13px}#metricsExport input{width:5em}#plots figure{margin:6px 0}#plots figcaption{display:flex;justify-content:space-between;align-items:baseline}
+/* Controls on the dark load panel take its colours, not the white ones of the page. */
+aside{color-scheme:dark}
+aside select,aside input:not([type=checkbox]),aside button{min-height:30px;padding:3px 10px;font-size:13px;color:#eef7fa;background:#17405a;border:1px solid #ffffff33;border-radius:8px}
+aside button{cursor:pointer}aside button:hover{background:#1f5274;border-color:#83baff}
+aside select option{background:#17405a;color:#eef7fa}
 #plots strong{font-size:19px}#plots canvas{height:68px;display:block;background:transparent;cursor:crosshair}
 #cursor{display:block;min-height:24px;font-size:12px;color:#fff}#band{display:block;height:21px;background:transparent}
 @media(max-width:1200px){.chain{grid-template-columns:repeat(4,minmax(0,1fr))}.task{grid-template-columns:1fr 1fr}.task .actions{grid-area:1/2;justify-self:end}}
