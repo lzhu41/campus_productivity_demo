@@ -526,7 +526,8 @@ class Handler(BaseHTTPRequestHandler):
     def fits(self, services, ident, settings):
         """Keep the large model and the small models within the B70's memory."""
         item = services.items[ident]
-        if item.device != "B70" or ident == bline.IDENT:  # the broker lets it start on an empty card only
+        # a local large model sits on the iGPU under the B70 name; B-Line starts on an empty card only
+        if item.device != "B70" or ident == bline.IDENT or ident == "B70/vLLM" and site_info.SITE["llm_local"]:
             return
         running = asyncio.run(services.observe(tuple(services.items)))
         if running[ident][0] in ("online", "loading"):
