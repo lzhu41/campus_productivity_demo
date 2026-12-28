@@ -75,6 +75,12 @@ const ready=(k,id)=>{
  return option?.model?fresh&&endpointFor(k,id)?.state==='online':option?.state==='ready';
 };
 const route=()=>({...draftRoute});
+// A multimodal library is searched with the multimodal models, not with the route's two.
+const vlStage={query_embedding:'vllm_vl_embedding',rerank:'vllm_vl_rerank'};
+const vlIndex=id=>info.index_pipelines?.[id]==='multimodal';
+const multimodalNow=()=>current?['ask','bench'].includes(current.kind)&&!!current.profile?.query_embedding?.[0]?.startsWith('Qwen3-VL'):vlIndex($('#index').value);
+// The service that stands in for a stage; undefined where the route decides, null where the machine has none.
+const vlService=k=>vlStage[k]&&multimodalNow()?services.find(s=>s.roles.includes(vlStage[k]))||null:undefined;
 const peripheral=['det','rec','doc','asr','query_embedding','rerank'];
 const isModel=k=>Object.values(info.options[k]||{}).some(v=>v.model);
 // Speech uses the INT8 service on whichever device is picked, where the platform has it.
@@ -98,6 +104,10 @@ function visibleProfile(){
  if(current)return current.profile;
  const profile={...info.profile};
  for(const [key,id] of Object.entries(route()))profile[key]=info.options[key][id]?.profile||[...info.profile[key].slice(0,4),'未就绪 / Offline','N/A'];
+ for(const key of Object.keys(vlStage)){
+  const s=vlService(key);
+  if(s!==undefined)profile[key]=s?[s.model,s.precision,'N/A','N/A',s.framework,s.device]:[...profile[key].slice(0,4),'未就绪 / Offline','N/A'];
+ }
  profile.ttft=profile.answer;
  return profile;
 }
@@ -251,8 +261,8 @@ function setupEditor(){
 function indexes(items,preferred){
  const s=$('#index'),previous=s.value;
  const profile=info.options.query_embedding?.[draftRoute.query_embedding]?.profile||info.profile.query_embedding;
- const matches=Object.entries(items).filter(([id])=>JSON.stringify(info.index_models?.[id])===JSON.stringify(profile.slice(0,2)));
- s.replaceChildren(new Option(matches.length?'选择资料库 / Select library':'没有可用的资料库 / No match',''),...matches.map(([id,name])=>new Option(name,id)));
+ const matches=Object.entries(items).filter(([id])=>vlIndex(id)||JSON.stringify(info.index_models?.[id])===JSON.stringify(profile.slice(0,2)));
+ s.replaceChildren(new Option(matches.length?'选择资料库 / Select library':'没有可用的资料库 / No match',''),...matches.map(([id,name])=>new Option(vlIndex(id)?`${name}（多模态）`:name,id)));
  s.value=matches.some(([id])=>id===preferred)?preferred:previous;
  if(s.selectedIndex<0)s.selectedIndex=0;
  $('#noIndex').hidden=!!matches.length;
@@ -723,7 +733,8 @@ function syncSteps(){
   const required=side==='offline'?['doc']:['query_embedding','rerank',...llm];
   if(plan.modality==='ocr')required.push(...ocrRoles);
   if(plan.modality==='audio')required.push('asr');
-  const missing=required.filter(k=>!ready(k,plan.route[k])||
+  const standIn=k=>side==='online'&&vlStage[k]&&vlIndex(plan.index);
+  const missing=required.filter(k=>standIn(k)?services.find(s=>s.roles.includes(vlStage[k]))?.state!=='online':!ready(k,plan.route[k])||
    (ocrRoles.includes(k)||k==='asr')&&!isModel(k));
   const blocked=missing.length?'未就绪，请在模型编排中启动或更换节点 / Not ready · '+missing.map(k=>labels[k]).join(' · '):
    side==='online'&&!plan.index?'请选择资料库 / Select a library':'';
@@ -828,6 +839,12 @@ function stageMeta(k,profile,nodes,reuse,probe){
    if(precision!=='—')meta.append(el('span',precision));
    meta.append(el('span',runtime),el('b',device));
   }
+  const stand=vlService(key);  // the library's own model: the route's choice does not apply
+  if(stand!==undefined){
+   if(stand)meta.append(specLine({spec:stand.id}));
+   if(!current&&stand?.state!=='online')meta.append(el('span','未启动 / Not ready','issue idle'));
+   continue;
+  }
   if(isModel(key)){
    const id=(current?.route||draftRoute)[key];
    const badge=el('span',`${k==='ocr'?key+' · ':''}${id}`,'binding');
@@ -854,7 +871,8 @@ function lampState(node){
  else if(k.startsWith('std_')){used=[buildState.std[k]];stage='ocr'}
  else{
   const chosen=current?.route||draftRoute;
-  used=(k==='ocr'?ocrRoles:[k]).filter(key=>info.options[key]?.[chosen[key]]?.model).map(key=>endpointFor(key,chosen[key]));
+  const stand=side==='online'?vlService(k):undefined;
+  used=stand!==undefined?[stand]:(k==='ocr'?ocrRoles:[k]).filter(key=>info.options[key]?.[chosen[key]]?.model).map(key=>endpointFor(key,chosen[key]));
  }
  const build=side==='offline';
  if(used.some(s=>s?.state==='fault')||build&&buildState.errors.includes(stage)||node.classList.contains('failed'))return 'red';
@@ -1034,6 +1052,12 @@ function flow(list,nodes={},reuse=false){
   if(k==='ocr'&&!net&&!current&&buildState.pdf!==undefined){
    node.lastChild.textContent='✎ 在 01 选择';node.removeAttribute('aria-haspopup');
    node.onclick=()=>{unfold($('#ocrConfig'));$('#ocrConfig').scrollIntoView({block:'center'});$('#ocrRows select')?.focus({preventScroll:true})};
+   node.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();node.onclick()}};
+  }
+  // A multimodal library brings its own query embedding and reranker.
+  if(net&&!current&&vlService(k)!==undefined){
+   node.lastChild.textContent='随资料库决定';node.removeAttribute('aria-haspopup');
+   node.onclick=()=>{$('#index').scrollIntoView({block:'center'});$('#index').focus({preventScroll:true})};
    node.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();node.onclick()}};
   }
   return node;
@@ -1344,7 +1368,7 @@ async function watch(id,source,newRun=false,keepDraft=newRun){
    if(data.job.status==='running')await new Promise(resolve=>setTimeout(resolve,350));
   }while(data.job.status==='running');
   const session=await post('session');
-  jobs=session.jobs;info.index_models=session.index_models;info.indexes=session.indexes;
+  jobs=session.jobs;info.index_models=session.index_models;info.indexes=session.indexes;info.index_pipelines=session.index_pipelines;
   const built=newRun&&data.job.kind==='build'&&data.job.status==='done';
   if(newRun&&data.job.kind==='ask'&&data.job.status==='done'){
    chat={id,index:data.job.options.index};
@@ -1682,7 +1706,7 @@ async function init(){
  $('#onlineMode').onchange=()=>{
   $('#audioOptions').hidden=$('#onlineMode').value==='text';$('#q').hidden=!$('#audioOptions').hidden;syncSteps();
  };
- for(const id of ['index','wav'])$('#'+id).onchange=()=>{if(id==='index'&&chat&&chat.index!==$('#index').value)newChat();syncSteps()};
+ for(const id of ['index','wav'])$('#'+id).onchange=()=>{if(id==='index'){if(chat&&chat.index!==$('#index').value)newChat();if(!current)flow(online)}syncSteps()};
  $('#newChat').onclick=newChat;
  $('#ttsMake').onclick=speak;
  $('#ttsText').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();speak()}};

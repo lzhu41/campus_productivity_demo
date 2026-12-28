@@ -451,6 +451,7 @@ class Workspace:
         self.used = time.monotonic()
         self.indexes = {}
         self.index_specs = {}
+        self.index_pipelines = {}  # of the dataset libraries among the indexes
         self.prepared = {}
         self.warm_times = deque()
         self.busy = False

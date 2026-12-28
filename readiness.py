@@ -270,6 +270,11 @@ class Services:
                 self.bind_ovms(api, key, ident)
             elif ident in ids and key in vllm_pooling.KINDS:
                 api.native[key] = vllm_pooling.Client(api.client, key)
+                if key == vllm_pooling.VL_EMBED:  # also the query embedding of the online chain
+                    api.native["query"], api.model = api.native[key], vllm_pooling.MODELS[key][0]
+                    api.config = dict(api.config, query=dict(api.config.get("query", {}), prefix=""))
+                elif key == vllm_pooling.VL_RERANK:
+                    api.native["rerank"] = api.native[key]
 
     def bind_ovms(self, api, key, ident):
         name, device = self.catalog.ovms[ident]
@@ -349,7 +354,9 @@ class Services:
                  before.get(self.items[id].port) == after.get(self.items[id].port))
                 else ("fault", None) for id, (state, inode) in zip(chosen, results)}
 
-    def plan(self, route, kind, mode):
+    def plan(self, route, kind, mode, fixed=None):
+        """fixed = {multimodal key: service} takes the places of query embedding and rerank."""
+        swap = dict(query_embedding=vllm_pooling.VL_EMBED, rerank=vllm_pooling.VL_RERANK) if fixed else {}
         if (kind not in ROUTE_KEYS or mode not in
                 (("text", "ocr", "sample") if kind == "build" else ("text", "audio"))):
             raise InputError("任务类型或输入模态无效 / Invalid task or modality")
@@ -360,6 +367,13 @@ class Services:
             keys += ["asr"]
         chosen, unsupported = [], []
         for key in keys:
+            if key in swap:
+                ident = fixed[swap[key]]
+                if ident in self.items:
+                    chosen.append(ident)
+                else:
+                    unsupported.append(key)
+                continue
             device = route[key]
             if not self.catalog.options[key][device]["model"]:
                 if key in ("det", "rec", "asr"):

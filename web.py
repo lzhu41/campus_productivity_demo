@@ -85,9 +85,23 @@ def check_index(session, kind, index, metadata):
         raise InputError("请选择和当前文本向量一致的资料库 / Select a matching library")
 
 
+def follow_library(catalog, session, kind, index, metadata):
+    """A question against a multimodal library is embedded and reranked by the multimodal
+    models, whatever the route says. Returns {key: service} of those; metadata follows."""
+    if kind == "build" or not isinstance(index, str) or session.index_pipelines.get(index) != "multimodal":
+        return {}
+    fixed = {key: "B70/vLLM/"+key.removeprefix("vllm_") for key in vllm_pooling.VL}
+    if any(ident not in catalog.extra for ident in fixed.values()):
+        raise InputError("这台机器没有多模态向量/重排模型 / Qwen3-VL models not prepared")
+    metadata["query_embedding"] = catalog.extra[fixed[vllm_pooling.VL_EMBED]]["profile"]
+    metadata["rerank"] = catalog.extra[fixed[vllm_pooling.VL_RERANK]]["profile"]
+    return fixed
+
+
 def session_view(desk, session):
     with desk.lock:
         return dict(indexes=session.indexes.copy(), index_models=session.index_specs.copy(),
+                    index_pipelines=session.index_pipelines.copy(),
                     jobs=[dict(id=j.id, kind=j.kind, status=j.status) for j in session.jobs
                           if j.status == "running"]+desk.remembered() if desk.history else
                     [dict(id=j.id, kind=j.kind, status=j.status) for j in session.jobs])
@@ -455,6 +469,7 @@ class Handler(BaseHTTPRequestHandler):
                             or saved["until"] <= time.monotonic() or saved["services"] is not srv.services):
                         raise InputError("准备已失效，请重新预览和预热 / Prepare again")
                     config, metadata = saved["config"], saved["metadata"]
+                    alone = saved["fixed"]
                     check_index(session, kind, data.get("index"), metadata)
                     instances = saved["instances"]
                     if not same_instances(asyncio.run(services.observe(tuple(instances))), instances):
@@ -782,7 +797,8 @@ class Handler(BaseHTTPRequestHandler):
                         impl=impl, std=std, deploy=deploy)
             models = {key: " · ".join([*metadata[key][:2], metadata[key][-1]]) for key in ids}
             # only a library whose text vectors the online chain can search is offered to it
-            models["doc_model"] = metadata["doc"][:2] if "doc" in ids else []
+            # the model whose vectors the text index holds; the online chain searches with it
+            models["doc_model"] = metadata["doc" if "doc" in ids else library.VL_EMBED][:2]
             runs = srv.libraries.parent/"library-runs.jsonl"
             samples, measure = getattr(srv, "samples", None), None
             if samples:
@@ -918,7 +934,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             services = srv.services
             config, metadata = services.catalog.select(route, data)
-            ids, unsupported = services.plan(route, kind, mode)
+            fixed = follow_library(services.catalog, session, kind, index, metadata)
+            ids, unsupported = services.plan(route, kind, mode, fixed)
             check_index(session, kind, index, metadata)
             observed = asyncio.run(services.observe(ids))
             items = [services.public(id, observed[id]) for id in ids]
@@ -945,7 +962,7 @@ class Handler(BaseHTTPRequestHandler):
             services.lease(ids)
 
             async def warm(api):
-                services.bind(api, route, ids)
+                services.bind(api, dict(route, **fixed), ids)
                 return await asyncio.wait_for(exercise(api, session.root, kind, mode, index), 150)
 
             try:
@@ -960,6 +977,7 @@ class Handler(BaseHTTPRequestHandler):
             public = dict(services=items, results=[], chain=chain, token=secrets.token_urlsafe(24), ttl=TTL)
             session.prepared[kind] = dict(token=public["token"], route=route, modality=mode, index=index,
                                           until=until, services=services, instances=instances, config=config,
+                                          fixed=fixed,
                                           metadata=metadata, public=public)
             return self.respond(200, **public, reused=False)
         finally:

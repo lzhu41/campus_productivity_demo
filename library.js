@@ -209,7 +209,7 @@ function modelView(){
  const used=(official()||whole()?['doc']:buildRoles).map(k=>[labels[k].replace('↳ ',''),endpointFor(k,draftRoute[k])]);
  if(whole())used.unshift(['OCR 服务',stdService(wholeRole(),$('#libStd').value)]);
  if(impl()==='vl'&&$('#libStd').value==='B70')used.unshift(['识别模型',stdService('vllm_ocrvl','B70')]);
- else if(official())used.unshift(...stdKinds.map(([kind,name])=>[name,stdService(kind,$('#libStd').value)]));
+ else if(official()&&!whole())used.unshift(...stdKinds.map(([kind,name])=>[name,stdService(kind,$('#libStd').value)]));
  const able=!services.length||!!(vlEmbed()&&vlRank()),  // unknown until the services are listed
       option=$('#libPipeline option[value="multimodal"]');
  multimodalLabel||=option.textContent;
@@ -548,7 +548,7 @@ function savePreset(){
 // The online chain offers each library as an index.
 async function syncIndexes(){
  const session=await post('session');
- info.indexes=session.indexes;info.index_models=session.index_models;indexes(info.indexes);
+ info.indexes=session.indexes;info.index_models=session.index_models;info.index_pipelines=session.index_pipelines;indexes(info.indexes);
 }
 async function reload(changed=false){
  data=await get('/library');job=data.job;

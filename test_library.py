@@ -196,6 +196,41 @@ class Build(Folders):
         found, _ = asyncio.run(library.multimodal_search(Multimodal(), target, None, "aGk=", "siglip", {"image"}))
         self.assertEqual([list(r["routes"]) for r in found], [["SigLIP2"]]*2)
 
+    def test_multimodal_library_brings_its_models_to_the_online_chain(self):
+        import types
+        import readiness
+        import services as chain
+        import vllm_pooling
+        import web
+        session = types.SimpleNamespace(index_pipelines={"m": "multimodal", "t": "text"})
+        catalog = types.SimpleNamespace(extra={
+            "B70/vLLM/vl_embedding": dict(profile=["E", "BF16"]),
+            "B70/vLLM/vl_rerank": dict(profile=["R", "BF16"])}, native={}, ovms={})
+        metadata = dict(query_embedding=["bge", "INT8"], rerank=["bge-r", "INT8"])
+        self.assertEqual(web.follow_library(catalog, session, "ask", "t", metadata), {})
+        self.assertEqual(web.follow_library(catalog, session, "build", None, metadata), {})
+        fixed = web.follow_library(catalog, session, "ask", "m", metadata)
+        self.assertEqual((metadata["query_embedding"], metadata["rerank"]), (["E", "BF16"], ["R", "BF16"]))
+        with self.assertRaises(InputError):
+            web.follow_library(types.SimpleNamespace(extra={}), session, "ask", "m", metadata)
+
+        services = readiness.Services.__new__(readiness.Services)
+        services.items = dict.fromkeys(fixed.values())
+        services.catalog = catalog
+        services.resolve = lambda key, choice: choice
+        catalog.options = {key: {"CPU": dict(model=True)} for key in readiness.ROUTE_KEYS["ask"]}
+        services.items.update({"CPU": None})
+        ids, unsupported = services.plan({key: "CPU" for key in readiness.ROUTE_KEYS["ask"]}, "ask", "text", fixed)
+        self.assertEqual((set(ids), unsupported), ({"CPU", *fixed.values()}, []))
+
+        catalog.args = types.SimpleNamespace(weights=None)
+        api = chain.External({"doc": {"model": "m"}, "query": {"model": "m", "prefix": "BGE: "}}, None)
+        services.bind(api, fixed, tuple(fixed.values()))
+        self.assertEqual(api.model, vllm_pooling.MODELS[vllm_pooling.VL_EMBED][0])
+        self.assertIs(api.native["query"], api.native[vllm_pooling.VL_EMBED])
+        self.assertIs(api.native["rerank"], api.native[vllm_pooling.VL_RERANK])
+        self.assertEqual(api.config["query"]["prefix"], "", "the BGE instruction is not for this model")
+
     def test_multimodal_models_take_text_and_pictures(self):
         import vllm_pooling
         sent = []
@@ -291,7 +326,7 @@ class Build(Folders):
         api = Api()
         api.model = "e"
         self.build(api)
-        session = SimpleNamespace(root=self.root/"session", indexes={"own": "kept"}, index_specs={})
+        session = SimpleNamespace(root=self.root/"session", indexes={"own": "kept"}, index_specs={}, index_pipelines={})
         session.root.mkdir()
         library.publish(self.root/"libraries", session)
         ident = next(i for i in session.indexes if i.startswith("lib-"))

@@ -1061,7 +1061,9 @@ def valid_workers(workers):
 
 
 def publish(base, session):
-    """Offer each library's text index to this browser session, next to its own indexes."""
+    """Offer each library's text index to this browser session, next to its own indexes.
+
+    The online chain searches it with the models of the library's pipeline."""
     wanted = {}
     for path in sorted(base.iterdir()) if base.is_dir() else []:
         try:
@@ -1075,10 +1077,12 @@ def publish(base, session):
         if ident not in session.indexes:
             shutil.copytree(path/"index", session.root/ident, dirs_exist_ok=True)
             session.index_specs[ident] = tuple(manifest["doc_model"])
+            session.index_pipelines[ident] = manifest.get("pipeline", "light")
             session.indexes[ident] = path.name
     for ident in [i for i in session.indexes if i.startswith("lib-") and i not in wanted]:
         session.indexes.pop(ident)
         session.index_specs.pop(ident, None)
+        session.index_pipelines.pop(ident, None)
         shutil.rmtree(session.root/ident, ignore_errors=True)
 
 

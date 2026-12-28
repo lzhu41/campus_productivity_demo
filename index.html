@@ -374,7 +374,7 @@ main section[id]>.foldHead{min-height:49px}
 </section>
 <section id="library">
 <div class="toolbar"><h2><i>03</i>建库与检索 / Build &amp; search <small>目录建库 · 文搜文、文搜图、图搜图</small></h2><span id="libState" role="status"></span><button id="libReload" type="button">刷新目录 / Rescan</button></div>
-<small>勾选测试机上的目录（可多选，含子目录）；自有数据请复制到 <code id="libRoot"></code>。系统按内容分流：TXT/MD 和 PDF 文字页直接分块；图片、PDF 扫描页和插图做 OCR；轻量多模态流水线还给图片做图像向量。多模态流水线把文字和图片放进同一个向量空间（Qwen3-VL-Embedding）：文字能搜到图片，以图搜图再加 SigLIP2 一路，结果由 Qwen3-VL-Reranker 重排；这种资料库暂不用于 04 在线问答。</small>
+<small>勾选测试机上的目录（可多选，含子目录）；自有数据请复制到 <code id="libRoot"></code>。系统按内容分流：TXT/MD 和 PDF 文字页直接分块；图片、PDF 扫描页和插图做 OCR；轻量多模态流水线还给图片做图像向量。多模态流水线把文字和图片放进同一个向量空间（Qwen3-VL-Embedding）：文字能搜到图片，以图搜图再加 SigLIP2 一路，结果由 Qwen3-VL-Reranker 重排；04 在线问答选这种资料库时，查询向量和重排也用这两个 Qwen3-VL 模型；大模型只拿到文字证据，不看图片。</small>
 <div id="libError" role="alert"></div>
 <div class="lib-grid">
 <div class="lib-form"><h3>建库 / Build</h3>
