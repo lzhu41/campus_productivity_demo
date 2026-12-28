@@ -138,6 +138,19 @@ def optimized(home, layout, folder, device):
                                                     vlm_batch_size=BATCH)))
 
 
+FIGURES = ("image", "chart")  # layout labels of the regions that are pictures rather than writing
+
+
+def figure_boxes(result):
+    """[[left, top, right, bottom]] of the pictures and charts the layout model found on a page,
+    or None when the result does not say (the caller then falls back to embedded bitmaps)."""
+    try:
+        blocks = result.json["res"]["parsing_res_list"]
+        return [[int(v) for v in block["block_bbox"]] for block in blocks if block["block_label"] in FIGURES]
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+
+
 def serve(home, layout, backend, *args):
     """The official pipeline with backend "ov" (args: model folder, device) or "url" (the vLLM
     server); or zhaohb's pipeline with backend "zhaohb" (args: model folder, device)."""
@@ -160,7 +173,8 @@ def serve(home, layout, backend, *args):
                     sent.flush()
                 result = parse(request.get("image", sent.name))
             markdown = result.markdown
-            answer = dict(text=markdown["markdown_texts"] if isinstance(markdown, dict) else str(markdown))
+            answer = dict(text=markdown["markdown_texts"] if isinstance(markdown, dict) else str(markdown),
+                          figures=figure_boxes(result))
         except Exception as exc:  # the caller reports it against the page
             answer = dict(error=f"{type(exc).__name__}: {exc}"[:300])
         print(json.dumps(dict(answer, spent=spent), ensure_ascii=False), file=reply, flush=True)

@@ -312,6 +312,16 @@ def command(unit, settings):
         return ["/model", "--served-model-name", unit.model, "--dtype", "float16", "--max-model-len", "8192",
                 "--max-num-batched-tokens", "16384", "--no-enable-prefix-caching", "--mm-processor-cache-gb", "0",
                 "--trust-request-mm-kwargs", "--gpu-memory-utilization", str(vllm_pooling.MODELS[unit.role][2])]
+    if unit.role in vllm_pooling.VL:  # text and pictures; bfloat16 as the models are published
+        args = ["/model", "--served-model-name", unit.model, "--runner", "pooling", "--dtype", "bfloat16",
+                "--trust-remote-code", "--max-model-len", "8192", "--kv-cache-memory-bytes", "2g",
+                "--gpu-memory-utilization", str(vllm_pooling.MODELS[unit.role][2])]
+        if unit.role == vllm_pooling.VL_EMBED:
+            return args + ["--convert", "embed"]
+        return args + ["--convert", "classify", "--hf-overrides",
+                       '{"architectures":["Qwen3VLForSequenceClassification"],'
+                       '"classifier_from_token":["no","yes"],"is_original_qwen3_reranker":true}',
+                       "--chat-template", vllm_pooling.TEMPLATE.read_text("utf-8")]
     if is_pooling(unit):
         return ["/model", "--served-model-name", unit.model, "--runner", "pooling", "--dtype", "float16",
                 "--enforce-eager", "--max-model-len", "512",
@@ -503,6 +513,8 @@ class Broker:
                 # oneCCL hands buffers between the card processes with pidfd_getfd, which Docker's
                 # seccomp profile only permits with this capability; the process stays unprivileged.
                 args += ["--cap-add=SYS_PTRACE", "-e", "CCL_ZE_IPC_EXCHANGE=pidfd"]
+        if unit.role in vllm_pooling.VL:  # oneCCL looks the card up by its PCI path
+            args += ["--mount", "type=bind,src=/dev/dri/by-path,dst=/dev/dri/by-path,readonly"]
         if is_vllm(unit) or is_pooling(unit):
             args += ["--shm-size", "2g", "-e", "HOME=/tmp", "-e", "HF_HUB_OFFLINE=1",
                      "-e", "VLLM_NO_USAGE_STATS=1", VLLM]

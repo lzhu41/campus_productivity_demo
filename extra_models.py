@@ -25,12 +25,12 @@ STD = {"std_doc_ori": (1, 3, 224, 224), "std_unwarp": (1, 3, 960, 736), "std_det
 # a whole OCR pipeline as one service: PaddleOCR's own, and this demo's
 # and the two deployments of PaddleOCR-VL (paddle_vl.py)
 PIPES = ("ocr_std", "ocr_own", "ocr_vl", "ocr_vlov")
-KINDS = tuple(MODELS)+("vllm_embedding", "vllm_rerank", "vllm_ocrvl")+tuple(STD)+PIPES
+KINDS = tuple(MODELS)+("vllm_embedding", "vllm_rerank", "vllm_ocrvl", "vllm_vl_embedding", "vllm_vl_rerank")+tuple(STD)+PIPES
 GENAI = ("whisper",)  # run through a GenAI pipeline; the others call the Runtime directly
-UNITS = dict(vllm_embedding="queries", vllm_rerank="pairs", siglip="pairs", siglip_int8="pairs", whisper="clips", vl_embedding="queries", vl_rerank="pairs",
+UNITS = dict(vllm_embedding="queries", vllm_rerank="pairs", vllm_vl_embedding="queries", vllm_vl_rerank="pairs", siglip="pairs", siglip_int8="pairs", whisper="clips", vl_embedding="queries", vl_rerank="pairs",
              std_doc_ori="pages", std_unwarp="pages", std_det="pages", std_line_ori="lines", std_rec="lines",
              ocr_std="pages", ocr_own="pages", vllm_ocrvl="images", ocr_vl="pages", ocr_vlov="pages")
-SPECS = dict(vllm_embedding="1 text", vllm_rerank="4 pairs", siglip="1 image 224×224 + 1 text", siglip_int8="1 image 224×224 + 1 text",
+SPECS = dict(vllm_embedding="1 text", vllm_rerank="4 pairs", vllm_vl_embedding="1 text", vllm_vl_rerank="4 pairs", siglip="1 image 224×224 + 1 text", siglip_int8="1 image 224×224 + 1 text",
              whisper="2 s synthetic audio", vl_embedding="1 text · 256 tokens",
              vl_rerank="4 pairs · 256 tokens",
              **{kind: "1 image %d×%d" % shape[2:] for kind, shape in STD.items()},
@@ -239,10 +239,10 @@ def sample(kind, data=None):
         return (value,), lambda r: r.ndim >= 2 and r.size > 0
     if kind == "whisper":
         return (base64.b64encode(value).decode(),), lambda r: isinstance(r, str) and bool(r.strip())
-    if kind in ("vl_embedding", "vllm_embedding"):
-        size = 2048 if kind == "vl_embedding" else 1024
+    if kind in ("vl_embedding", "vllm_embedding", "vllm_vl_embedding"):
+        size = 1024 if kind == "vllm_embedding" else 2048
         return (value,), lambda r: len(r) == len(value) and all(len(v) == size for v in r)
-    if kind in ("vl_rerank", "vllm_rerank"):
+    if kind in ("vl_rerank", "vllm_rerank", "vllm_vl_rerank"):
         query, docs = value
         return (query, docs), lambda r: sorted(i for i, _ in r) == list(range(len(docs)))
     text, image = value
@@ -255,6 +255,6 @@ async def invoke(api, kind, data=None):
     args, check = sample(kind, data)
     if not check(await api.native[kind].infer(*args)):
         raise InputError("模型输出异常 / Unexpected output")
-    if kind in ("vl_rerank", "vllm_rerank"):
+    if kind in ("vl_rerank", "vllm_rerank", "vllm_vl_rerank"):
         return len(args[1])
-    return len(args[0]) if kind in ("vl_embedding", "vllm_embedding") else 1
+    return len(args[0]) if kind in ("vl_embedding", "vllm_embedding", "vllm_vl_embedding") else 1

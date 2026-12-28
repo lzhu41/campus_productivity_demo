@@ -21,9 +21,9 @@ NAME = re.compile(r"(?!\.)[\w\u4e00-\u9fff .()\-]{1,60}\.(wav|png|json)")
 ROLES = {
     **{role: ("llm", "meeting_date.json") for role in ("plan", "terms", "answer")},
     "doc": ("embedding", "docs_8.json"),
-    **{role: ("embedding", "query_1.json") for role in ("query_embedding", "vl_embedding", "vllm_embedding")},
+    **{role: ("embedding", "query_1.json") for role in ("query_embedding", "vl_embedding", "vllm_embedding", "vllm_vl_embedding")},
     "rerank": ("rerank", "docs_10.json"),
-    **{role: ("rerank", "docs_4.json") for role in ("vl_rerank", "vllm_rerank")},
+    **{role: ("rerank", "docs_4.json") for role in ("vl_rerank", "vllm_rerank", "vllm_vl_rerank")},
     **{role: ("asr", "zh_10s.wav") for role in ("asr", "whisper")},
     "det": ("det", "notice_page.png"),
     **{role: ("det", "notice_page.png") for role in ("std_doc_ori", "std_unwarp", "std_det", "ocr_std", "ocr_own", "ocr_vl", "ocr_vlov",

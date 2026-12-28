@@ -9,7 +9,7 @@ const keys=Object.keys(labels),online=keys.slice(0,9),offline=keys.slice(9);
 const ocrRoles=['det','rec'],offlineSteps=offline.filter(k=>!ocrRoles.includes(k));
 const stageKey=k=>ocrRoles.includes(k)?'ocr':k;
 // Stand-alone services: added after the stage lists so they never appear in the flow.
-Object.assign(labels,{vllm_embedding:'向量编码 Embedding',vllm_rerank:labels.rerank,siglip:'图文编码 SigLIP',siglip_int8:'图文编码 SigLIP',whisper:labels.asr,vl_embedding:'多模态向量 VL-Embedding',vl_rerank:'多模态重排 VL-Reranker',ocr_std:'OCR 服务（官方整条） OCR pipeline',ocr_own:'OCR 服务（本项目整条） OCR pipeline',ocr_vl:'PaddleOCR-VL 官方流水线 OCR pipeline',ocr_vlov:'PaddleOCR-VL 优化版 OCR pipeline',vllm_ocrvl:'PaddleOCR-VL 识别模型 OCR VLM',std_doc_ori:'文档方向分类 Doc orientation',std_unwarp:'扭曲矫正 Unwarping',std_det:'文字检测（官方）',std_line_ori:'行方向分类 Line orientation',std_rec:'文字识别（官方）'});
+Object.assign(labels,{vllm_embedding:'向量编码 Embedding',vllm_rerank:labels.rerank,siglip:'图文编码 SigLIP',siglip_int8:'图文编码 SigLIP',whisper:labels.asr,vl_embedding:'多模态向量 VL-Embedding',vl_rerank:'多模态重排 VL-Reranker',vllm_vl_embedding:'多模态向量 VL-Embedding',vllm_vl_rerank:'多模态重排 VL-Reranker',ocr_std:'OCR 服务（官方整条） OCR pipeline',ocr_own:'OCR 服务（本项目整条） OCR pipeline',ocr_vl:'PaddleOCR-VL 官方流水线 OCR pipeline',ocr_vlov:'PaddleOCR-VL 优化版 OCR pipeline',vllm_ocrvl:'PaddleOCR-VL 识别模型 OCR VLM',std_doc_ori:'文档方向分类 Doc orientation',std_unwarp:'扭曲矫正 Unwarping',std_det:'文字检测（官方）',std_line_ori:'行方向分类 Line orientation',std_rec:'文字识别（官方）'});
 const site=(()=>{
  const base={name:'P1',cpu:'Intel Core i7-13700',cpu_short:'i7-13700',igpu:'UHD 770',third:'B70',dgpu:'Arc Pro B70',llm_remote:false,llm_local:false,hub_port:null};
  try{return {...base,...JSON.parse($('#site').textContent)}}catch{return base}
@@ -46,7 +46,7 @@ function setPaused(value){
 let draftRoute={},panelKey=null,working=false;
 // What library.js knows about a build: the stages at work and broken, and the picture model
 // of a multimodal pipeline (undefined when the pipeline has no picture stage).
-const buildState={active:[],errors:[],image:undefined,pdf:undefined,chunk:undefined,cut:undefined,impl:undefined,std:{},deploy:undefined,service:undefined};
+const buildState={active:[],errors:[],image:undefined,vl:undefined,pdf:undefined,chunk:undefined,cut:undefined,impl:undefined,std:{},deploy:undefined,service:undefined};
 const lampNames={green:'运行中',yellow:'待命',grey:'未启动',loading:'加载中',red:'错误'};
 const steps={offline:{},online:{}};
 let services=[],serviceTime=null,operator=false,fresh=false,endpointId,revision=0,jobs=[];
@@ -413,6 +413,8 @@ const testSpecs={
  vl_embedding:['多模态向量（仅文本）','embedding/ 文件里的文本，补齐到 256 token（默认 query_1.json）','文件中的条数','每条 1 个 2,048 维向量','texts/s、QPS'],
  vl_rerank:['多模态重排（仅文本）','rerank/ 文件（默认 docs_4.json），每对补齐到 256 token，逐对计算','文件中的对数','每对 1 个相关度分数',batchMetrics('pairs')],
  vllm_embedding:['向量（vLLM）','embedding/ 文件里的文本，不加检索指令（默认 query_1.json）','文件中的条数','每条 1 个 1,024 维向量','texts/s、QPS'],
+ vllm_vl_embedding:['多模态向量（vLLM，图文）','embedding/ 文件里的文本（默认 query_1.json）；建库时图片走同一个服务','文件中的条数','每条 1 个 2,048 维向量','texts/s、QPS'],
+ vllm_vl_rerank:['多模态重排（vLLM，图文）','rerank/ 文件（默认 docs_4.json）；检索时图片走同一个服务','文件中的对数','每对 1 个相关度分数',batchMetrics('pairs')],
  vllm_ocrvl:['PaddleOCR-VL 识别模型（vLLM）','det/ 里的 PNG 页面整张送给识别模型（不做版面分析）','1 张图','识别出的文字','images/s、QPS'],
  vllm_rerank:['重排（vLLM）','rerank/ 文件（默认 docs_4.json）','文件中的对数','每对 1 个相关度分数',batchMetrics('pairs')]};
 testSpecs.siglip_int8=testSpecs.siglip;
@@ -847,6 +849,7 @@ function lampState(node){
  let used;
  let stage=k;
  if(k==='image')used=[buildState.image];
+ else if(k==='doc'&&side==='offline'&&buildState.vl!==undefined)used=[buildState.vl];
  else if(k==='pipeline'){used=[buildState.service];stage='ocr'}
  else if(k.startsWith('std_')){used=[buildState.std[k]];stage='ocr'}
  else{
@@ -883,7 +886,7 @@ function faultWatch(){
  if(!info||!fresh)return;
  const chosen=current?.route||draftRoute;
  const used=new Set(Object.keys(info.options).map(k=>endpointFor(k,chosen[k])));
- used.add(buildState.image);
+ used.add(buildState.image);used.add(buildState.vl);
  for(const s of used){
   if(!s||s.state!=='fault'||faulty.has(s.id))continue;
   const id=`service|${s.id}|${Date.now()}`;
@@ -919,10 +922,11 @@ function lamps(){
 }
 // The PDF tools a build runs, as cards of their own: [stage, name, English, what runs, whether it does].
 function pdfCards(){
- const ocr=buildState.pdf==='ocr',light=buildState.image!==undefined;
+ const ocr=buildState.pdf==='ocr',light=buildState.image!==undefined,layout=buildState.impl==='vl'||buildState.impl==='vlov';
  return [['pdftext','文字层抽取','PDF text layer','pdftotext · CPU',!ocr,ocr?'全部 OCR 时不执行':'有文字层的页'],
   ['render','页面渲染','Render page','pdftoppm · CPU',true,`把页面变成图片给 OCR：${ocr?'每一页':'仅无文字层的页'}`],
-  ['figures','插图提取','PDF figures','pdfimages · CPU',!ocr||light,`取出 PDF 里嵌的图片：${!ocr?light?'给 OCR 和图像向量':'给 OCR':light?'给图像向量':'本次不需要'}`]]
+  ['figures','插图提取','PDF figures',layout?'按版面区域裁剪 · CPU':'pdfimages · CPU',!ocr||light,
+   layout?light?'裁出版面分析找到的图和图表：给图像向量':'本次不需要':`取出 PDF 里嵌的图片：${!ocr?light?'给 OCR 和图像向量':'给 OCR':light?'给图像向量':'本次不需要'}`]]
   .map(([stage,cn,en,tool,runs,when])=>{
    const node=el('article','',runs?'waiting':'skipped'),meta=el('div','','stageMeta');
    meta.append(el('span',tool),el('span',when));
@@ -976,6 +980,14 @@ function imageCard(){
   el('em',buildState.active.includes('image')?'运行 running':'建库时执行'),el('span','✎ 在 03 选择','nodeAction'));
  return node;
 }
+// The multimodal pipeline embeds text and pictures with this one model instead of the text model.
+function vlCard(){
+ const s=buildState.vl,node=stageCard('doc','多模态向量','Text + picture embedding',
+  [...s?[s.model,s.precision]:[],'文字和图片进同一个向量空间'],s,'#libPipeline');
+ node.querySelector('em').textContent=buildState.active.some(k=>k==='doc'||k==='image')?'运行 running':'建库时执行';
+ node.querySelector('.nodeAction').textContent='✎ 在 03 选择';
+ return node;
+}
 function arrow(){
  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
  svg.setAttribute('viewBox','0 0 20 12');svg.setAttribute('aria-hidden','true');
@@ -1026,6 +1038,7 @@ function flow(list,nodes={},reuse=false){
   }
   return node;
  });
+ if(!net&&buildState.vl!==undefined)cards.splice(offlineSteps.indexOf('doc'),1,vlCard());
  if(!net&&buildState.image!==undefined)cards.splice(offlineSteps.indexOf('doc')+1,0,imageCard());
  if(!net&&buildState.pdf!==undefined){
   const at=offlineSteps.indexOf('ocr'),whole=buildState.deploy==='whole';
@@ -1081,7 +1094,7 @@ function busy(active){
 // Probe cards follow what is usually reported for each kind of model: [label, value, headline].
 // The headline ones are what that kind of model is judged by, and are highlighted.
 const metricKinds={llm:['plan','terms','answer'],asr:['asr','whisper'],
- embedding:['query_embedding','vl_embedding','vllm_embedding','doc'],rerank:['rerank','vl_rerank','vllm_rerank'],
+ embedding:['query_embedding','vl_embedding','vllm_embedding','vllm_vl_embedding','doc'],rerank:['rerank','vl_rerank','vllm_rerank','vllm_vl_rerank'],
  det:['det','std_det','std_doc_ori','std_unwarp','ocr_std','ocr_own','ocr_vl','ocr_vlov','vllm_ocrvl'],rec:['rec','std_rec','std_line_ori'],match:['siglip','siglip_int8']};
 function modelMetrics(role,s){
  const kind=Object.keys(metricKinds).find(k=>metricKinds[k].includes(role)),batch=s.items>1;

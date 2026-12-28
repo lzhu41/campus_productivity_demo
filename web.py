@@ -29,6 +29,7 @@ import resources
 import site_info
 import bline
 import testdata
+import vllm_pooling
 import tts
 import vram
 from catalog import Catalog
@@ -656,7 +657,15 @@ class Handler(BaseHTTPRequestHandler):
         config, metadata = catalog.select(route, {})
         if extra:
             metadata["image"] = extra["profile"]
-        ids = {key: image if key == "image" else services.resolve(key, route[key]) for key in keys}
+        # the multimodal models are fixed services of the card, not a choice of the route
+        fixed = tuple(key for key in keys if key in vllm_pooling.VL)
+        ids = {key: image if key == "image" else services.resolve(key, route[key])
+               for key in keys if key not in fixed}
+        for key in fixed:
+            ids[key] = "B70/vLLM/"+key.removeprefix("vllm_")
+            if ids[key] not in catalog.extra:
+                raise InputError("这台机器没有多模态向量/重排模型 / Qwen3-VL models not prepared")
+            metadata[key] = catalog.extra[ids[key]]["profile"]
         if swap:  # services that take the place of det and rec, all on the chosen device
             device = data.get("std", "CPU")
             ids = {key: ident for key, ident in ids.items() if key not in ("det", "rec")}
@@ -674,7 +683,7 @@ class Handler(BaseHTTPRequestHandler):
         online = {ident: inode for ident, (state, inode) in observed.items() if state == "online" and inode}
         kind = extra["key"] if extra else None
         bound = dict(route, **{kind: image}) if extra else dict(route)
-        bound.update({name: ids[name] for name in swap})
+        bound.update({name: ids[name] for name in (*swap, *fixed)})
         return services, config, metadata, ids, online, bound, kind
 
     def library_action(self, data):
@@ -772,7 +781,8 @@ class Handler(BaseHTTPRequestHandler):
                         pipeline=pipeline, pdf=pdf, chunking=chunking, size=size, overlap=overlap,
                         impl=impl, std=std, deploy=deploy)
             models = {key: " · ".join([*metadata[key][:2], metadata[key][-1]]) for key in ids}
-            models["doc_model"] = metadata["doc"][:2]
+            # only a library whose text vectors the online chain can search is offered to it
+            models["doc_model"] = metadata["doc"][:2] if "doc" in ids else []
             runs = srv.libraries.parent/"library-runs.jsonl"
             samples, measure = getattr(srv, "samples", None), None
             if samples:
@@ -843,14 +853,15 @@ class Handler(BaseHTTPRequestHandler):
         notes, usable = [], {}
         for key, ident in ids.items():
             role = "doc" if key == "query_embedding" else key
-            label = dict(doc="文本检索", image="图像检索", rerank="重排")[role]
+            label = dict(doc="文本检索", image="图像检索", rerank="重排",
+                         vllm_vl_embedding="多模态检索", vllm_vl_rerank="多模态重排")[role]
             if ident not in instances:
                 notes.append(f"{label}未执行，服务未启动 / Service offline: {ident}")
             elif role in built and " · ".join(metadata[key][:2]) != built[role]:
                 notes.append(f"{label}的索引由 {built[role]} 生成，当前模型不同 / Model differs, rebuild")
             else:
                 usable[key] = ident
-        if not set(usable) - {"rerank"}:
+        if not set(usable) - {"rerank", library.VL_RERANK}:
             raise InputError("；".join(notes))
         for ident in usable.values():
             if ident in srv.catalog.native:
@@ -858,6 +869,9 @@ class Handler(BaseHTTPRequestHandler):
 
         async def operation(api):
             services.bind(api, bound, {ident: instances[ident] for ident in usable.values()})
+            if library.VL_EMBED in keys:
+                mixed, ms = await library.multimodal_search(api, target, query, picture, kind, usable)
+                return dict(text=[], images=[], mixed=mixed), ms
             found, ms = dict(text=[], images=[]), {}
             start = time.perf_counter()
 

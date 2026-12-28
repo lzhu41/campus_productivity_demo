@@ -72,6 +72,7 @@
 !/vram.py
 !/test_vram.py
 !/vllm_pooling.py
+!/qwen3_vl_reranker.jinja
 !/BACKLOG.md
 !/resources.py
 !/metrics_export.py

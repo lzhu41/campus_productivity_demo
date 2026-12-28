@@ -154,6 +154,95 @@ class Build(Folders):
         self.assertEqual((newest["mode"], older["mode"], older["workers"]), ("serial", "parallel", workers))
 
     @unittest.skipUnless(VISION, "OpenCV required")
+    def test_multimodal_pipeline_searches_text_and_pictures_together(self):
+        import cv2
+        import numpy as np
+        for name, shade in (("red.png", 40), ("blue.png", 200)):
+            cv2.imwrite(str(self.data/"b"/name), np.full((300, 400, 3), shade, np.uint8))
+
+        class Embed:
+            async def infer(self, inputs):
+                return [vector(i) if isinstance(i, str) else [0.0, 0.0, 0.0, 1.0] for i in inputs]
+
+        class Rerank:
+            async def infer(self, query, docs):
+                order = sorted(range(len(docs)), key=lambda i: isinstance(docs[i], str))  # pictures first
+                return [(i, 1-n/10) for n, i in enumerate(order)]
+
+        class Multimodal(Api):
+            def __init__(self):
+                super().__init__()
+                self.native.update({library.VL_EMBED: Embed(), library.VL_RERANK: Rerank()})
+
+            async def embed(self, role, texts):
+                raise AssertionError("the text model takes no part")
+        with mock.patch("library.read_text", lambda *a: ""):
+            status, target, progress = self.build(Multimodal(), ["datasets/b"], pipeline="multimodal",
+                                                  signature=dict(det="d", rec="r", vllm_vl_embedding="v", image="s"))
+        self.assertEqual((status, progress["images"], progress["chunks"], progress["failed"]), ("done", 2, 1, []))
+        stages = {row["key"]: row["count"] for row in progress["stages"]}
+        self.assertEqual((stages["doc"], stages["vlimage"], stages["image"]), (1, 2, 2))
+        self.assertEqual(target.vl_vectors().shape, (2, 4))
+        self.assertEqual(len(list((target.path/"thumbs").glob("*.full.jpg"))), 2)
+        self.assertEqual(target.manifest()["doc_model"], ["e", "INT8"])
+
+        both = {library.VL_EMBED, library.VL_RERANK, "image"}
+        found, ms = asyncio.run(library.multimodal_search(Multimodal(), target, "自行车", None, "siglip", both))
+        self.assertEqual([r["kind"] for r in found], ["picture", "picture", "text"])
+        self.assertEqual((list(found[0]["routes"]), set(ms)), (["VL"], {"vl", "rerank"}))
+        found, ms = asyncio.run(library.multimodal_search(Multimodal(), target, None, "aGk=", "siglip", both))
+        self.assertEqual([list(r["routes"]) for r in found], [["VL", "SigLIP2"]]*2, "both routes, each picture once")
+        self.assertEqual(set(ms), {"vl", "image", "rerank"})
+        found, _ = asyncio.run(library.multimodal_search(Multimodal(), target, None, "aGk=", "siglip", {"image"}))
+        self.assertEqual([list(r["routes"]) for r in found], [["SigLIP2"]]*2)
+
+    def test_multimodal_models_take_text_and_pictures(self):
+        import vllm_pooling
+        sent = []
+
+        class Reply:
+            def __init__(self, data):
+                self.data = data
+
+            def raise_for_status(self):
+                return self
+
+            def json(self):
+                return self.data
+
+        class Client:
+            async def post(self, url, json, timeout):
+                sent.append(json)
+                if "documents" in json:
+                    return Reply(dict(results=[dict(index=1, relevance_score=0.9), dict(index=0, relevance_score=0.1)]))
+                return Reply(dict(data=[dict(embedding=[1.0])]))
+        embed = vllm_pooling.Client(Client(), vllm_pooling.VL_EMBED)
+        self.assertEqual(asyncio.run(embed.infer(["猫", dict(image="QQ==")])), [[1.0], [1.0]])
+        kinds = sorted(body["messages"][1]["content"][0]["type"] for body in sent)
+        self.assertEqual(kinds, ["image_url", "text"])
+        sent.clear()
+        rerank = vllm_pooling.Client(Client(), vllm_pooling.VL_RERANK)
+        self.assertEqual(asyncio.run(rerank.infer(dict(image="QQ=="), ["文字", dict(image="QQ==")])),
+                         [(1, 0.9), (0, 0.1)])
+        self.assertEqual(sent[0]["query"]["content"][0]["type"], "image_url")
+        self.assertEqual(sent[0]["documents"][0], "文字")
+
+    @unittest.skipUnless(VISION, "OpenCV required")
+    def test_figures_and_charts_are_cut_out_of_the_page(self):
+        import numpy as np
+        import paddle_vl
+
+        class Result:
+            json = dict(res=dict(parsing_res_list=[dict(block_label="text", block_bbox=[0, 0, 900, 90]),
+                                                   dict(block_label="chart", block_bbox=[10.5, 100, 410, 400]),
+                                                   dict(block_label="image", block_bbox=[0, 0, 20, 20])]))
+        boxes = paddle_vl.figure_boxes(Result())
+        self.assertEqual(boxes, [[10, 100, 410, 400], [0, 0, 20, 20]])
+        self.assertIsNone(paddle_vl.figure_boxes(object()))
+        cut = library.crops(np.zeros((500, 900, 3), np.uint8), boxes)
+        self.assertEqual([c.shape for c in cut], [(300, 400, 3)], "small decorations are dropped")
+
+    @unittest.skipUnless(VISION, "OpenCV required")
     def test_text_pipeline_keeps_words_only(self):
         import cv2
         import numpy as np

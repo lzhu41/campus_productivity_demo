@@ -3,8 +3,11 @@
 // Uses the helpers and the draft route of workbench.js, which loads first.
 (()=>{
 const imageRoles=['siglip','siglip_int8'],buildRoles=['det','rec','doc'];
-const pipelineNames={text:'文本型',light:'轻量多模态'};
+const pipelineNames={text:'文本型',light:'轻量多模态',multimodal:'多模态'};
 const pipeline=()=>$('#libPipeline').value;
+// The two Qwen3-VL services of the multimodal pipeline; a machine without them cannot run it.
+const vlEmbed=()=>stdService('vllm_vl_embedding','B70'),vlRank=()=>stdService('vllm_vl_rerank','B70');
+let multimodalLabel='';
 const pdfMode=()=>$('#libPdf').value;
 const pdfName=r=>r.pdf==='ocr'?'全部 OCR':'优先文字层';
 const chunking=()=>$('#libChunk').value;
@@ -26,15 +29,17 @@ const deviceRole=()=>whole()?wholeRole():official()?'std_det':'';
 const cut=()=>({size:+$('#libSize').value,overlap:+$('#libOverlap').value});
 const types={text:'文本',pdf:'PDF',image:'图片',other:'不支持'};
 const stageNames={warmup:'预热（不计入吞吐）/ Warm-up',parse:'文件解析 / Parse',pdftext:'文字层抽取 / pdftotext',render:'页面渲染 / Render',doc_ori:'↳ 文档方向分类 / Doc orientation',unwarp:'↳ 扭曲矫正 / Unwarping',line_ori:'↳ 行方向分类 / Line orientation',figures:'插图提取 / pdfimages',ocr:'图文识别合计 / OCR total',det:'↳ 文字检测 / Detection',rec:'↳ 文字识别 / Recognition',
- chunk:'分块 / Chunk',doc:'文本向量 / Doc embedding',image:'图像向量 / Image embedding',save:'写索引与清单 / Index & manifest'};
-const stageModel={det:'det',rec:'rec',doc:'doc',image:'image'};
+ chunk:'分块 / Chunk',doc:'文本向量 / Doc embedding',vlimage:'图片的多模态向量 / VL picture embedding',image:'图像向量 / Image embedding',save:'写索引与清单 / Index & manifest'};
+const stageModel={det:'det',rec:'rec',doc:'doc',vlimage:'vllm_vl_embedding',image:'image'};
+// The model behind a stage of one recorded build.
+const modelOfStage=(run,key)=>run.pipeline==='multimodal'&&key==='doc'?'vllm_vl_embedding':stageModel[key];
 // Stages that run no model: say what does the work instead.
 const stdStage={doc_ori:'std_doc_ori',unwarp:'std_unwarp',det:'std_det',line_ori:'std_line_ori',rec:'std_rec'};
 const stageTool={parse:'读文件、按类型分流 · Python / pdfinfo · CPU',pdftext:'读取 PDF 文字层 · CPU（不用模型）',
  render:'PDF 页渲染成图，长边 2,000 像素 · CPU',figures:'取出 PDF 内嵌图片 · CPU',ocr:'只处理扫描页和 PDF 内嵌图片；有文字层的页不做 OCR',
  chunk:'按字符切分 ≤400 字，重叠 40 字 · CPU（不用模型）',save:'FAISS + JSON · CPU'};
 // input limits in tokens of the text models this demo deploys
-const tokenLimits={'bge-large-zh-v1.5':512,'bge-reranker-large':512,'bge-reranker-base':512};
+const tokenLimits={'Qwen3-VL-Embedding-2B':8192,'Qwen3-VL-Reranker-2B':8192,'bge-large-zh-v1.5':512,'bge-reranker-large':512,'bge-reranker-base':512};
 function cutView(doc,rank){
  const {size,overlap}=cut(),sized=Number.isInteger(size)&&size>=100&&size<=500,half=sized?Math.floor(size/2):250;
  const lapped=Number.isInteger(overlap)&&overlap>=0&&overlap<=half;
@@ -88,8 +93,8 @@ function searchRole(name,role){
 }
 let searchShown='';
 function searchModels(rows){
- const pictures=rows.some(r=>r.name==='图像向量');
- text($('#libSearchNote'),(pictures?'查询向量和 02 在线问答链路是同步的，在哪边改都一样；图像向量和 03 建库是同一份设置。'
+ const pictures=rows.some(r=>r.name==='图像向量'),multimodal=rows.some(r=>r.name==='多模态重排');
+ text($('#libSearchNote'),multimodal?'文字查询：多模态向量召回文本和图片，再重排成一个列表。以图搜图：多模态向量和 SigLIP2 两路召回图片，合并后重排。':(pictures?'查询向量和 02 在线问答链路是同步的，在哪边改都一样；图像向量和 03 建库是同一份设置。'
   :'查询向量、重排和 02 在线问答链路是同步的，在哪边改都一样。')+'查询向量要和建库时的文本向量一致。');
  const root=$('#libSearchModels');
  if(root.contains(document.activeElement)&&document.activeElement.tagName==='SELECT')return;
@@ -196,7 +201,7 @@ function modelView(){
  $('#libDeploy').disabled=vl();
  $('#libDeploy').value=vl()?'whole':localStorage.ocrDeploy==='split'?'split':'whole';
  $('#libImplNote').textContent=(vl()
-  ?(impl()==='vl'?'PaddleOCR 官方 PaddleOCRVL 流水线（v1.8）：版面模型 PP-DocLayoutV4 在 CPU 上找出各区域，PaddleOCR-VL-1.8 识别正文、表格和公式，输出 Markdown。识别模型在 B70 上由 vLLM 服务（BF16），在核显上用 OpenVINO（FP16）。'
+  ?(impl()==='vl'?'PaddleOCR 官方 PaddleOCRVL 流水线（v1.8）：版面模型 PP-DocLayoutV4 在 CPU 上找出各区域，PaddleOCR-VL-1.8 识别正文、表格和公式，输出 Markdown；版面里的图和图表区域裁出来进图像索引。识别模型在 B70 上由 vLLM 服务（BF16），在核显上用 OpenVINO（FP16）。'
     :'zhaohb/paddleocr_vl_ov 的整条 OpenVINO 流水线：同一页的区域成批识别（每批 8 个）；版面模型是它的 PP-DocLayoutV3（OpenVINO），不是官方的 V4，结果会有差别。')+'PDF 每页渲染后整页识别。'
   :official()
   ?`PaddleOCR 3.8.0 通用 OCR 流水线原样执行：pypdfium2 放大 2 倍渲染 → 方向分类 → 扭曲矫正 → PP-OCRv5 mobile 检测 → 行方向分类 → 识别；${whole()?'全部在一个服务进程内执行':'只有推理交给模型服务'}。不取 PDF 内嵌插图，图像向量只处理图片文件。`
@@ -205,7 +210,15 @@ function modelView(){
  if(whole())used.unshift(['OCR 服务',stdService(wholeRole(),$('#libStd').value)]);
  if(impl()==='vl'&&$('#libStd').value==='B70')used.unshift(['识别模型',stdService('vllm_ocrvl','B70')]);
  else if(official())used.unshift(...stdKinds.map(([kind,name])=>[name,stdService(kind,$('#libStd').value)]));
- const light=pipeline()==='light';
+ const able=!!(vlEmbed()&&vlRank()),option=$('#libPipeline option[value="multimodal"]');
+ multimodalLabel||=option.textContent;
+ option.disabled=!able;text(option,able?multimodalLabel:'多模态 · 本机没有 Qwen3-VL 向量和重排模型');
+ if(!able&&services.length&&pipeline()==='multimodal')$('#libPipeline').value='light';
+ const multimodal=pipeline()==='multimodal',light=pipeline()!=='text';
+ if(multimodal){
+  const at=used.findIndex(([name])=>name===labels.doc.replace('↳ ',''));
+  used.splice(at,1,['多模态向量',vlEmbed()]);
+ }
  if(light)used.push(['图像向量',list.find(s=>s.id===select.value)]);
  // Only worth saying when the task 02 is showing ran these roles differently from what a build would use now.
  $('#libHistory').hidden=!current||current.status==='running'||
@@ -219,17 +232,20 @@ function modelView(){
      s?.state==='online'?'lib-on':'lib-off')));
  chips('#libModels',used);
  // Searching follows the pipeline of the library picked, which may differ from the form's.
- const found=data?.libraries.find(l=>l.name===$('#libSelect').value),pictures=found?(found.pipeline||'light')==='light':light;
- searchModels([searchRole('查询向量','query_embedding'),pictures?{name:'图像向量',pool:list,service:list.find(s=>s.id===select.value),
-  pick:s=>{$('#libImage').value=s.id;$('#libImage').onchange()}}:searchRole('重排','rerank')]);
- const fits=cutView(endpointFor('doc',draftRoute.doc),endpointFor('rerank',draftRoute.rerank));
+ const found=data?.libraries.find(l=>l.name===$('#libSelect').value),searched=found?found.pipeline||'light':pipeline();
+ const picture={name:'图像向量',pool:list,service:list.find(s=>s.id===select.value),pick:s=>{$('#libImage').value=s.id;$('#libImage').onchange()}};
+ const fixed=(name,service)=>({name,service,pool:service?[service]:[],pick:()=>{}});
+ searchModels(searched==='multimodal'?[fixed('多模态向量',vlEmbed()),picture,fixed('多模态重排',vlRank())]
+  :[searchRole('查询向量','query_embedding'),searched==='light'?picture:searchRole('重排','rerank')]);
+ const fits=multimodal?cutView(vlEmbed(),vlRank()):cutView(endpointFor('doc',draftRoute.doc),endpointFor('rerank',draftRoute.rerank));
  gates(used.every(([,s])=>s?.state==='online'),fits);
  pipelineView(list.find(s=>s.id===select.value));
 }
 // 02 shows what a build is doing: its stage lamps and, for a multimodal pipeline, the picture card.
 let shown02='';
 function pipelineView(picture){
- const running=job.status==='running',light=(running?job.pipeline:pipeline())==='light';
+ const running=job.status==='running',shown=running?job.pipeline:pipeline(),light=shown!=='text';
+ buildState.vl=shown==='multimodal'?vlEmbed()||null:undefined;
  buildState.active=job.active||[];
  buildState.errors=job.errors||[];
  for(const e of job.error_log||[])noteError(`build|${e.ts}|${e.stage}`,e.ts,`建库 · ${stageNames[e.stage]||e.stage}`,e.message);
@@ -243,7 +259,7 @@ function pipelineView(picture){
  buildState.std=Object.fromEntries(stdKinds.map(([kind])=>[kind,stdService(kind,device)]));
  buildState.deploy=running?job.deploy||'split':deploy();
  buildState.service=buildState.deploy==='whole'?stdService(wholeRoles[buildState.impl],device)||null:undefined;
- const signature=JSON.stringify([buildState.impl,buildState.deploy,buildState.service?.choice,buildState.service?.state,Object.values(buildState.std).map(s=>[s?.choice,s?.state]),buildState.cut,buildState.chunk,buildState.pdf,light,picture?.id,picture?.state]);
+ const signature=JSON.stringify([buildState.impl,buildState.deploy,buildState.service?.choice,buildState.service?.state,Object.values(buildState.std).map(s=>[s?.choice,s?.state]),buildState.cut,buildState.chunk,buildState.pdf,light,picture?.id,picture?.state,shown,buildState.vl?.state]);
  if(signature!==shown02){
   shown02=signature;
   const build=current&&(current.kind==='build'||offline.includes(current.options.role));
@@ -318,7 +334,7 @@ function perfView(){
  if(run.mode!=='parallel'&&total>spent)rows.push({key:'other',ms:total-spent});
  $('#libPerf').replaceChildren(...rows.map(r=>{
   const line=el('tr',''),timed=r.key!=='warmup';
-  for(const cell of [r.key==='other'?'其他（缩略图、缓存读写等）/ Other':stageNames[r.key],run.models?.[run.deploy==='whole'&&r.key==='ocr'?wholeRoles[run.impl||'own']:run.impl==='official'&&stdStage[r.key]||stageModel[r.key]]||(run.deploy==='whole'&&stdStage[r.key]?'在整条 OCR 服务内执行':run.impl==='official'&&r.key==='render'?'pypdfium2 放大 2 倍渲染（官方 PDF 读取）· CPU':r.key==='ocr'&&run.impl==='official'?'官方流水线整页识别（含前后处理）':r.key==='ocr'&&run.pdf==='ocr'?'PDF 每页渲染后整页识别，不读文字层'
+  for(const cell of [r.key==='other'?'其他（缩略图、缓存读写等）/ Other':stageNames[r.key],run.models?.[run.deploy==='whole'&&r.key==='ocr'?wholeRoles[run.impl||'own']:run.impl==='official'&&stdStage[r.key]||modelOfStage(run,r.key)]||(run.deploy==='whole'&&stdStage[r.key]?'在整条 OCR 服务内执行':run.impl==='official'&&r.key==='render'?'pypdfium2 放大 2 倍渲染（官方 PDF 读取）· CPU':r.key==='ocr'&&run.impl==='official'?'官方流水线整页识别（含前后处理）':r.key==='ocr'&&run.pdf==='ocr'?'PDF 每页渲染后整页识别，不读文字层'
     :r.key==='chunk'?`${run.chunking==='merge'?'合并同页短段落，':''}按字符切分 ≤${sizeOf(run)[0]} 字，重叠 ${sizeOf(run)[1]} 字 · CPU（不用模型）`:stageTool[r.key])||'',
     r.count==null?'':`${count(r.count)} ${r.unit}`,num(r.ms/1000),num(active(r)/1000),r.count?num(r.ms/r.count):'',
     r.count&&active(r)&&timed?num(r.count*1000/active(r)):'',total&&timed?`${num(active(r)*100/total)}%`:''])line.append(el('td',cell));
@@ -371,7 +387,7 @@ function compareView(){
  const short=(r,k)=>r.models?.[k]||null;
  group('配置');
  add('流水线',r=>pipelineNames[r.pipeline||'light']);add('OCR 部署',r=>deployName(r.deploy));add('OCR 实现',r=>implName(r.impl));add('PDF 处理',pdfName);add('分块',chunkName);add('每块 / 重叠字数',cutName);add('执行方式',modeName);
- for(const [k,name] of [...stdKinds.map(([kind,label])=>[kind,`官方${label}模型`]),['ocr_std','官方 OCR 整条服务'],['ocr_own','本项目 OCR 整条服务'],['ocr_vl','PaddleOCR-VL 官方流水线服务'],['ocr_vlov','PaddleOCR-VL 优化版服务'],['vllm_ocrvl','PaddleOCR-VL 识别模型（vLLM）'],['det','文字检测模型'],['rec','文字识别模型'],['doc','文本向量模型'],['image','图像向量模型']])add(name,r=>short(r,k));
+ for(const [k,name] of [...stdKinds.map(([kind,label])=>[kind,`官方${label}模型`]),['ocr_std','官方 OCR 整条服务'],['ocr_own','本项目 OCR 整条服务'],['ocr_vl','PaddleOCR-VL 官方流水线服务'],['ocr_vlov','PaddleOCR-VL 优化版服务'],['vllm_ocrvl','PaddleOCR-VL 识别模型（vLLM）'],['det','文字检测模型'],['rec','文字识别模型'],['doc','文本向量模型'],['vllm_vl_embedding','多模态向量模型'],['image','图像向量模型']])add(name,r=>short(r,k));
  add('目录',r=>r.dirs.map(d=>d.split('/').pop()).join('、'));
  group('整体');
  add('文件',r=>r.files,null,count);add('文本块',r=>r.chunks,null,count);add('总耗时 s（不含预热）',r=>r.seconds,'min');
@@ -394,15 +410,15 @@ function compareView(){
 // What one recorded build ran: its pipeline step by step, with the model and device of each.
 const opened=new Set();
 function runDetail(r){
- const official=r.impl==='official',whole=r.deploy==='whole',light=(r.pipeline||'light')==='light';
+ const official=r.impl==='official',whole=r.deploy==='whole',light=(r.pipeline||'light')!=='text',multimodal=r.pipeline==='multimodal';
  const model=(name,key)=>{const [m,precision,device]=(r.models[key]||'').split(' · ');return [name,m||'未记录',precision||'—',device||'—']};
  const tool=(name,what)=>[name,what,'—','CPU'];
  const ocr=whole?[...r.models?.vllm_ocrvl?[model('识别模型（vLLM）','vllm_ocrvl')]:[],model('整条 OCR 服务（含前后处理）',wholeRoles[r.impl||'own'])]
   :official?stdKinds.map(([kind,name])=>model(name,kind)):[model('文字检测','det'),model('文字识别','rec')];
  const steps=[tool('文件解析','Python / pdfinfo'),
-  ...official?whole?[]:[tool('页面渲染','pypdfium2 放大 2 倍')]:isVl(r.impl)?[tool('页面渲染','pdftoppm'),...light?[tool('插图提取','pdfimages')]:[]]:[...r.pdf==='ocr'?[]:[tool('文字层抽取','pdftotext')],tool('页面渲染','pdftoppm'),...r.pdf!=='ocr'||light?[tool('插图提取','pdfimages')]:[]],
+  ...official?whole?[]:[tool('页面渲染','pypdfium2 放大 2 倍')]:isVl(r.impl)?[tool('页面渲染','pdftoppm'),...light?[tool('插图与图表裁剪','按版面分析区域')]:[]]:[...r.pdf==='ocr'?[]:[tool('文字层抽取','pdftotext')],tool('页面渲染','pdftoppm'),...r.pdf!=='ocr'||light?[tool('插图提取','pdfimages')]:[]],
   ...ocr,tool('分块',`${chunkName(r)} · 每块 ${sizeOf(r)[0]} 字 · 重叠 ${sizeOf(r)[1]} 字`),
-  model('文本向量','doc'),...light?[model('图像向量','image')]:[],tool('索引与清单','FAISS + JSON')];
+  multimodal?model('多模态向量（文字与图片）','vllm_vl_embedding'):model('文本向量','doc'),...light?[model('图像向量','image')]:[],tool('索引与清单','FAISS + JSON')];
  const box=el('div','','run-detail');
  box.append(el('p',`流水线：${pipelineNames[r.pipeline||'light']} · OCR 部署：${deployName(r.deploy)} · OCR 实现：${implName(r.impl)} · PDF：${pdfName(r)} · ${modeName(r)} · 目录：${r.dirs.join('、')}`));
  for(const [i,cells] of [['步骤','模型 / 工具','精度','设备'],...steps].entries()){
@@ -423,7 +439,7 @@ function runsView(){
   const when=new Date(r.ts),short=when.toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false});
   for(const cell of [short,r.name,pipelineName(r),modeName(r),statuses[r.status]||r.status,
     `${count(r.files)} / ${count(r.failed)}`,count(r.chunks),count(r.images),num(r.seconds),
-    rate(r.stages,'ocr'),rate(r.stages,'doc'),rate(r.stages,'image'),`${device(r.models.doc)} / ${device(r.models.image)}`])line.append(el('td',cell));
+    rate(r.stages,'ocr'),rate(r.stages,'doc'),rate(r.stages,'image'),`${device(r.models.doc||r.models.vllm_vl_embedding)} / ${device(r.models.image)}`])line.append(el('td',cell));
   line.children[1].title=when.toLocaleString();
   // Records are told apart by their time, so a name is free to change or repeat.
   const tools=el('span','','recordTools');
@@ -465,7 +481,7 @@ function csv(){
  const kinds=['pdf','image','text'],measures=[...new Set(data.runs.flatMap(r=>(r.resources||[]).map(x=>x.name)))];
  head.push(...kinds.flatMap(k=>fields.map(f=>`${k}_${f}`)),...measures.flatMap(m=>[`${m} idle`,`${m} mean`,`${m} peak`]));
  const lines=data.runs.map(r=>[new Date(r.ts).toISOString(),r.name,r.pipeline||'light',r.pdf||'text',r.chunking||'paragraph',...sizeOf(r),r.mode||'serial',r.workers?.ocr,r.workers?.doc,r.workers?.image,r.status,r.dirs.join(' '),r.files,r.failed,r.skipped,r.reused,
-  r.chunks,r.images,r.seconds,r.models.det,r.models.rec,r.models.doc,r.models.image,
+  r.chunks,r.images,r.seconds,r.models.det,r.models.rec,r.models.doc||r.models.vllm_vl_embedding,r.models.image,
   ...keys.flatMap(k=>{const s=r.stages.find(x=>x.key===k);return [s?.count,s?.ms,s&&active(s)]}),
   ...kinds.flatMap(k=>fields.map(f=>r.kinds?.[k]?.[f])),
   ...measures.flatMap(m=>{const x=r.resources?.find(v=>v.name===m);return [x?.idle,x?.mean,x?.peak]})]);
@@ -474,10 +490,10 @@ function csv(){
  a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
 }
 // A configuration is what decides how a build runs: models, devices and concurrency.
-const currentConfig=()=>({route:route(),image:pipeline()==='light'?$('#libImage').value:'',workers:workers(),pipeline:pipeline(),pdf:pdfMode(),chunking:chunking(),...cut(),impl:impl(),deploy:deploy(),std:$('#libStd').value||'CPU'});
+const currentConfig=()=>({route:route(),image:pipeline()!=='text'?$('#libImage').value:'',workers:workers(),pipeline:pipeline(),pdf:pdfMode(),chunking:chunking(),...cut(),impl:impl(),deploy:deploy(),std:$('#libStd').value||'CPU'});
 const configKey=c=>{
- const light=(c.pipeline||'light')==='light';
- return JSON.stringify([light,c.route.det,c.route.rec,c.route.doc,light&&c.image,
+ const kind=c.pipeline||'light',light=kind!=='text';
+ return JSON.stringify([kind,c.route.det,c.route.rec,c.route.doc,light&&c.image,
   c.workers&&[c.workers.ocr,c.workers.doc,light&&c.workers.image],c.pdf||'text',c.chunking||'paragraph',...sizeOf(c),c.impl||'own',c.deploy||'split',(c.impl==='official'||c.deploy==='whole')&&c.std]);
 };
 function chipView(){
@@ -524,7 +540,7 @@ function savePreset(){
  const config=currentConfig(),w=config.workers;
  const roles=config.deploy==='whole'||config.impl==='official'?['doc']:buildRoles;
  const used=roles.map(k=>endpointFor(k,draftRoute[k])).concat(deviceRole()?{device:config.std}:[],imageServices().find(s=>s.id===config.image));
- const how=w?`并行 ${w.ocr}/${w.doc}${config.pipeline==='light'?`/${w.image}`:''}`:'串行';
+ const how=w?`并行 ${w.ocr}/${w.doc}${config.pipeline!=='text'?`/${w.image}`:''}`:'串行';
  const name=prompt('配置名称',`${pipelineNames[config.pipeline]}${config.pdf==='ocr'?' · PDF 全部 OCR':''}${config.chunking==='merge'?' · 合并短段落':''}${cutName(config)==='400 / 40'?'':` · ${cutName(config)} 字`} · ${how} · ${[...new Set(used.map(s=>s?.device).filter(Boolean))].join('+')}`);
  if(name?.trim())storePreset(name.trim(),config);
 }
@@ -551,20 +567,27 @@ async function poll(){
 }
 function results(found){
  $('#libResults').scrollTop=0;
- const steps={text:'文本检索',rerank:'重排',image:'图像检索'};
+ const steps={text:'文本检索',rerank:'重排',image:'图像检索',vl:'多模态召回'};
  $('#libNote').textContent=[...found.notes,...Object.entries(found.ms).map(([k,v])=>`${steps[k]} ${num(v)} ms`)].join(' · ');
  const name=encodeURIComponent($('#libSelect').value);
+ const source=r=>{
+  const image=el('img','');image.src=`/library/thumb/${name}/${r.thumb}`;image.alt=r.file;image.loading='lazy';
+  return image;
+ };
+ const where=r=>`${r.file}${r.origin==='file'?'':` · 第 ${r.page} 页`}${{scan:' · 扫描页',figure:' · 插图'}[r.origin]||''}`;
+ const scored=r=>r.recall==null?num(r.score):`重排 ${num(r.score)} · 召回 ${num(r.recall)}`;
  $('#libImages').replaceChildren(...found.images.map(r=>{
-  const card=el('figure',''),image=el('img','');
-  image.src=`/library/thumb/${name}/${r.thumb}`;image.alt=r.file;image.loading='lazy';
-  const origin={file:'',scan:' · 扫描页',figure:' · 插图'}[r.origin];
-  card.append(image,el('figcaption',`${r.file}${r.origin==='file'?'':` · 第 ${r.page} 页`}${origin} · ${num(r.score)}`));
+  const card=el('figure','');
+  card.append(source(r),el('figcaption',`${where(r)} · ${num(r.score)}`));
   return card;
  }));
- $('#libTexts').replaceChildren(...found.text.map(r=>{
+ // A multimodal library answers with one list: passages and pictures in the order of their scores.
+ // Each recall route of a picture has a score on its own scale, so they are named one by one.
+ const recalled=r=>`${r.recall==null?'':`重排 ${num(r.score)} · `}${Object.entries(r.routes).map(([route,score])=>`${route} 召回 ${num(score)}`).join(' · ')}`;
+ $('#libTexts').replaceChildren(...[...found.mixed||[],...found.text].map(r=>{
   const item=el('li','');
-  const score=r.recall==null?num(r.score):`重排 ${num(r.score)} · 召回 ${num(r.recall)}`;
-  item.append(el('small',`${r.file} · 第 ${r.page} 页 · ${score}`),el('div',r.text));
+  if(r.kind==='picture')item.append(el('small',`图片 · ${where(r)} · ${recalled(r)}`),source(r));
+  else item.append(el('small',`${r.file} · 第 ${r.page} 页 · ${scored(r)}`),el('div',r.text));
   return item;
  }));
 }
@@ -574,7 +597,7 @@ async function search(extra){
   results(await post('library',{action:'search',name:$('#libSelect').value,route:route(),image:$('#libImage').value,...extra}));
  }catch(e){$('#libNote').textContent='';fail(e)}
 }
-$('#libPipeline').value=localStorage.libraryPipeline==='text'?'text':'light';
+$('#libPipeline').value=['text','multimodal'].includes(localStorage.libraryPipeline)?localStorage.libraryPipeline:'light';
 $('#libPdf').value=localStorage.libraryPdf==='text'?'text':'ocr';
 $('#libImpl').value=implNames[localStorage.ocrImpl]?localStorage.ocrImpl:'official';
 $('#libDeploy').value=localStorage.ocrDeploy==='split'?'split':'whole';

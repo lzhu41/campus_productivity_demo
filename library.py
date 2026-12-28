@@ -5,6 +5,10 @@ scanned, go through OCR; pictures (files, scanned pages, figures inside PDFs) go
 and to the image model. Two indexes come out: text vectors (the document embedding
 model) and image vectors (SigLIP2), which live in different spaces.
 
+The multimodal pipeline embeds text and pictures with one model (Qwen3-VL-Embedding), so
+that words find pictures too, keeps the SigLIP2 vectors as a second way to find a picture by
+a picture, and lets Qwen3-VL-Reranker order what was found.
+
 Every file is cached on its own, so a cancelled or repeated build redoes only what is
 new or changed.
 """
@@ -13,6 +17,7 @@ import base64
 import functools
 import hashlib
 import importlib.util
+import itertools
 import json
 import os
 import re
@@ -43,7 +48,12 @@ PIPELINES = {
     "text": dict(build=("det", "rec", "doc"), branches=("doc",), words=("query_embedding", "rerank"), picture=()),
     "light": dict(build=("det", "rec", "doc", "image"), branches=("doc", "image"),
                   words=("query_embedding", "image"), picture=("image",)),
+    "multimodal": dict(build=("det", "rec", "vllm_vl_embedding", "image"), branches=("vl", "image"),
+                       words=("vllm_vl_embedding", "vllm_vl_rerank"),
+                       picture=("vllm_vl_embedding", "image", "vllm_vl_rerank")),
 }
+VL_EMBED, VL_RERANK = "vllm_vl_embedding", "vllm_vl_rerank"
+VL_SIDE = 768  # pixels of the copy of a picture that the multimodal models are given
 # stage and the unit its count is in; ocr contains det and rec
 PDF_MODES = ("text", "ocr")
 # "official" is PaddleOCR's own pipeline (std_ocr.py); "own" is this demo's OCR with its PDF handling
@@ -62,7 +72,7 @@ def valid_cut(size, overlap):
     return type(size) is int and type(overlap) is int and size in SIZES and 0 <= overlap <= size//2
 STAGES = (("warmup", "次"), ("parse", "文件"), ("pdftext", "页"), ("render", "页"), ("figures", "页"), ("ocr", "张图"), ("doc_ori", "次"), ("unwarp", "次"), ("det", "次"),
           ("line_ori", "次"), ("rec", "次"),
-          ("chunk", "块"), ("doc", "块"), ("image", "张"), ("save", "文件"))
+          ("chunk", "块"), ("doc", "块"), ("vlimage", "张"), ("image", "张"), ("save", "文件"))
 
 
 # What a page can light up while a build runs; a stage stays lit this long after its last call,
@@ -206,9 +216,10 @@ def query_picture(body):
     return base64.b64encode(encode(image, 448, 95)).decode()
 
 
-def read_text(image, work, config, trace=None):
+def read_text(image, work, config, trace=None, layout=None):
     """OCR of one picture or page. The official pipeline gets the picture as it is; this demo's own
-    OCR reduces very large ones first, to bound the file."""
+    OCR reduces very large ones first, to bound the file. A service that analyses the layout
+    adds to layout the boxes of the pictures and charts it found on the page."""
     import cv2
     if config.get("std"):
         path = work / "ocr.png"
@@ -220,8 +231,11 @@ def read_text(image, work, config, trace=None):
         image = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
     path = work / "ocr.png"
     cv2.imwrite(str(path), image)
-    if config.get("service"):  # this demo's OCR as one service
-        return official(config["service"], trace, op="ocr", image=str(path))["text"]
+    if config.get("service"):  # this demo's OCR or PaddleOCR-VL as one service
+        answer = official(config["service"], trace, op="ocr", image=str(path))
+        if layout is not None and answer.get("figures") is not None and scale >= 1:
+            layout.append(answer["figures"])
+        return answer["text"]
     return recognize(path, config, trace, full=True)
 
 
@@ -253,6 +267,16 @@ def figures(path, page, work):
     return [found[n] for n in wanted[:MAX_FIGURES] if n in found]
 
 
+def crops(image, boxes):
+    """The parts of a rendered page inside the boxes, without small decorations."""
+    found = []
+    for left, top, right, bottom in boxes:
+        part = image[max(top, 0):max(bottom, 0), max(left, 0):max(right, 0)]
+        if min(part.shape[:2]) >= MIN_FIGURE:
+            found.append(part)
+    return found[:MAX_FIGURES]
+
+
 def extract(path, work, ocr_config, check, warn, trace=None, lit=lambda key: nullcontext(), pdf="text",
             illustrations=True):
     """One file -> ([(page, text)], [(page, origin, picture as BGR array)]).
@@ -267,11 +291,11 @@ def extract(path, work, ocr_config, check, warn, trace=None, lit=lambda key: nul
     if std:  # the official pipeline reads rendered pages only and takes no pictures out of them
         pdf, illustrations = "ocr", False
 
-    def recognise(page, image):
+    def recognise(page, image, layout=None):
         start = time.perf_counter()
         try:
             with lit("ocr"):
-                text = read_text(image, work, ocr_config, trace).strip()
+                text = read_text(image, work, ocr_config, trace, *([] if layout is None else [layout])).strip()
         except (ValueError, RuntimeError, OSError) as exc:
             warn(f"第 {page} 页 OCR 失败 / OCR failed: {exc}")
             return
@@ -334,8 +358,11 @@ def extract(path, work, ocr_config, check, warn, trace=None, lit=lambda key: nul
 
             if pdf == "ocr":
                 image = render()
-                recognise(page, image)  # its figures are part of the page that was just read
-                if illustrations:
+                layout = []
+                recognise(page, image, layout)  # its figures are part of the page that was just read
+                if illustrations and layout:  # cut out what the layout model saw, drawn charts included
+                    pictures += [(page, "figure", crop) for crop in crops(image, layout[0])]
+                elif illustrations:
                     try:
                         pictures += [(page, "figure", image) for image in embedded()]
                     except InputError as exc:
@@ -490,7 +517,10 @@ class Library:
             start = time.perf_counter()
             try:
                 with lit("doc"):
-                    await api.embed("doc", [WARMUP])
+                    if "vl" in branches:
+                        await api.native[VL_EMBED].infer([WARMUP])
+                    else:
+                        await api.embed("doc", [WARMUP])
                 import cv2
                 import numpy as np
                 image = np.full((96, 320, 3), 255, np.uint8)
@@ -505,6 +535,9 @@ class Library:
                 if "image" in branches:
                     with lit("image"):
                         await api.native[image_kind].infer([], [base64.b64encode(encode(image, 224)).decode()])
+                if "vl" in branches:
+                    with lit("image"):
+                        await api.native[VL_EMBED].infer([dict(image=base64.b64encode(encode(image, 224)).decode())])
             except Exception:
                 pass  # a broken service shows up, with its message, on the first file
             add("warmup", start, 1)
@@ -554,7 +587,7 @@ class Library:
                     warnings.append("图片中没有文字，本流水线不索引 / No text in the picture")
             elif not chunks and not pictures:
                 raise InputError("没有可索引的内容 / Nothing to index")
-            text_rows, image_rows, images = [], [], []
+            text_rows, image_rows, vl_rows, images = [], [], [], []
 
             async def embed_text():
                 for first in range(0, len(chunks), 8):
@@ -563,7 +596,8 @@ class Library:
                         check()
                         start = time.perf_counter()
                         with lit("doc"):
-                            text_rows.extend(await api.embed("doc", batch))
+                            text_rows.extend(await (api.native[VL_EMBED].infer(batch) if "vl" in branches
+                                                    else api.embed("doc", batch)))
                         add("doc", start, len(batch))
                         spent["doc_ms"] += (time.perf_counter()-start)*1000
 
@@ -581,9 +615,24 @@ class Library:
                     for offset, (page, origin, image) in enumerate(batch, first):
                         thumb = f"{ident}-{offset}"
                         (self.path/"thumbs"/f"{thumb}.jpg").write_bytes(encode(image, 240, 80))
+                        if "vl" in branches:  # the reranker looks at the picture again when searching
+                            (self.path/"thumbs"/f"{thumb}.full.jpg").write_bytes(encode(image, VL_SIDE))
                         images.append(dict(page=page, origin=origin, thumb=thumb))
 
-            steps = dict(doc=embed_text, image=embed_pictures)
+            async def embed_both():
+                await embed_text()
+                for first in range(0, len(pictures), 8):
+                    batch = [dict(image=base64.b64encode(encode(image, VL_SIDE)).decode())
+                             for _, _, image in pictures[first:first+8]]
+                    async with limits["doc"]:  # the same service as the text
+                        check()
+                        start = time.perf_counter()
+                        with lit("image"):
+                            vl_rows.extend(await api.native[VL_EMBED].infer(batch))
+                        add("vlimage", start, len(batch))
+                        spent["image_ms"] += (time.perf_counter()-start)*1000
+
+            steps = dict(doc=embed_text, image=embed_pictures, vl=embed_both)
             if workers:
                 outcomes = await asyncio.gather(*(steps[b]() for b in branches), return_exceptions=True)
                 for outcome in outcomes:
@@ -595,7 +644,7 @@ class Library:
             entry = dict(file=shown, key=key, signature=signature, chunks=chunks, images=images, warnings=warnings)
             with lit("save"):
                 np.savez(self.path/"cache"/f"{ident}.npz", text=np.asarray(text_rows, dtype="float32"),
-                         image=np.asarray(image_rows, dtype="float32"))
+                         image=np.asarray(image_rows, dtype="float32"), vlimage=np.asarray(vl_rows, dtype="float32"))
                 self.write(self.path/"cache"/f"{ident}.json", json.dumps(entry, ensure_ascii=False).encode())
             account(TYPES[path.suffix.lower()], files=1, pages=trace.counts.get("pages", 0),
                     page_ocr=trace.counts.get("page_ocr", 0), ocr_images=trace.counts.get("ocr", 0),
@@ -730,6 +779,17 @@ class Library:
             if path.name[:16] not in keep:
                 path.unlink(missing_ok=True)
 
+    def vl_vectors(self):
+        """The multimodal vectors of the pictures, in the order load() returns their rows."""
+        import numpy as np
+        matrices = []
+        for ident in self.manifest()["files"]:
+            entry = json.loads((self.path/"cache"/f"{ident}.json").read_text("utf-8"))
+            if entry["images"]:
+                with np.load(self.path/"cache"/f"{ident}.npz") as vectors:
+                    matrices.append(vectors["vlimage"])
+        return np.concatenate(matrices) if matrices else None
+
     def load(self):
         """(chunk rows, chunk matrix, picture rows, picture matrix) of the current manifest."""
         import numpy as np
@@ -746,6 +806,54 @@ class Library:
                         matrices[kind].append(vectors[kind])
         joined = {k: np.concatenate(v) if v else None for k, v in matrices.items()}
         return rows["text"], joined["text"], rows["image"], joined["image"]
+
+
+def merge_pictures(routes):
+    """The pictures several recall routes found, each once, with the routes that found it."""
+    found = {}
+    for rank in range(max((len(rows) for _, rows in routes), default=0)):  # by rank: scores differ in scale
+        for route, rows in routes:
+            if rank < len(rows):
+                row = found.setdefault(rows[rank]["thumb"], dict(rows[rank], kind="picture", routes={}))
+                row["routes"][route] = rows[rank]["score"]  # each route scores on a scale of its own
+    return list(found.values())
+
+
+async def multimodal_search(api, target, query, picture, image_kind, usable):
+    """Words or a picture against a multimodal library -> (one ranked list, ms of each step).
+
+    Words: the multimodal model recalls text and pictures. A picture: the multimodal model
+    and SigLIP2 each recall pictures. The multimodal reranker orders what was recalled;
+    without it the routes are interleaved by rank."""
+    chunks, text_matrix, pictures, image_matrix = target.load()
+    ms, routes, texts = {}, [], []
+    start = time.perf_counter()
+
+    def lap(name):
+        nonlocal start
+        ms[name], start = round((time.perf_counter()-start)*1000, 1), time.perf_counter()
+
+    asked = query if picture is None else dict(image=picture)
+    if VL_EMBED in usable:
+        vector = (await api.native[VL_EMBED].infer([asked]))[0]
+        if picture is None:
+            texts = [dict(row, kind="text")
+                     for row in nearest(chunks, text_matrix, vector, RERANK_CANDIDATES)]
+        routes.append(("VL", nearest(pictures, target.vl_vectors(), vector, RERANK_CANDIDATES)))
+        lap("vl")
+    if picture is not None and "image" in usable:
+        vector = (await api.native[image_kind].infer([], [picture]))["image"][0]
+        routes.append(("SigLIP2", nearest(pictures, image_matrix, vector, RERANK_CANDIDATES)))
+        lap("image")
+    found = merge_pictures(routes)
+    found = [row for pair in itertools.zip_longest(texts, found) for row in pair if row]
+    if VL_RERANK in usable and found:
+        docs = [row["text"] if row["kind"] == "text" else dict(image=base64.b64encode(
+            (target.path/"thumbs"/f"{row['thumb']}.full.jpg").read_bytes()).decode()) for row in found]
+        ranked = await api.native[VL_RERANK].infer(asked, docs)
+        found = [dict(found[i], recall=found[i]["score"], score=round(float(score), 4)) for i, score in ranked]
+        lap("rerank")
+    return found[:TOP_IMAGES], ms
 
 
 def nearest(rows, matrix, vector, limit):

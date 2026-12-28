@@ -155,7 +155,7 @@ class Catalog:
                 folder = args.weights/"vllm"/vllm_pooling.MODELS[kind][0]
                 size = sum(p.stat().st_size for p in folder.glob("*") if p.suffix in (".bin", ".safetensors"))
                 self.extra["B70/vLLM/"+kind.removeprefix("vllm_")] = dict(key=kind, device="B70", profile=[
-                    vllm_pooling.MODELS[kind][0], "FP16", "N/A", round(size/1e9, 3), "vLLM XPU 0.35.0",
+                    vllm_pooling.MODELS[kind][0], "BF16" if kind in vllm_pooling.VL else "FP16", "N/A", round(size/1e9, 3), "vLLM XPU 0.35.0",
                     device_label("B70")])
         if args.weights and args.mode != "demo":
             self.discover_ovms(args.weights.resolve())
