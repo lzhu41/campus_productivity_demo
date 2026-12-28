@@ -97,9 +97,9 @@ class BrokerTests(unittest.TestCase):
         return self.broker.request({**request, **kwargs})
 
     def test_layout_matches_deploy_script(self):
-        self.assertEqual(len(cb.UNITS), 18)
+        self.assertEqual(len(cb.UNITS), 19)
         self.assertEqual(cb.UNITS["B70/doc"].name, "case1-doc-39321")
-        self.assertEqual(len({u.port for u in cb.UNITS.values()}), 18)
+        self.assertEqual(len({u.port for u in cb.UNITS.values()}), 19)
         self.assertNotIn("B70/doc", cb.units(igpu_llm=True))
         self.assertEqual(cb.UNITS["CPU/doc"].name, "case1-doc-39121")
         self.assertEqual(cb.UNITS["UHD770/rec"].name, "case1-rec-39226")
@@ -123,7 +123,7 @@ class BrokerTests(unittest.TestCase):
         self.assertEqual(items["B70/llm"]["settings"], defaults("B70"))
         self.assertTrue(self.call("stop", "B70/llm")["ok"])
         self.assertNotIn("case1-b70-35-39127", self.containers)
-        self.assertEqual(len(self.containers), 17)
+        self.assertEqual(len(self.containers), 18)
 
     def test_small_models_share_the_card_with_the_large_model(self):
         self.assertFalse(self.call(key="B70/doc")["ok"])  # The operator has not allowed the card.

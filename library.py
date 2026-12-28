@@ -47,7 +47,10 @@ PIPELINES = {
 # stage and the unit its count is in; ocr contains det and rec
 PDF_MODES = ("text", "ocr")
 # "official" is PaddleOCR's own pipeline (std_ocr.py); "own" is this demo's OCR with its PDF handling
-IMPLS = ("official", "own")
+# "vl" and "vlov" are PaddleOCR-VL (paddle_vl.py), the official and zhaohb's pipeline; both are one service
+IMPLS = ("official", "own", "vl", "vlov")
+# the service that is a whole pipeline of each
+WHOLE = dict(official="ocr_std", own="ocr_own", vl="ocr_vl", vlov="ocr_vlov")
 DEPLOYS = ("whole", "split")  # the OCR pipeline as one service, or each model as its own
 CHUNK_MODES = ("paragraph", "merge")
 CHUNK_SIZE, CHUNK_OVERLAP = 400, 40  # characters
@@ -616,7 +619,7 @@ class Library:
                     info = path.stat()
                     # the way PDFs were read is part of what a cached file is
                     key = [info.st_size, info.st_mtime_ns, *(["ocr"] if pdf == "ocr" else []),
-                           *(["official"] if impl == "official" else []),
+                           *([impl] if impl != "own" else []),
                            *(["whole"] if deploy == "whole" else []),
                            *(["merge"] if chunking == "merge" else []),
                            *([size, overlap] if (size, overlap) != (CHUNK_SIZE, CHUNK_OVERLAP) else [])]

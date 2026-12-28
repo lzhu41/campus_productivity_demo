@@ -217,6 +217,17 @@ OCR 的部署、实现和设备在 01 模型编排顶部的“OCR 配置”里�
 
 建库报告：阶段耗时之外，按文件类型（PDF / 图片 / MD·TXT）给出文件数、页数、OCR 张图、文本块和耗时；资源占用取自主机采样（整机：CPU P/E 核、内存、DRAM 带宽、iGPU / dGPU / NPU，空闲、平均、峰值）。在“建库记录”中勾选两条以上可逐项对比。灯变红的原因记在链路编排上方的“错误记录”里。
 
+## PaddleOCR-VL 1.8
+
+01 的“OCR 实现”里有两个 PaddleOCR-VL 部署项，都是整条流水线一个服务，03 建库按所选项执行（PDF 每页渲染后整页识别，输出 Markdown 再分块）：
+
+| 部署项 | 版面模型（CPU） | 识别模型 PaddleOCR-VL-1.8-0.9B |
+|---|---|---|
+| 官方流水线（PaddleOCRVL v1.8） | PP-DocLayoutV4 | B70：vLLM XPU 0.35.0，BF16，占显存 25%（单独一个服务“识别模型”，先启动它）；核显：OpenVINO FP16，在服务进程内 |
+| OpenVINO 优化版（[zhaohb/paddleocr_vl_ov](https://github.com/zhaohb/paddleocr_vl_ov) 整条流水线，每批 8 个区域） | PP-DocLayoutV3（OpenVINO） | 核显或 B70：OpenVINO FP16 |
+
+两者版面模型不同，识别结果会有差别。OpenVINO GenAI 尚不支持该模型，模型类来自上述仓库（固定 commit `598857c`）。部署：`<根目录>/private/paddleocr-vl/` 下放 `ov_repo`（该仓库）和 `venv`（CPU 版 torch、paddlepaddle 3.3.1、`paddleocr[doc-parser]==3.8.0`、openvino 2026.5.1、transformers 4.54.0）；`<根目录>/models/paddleocr-vl/` 下放 `base`（OpenVINO IR）、`PP-DocLayoutV4`、`PP-DoclayoutV3-ov`；有 B70 的机器再放 `<根目录>/models/vllm/PaddleOCR-VL-1.8-0.9B`。模型都在 cifa 的 model_barn。
+
 ## 独立模型服务
 
 `web.py --extra-root DIR` 在服务表中增加 PP-OCRv5 server（可用于 OCR 链路）以及只做启停和测速的 SigLIP2、Qwen3-VL-Embedding-2B、Qwen3-VL-Reranker-2B（目前仅文本，256 token）。目录结构：`ppocrv5_server/{det,rec}/1`、`siglip2/{vision,text}/1`、`qwen3vl_embedding/text/1`、`qwen3vl_reranker/text/1`，后三者还需各自的 `tokenizer.json`。

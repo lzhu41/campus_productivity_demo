@@ -90,3 +90,5 @@
 !/std_models.py
 !/samples/library/
 !/samples/library/**
+!/paddle_vl.py
+!/test_paddle_vl.py

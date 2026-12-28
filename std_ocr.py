@@ -144,10 +144,10 @@ def serve(local=None):
 
 
 class Worker:
-    def __init__(self, python, cache, *local):
+    def __init__(self, python, cache, *local, script=__file__):
         env = dict(os.environ, PADDLE_PDX_CACHE_HOME=str(cache), PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK="True")
         with (Path(python).parents[2]/"worker.log").open("w") as log:
-            self.process = subprocess.Popen([str(python), str(Path(__file__).resolve()), *map(str, local)], env=env, text=True,
+            self.process = subprocess.Popen([str(python), str(Path(script).resolve()), *map(str, local)], env=env, text=True,
                                             encoding="utf-8", stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                             stderr=log)
         self.reply()

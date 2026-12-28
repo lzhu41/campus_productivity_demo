@@ -658,6 +658,9 @@ class Handler(BaseHTTPRequestHandler):
                 if ids[name] not in catalog.extra:
                     raise InputError("这台机器没有这个 OCR 服务 / OCR service not prepared")
                 metadata[name] = catalog.extra[ids[name]]["profile"]
+            if "ocr_vl" in swap and device == "B70":  # its recogniser is a vLLM service of its own
+                ids["vllm_ocrvl"] = "B70/vLLM/ocrvl"
+                metadata["vllm_ocrvl"] = catalog.extra[ids["vllm_ocrvl"]]["profile"]
         if any(ident not in services.items for ident in ids.values()):
             raise InputError("非模型服务 / Not a model endpoint")
         observed = asyncio.run(services.observe(tuple(ids.values())))
@@ -731,12 +734,14 @@ class Handler(BaseHTTPRequestHandler):
             if deploy not in library.DEPLOYS:
                 raise InputError("无效 OCR 部署方式 / Unknown OCR deployment")
             official = impl == "official"
-            whole = ("ocr_std" if official else "ocr_own") if deploy == "whole" else None
+            if impl in ("vl", "vlov"):
+                deploy = "whole"
+            whole = library.WHOLE[impl] if deploy == "whole" else None
             swap = (whole,) if whole else tuple(std_ocr.MODELS) if official else ()
             home = srv.catalog.args.weights and srv.catalog.args.weights.resolve().parent/"official"
             if official and not whole and not (home and std_ocr.Pool.python(home).is_file()):
                 raise InputError("这台机器没有安装官方流水线 / Official pipeline not installed")
-            pdf, chunking = "ocr" if official else data.get("pdf", "ocr"), data.get("chunking", "paragraph")
+            pdf, chunking = "ocr" if impl != "own" else data.get("pdf", "ocr"), data.get("chunking", "paragraph")
             if chunking not in library.CHUNK_MODES:
                 raise InputError("无效分块方式 / Unknown chunking")
             size, overlap = data.get("size", library.CHUNK_SIZE), data.get("overlap", library.CHUNK_OVERLAP)

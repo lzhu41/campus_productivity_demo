@@ -9,7 +9,7 @@ const keys=Object.keys(labels),online=keys.slice(0,9),offline=keys.slice(9);
 const ocrRoles=['det','rec'],offlineSteps=offline.filter(k=>!ocrRoles.includes(k));
 const stageKey=k=>ocrRoles.includes(k)?'ocr':k;
 // Stand-alone services: added after the stage lists so they never appear in the flow.
-Object.assign(labels,{vllm_embedding:'向量编码 Embedding',vllm_rerank:labels.rerank,siglip:'图文编码 SigLIP',siglip_int8:'图文编码 SigLIP',whisper:labels.asr,vl_embedding:'多模态向量 VL-Embedding',vl_rerank:'多模态重排 VL-Reranker',ocr_std:'OCR 服务（官方整条） OCR pipeline',ocr_own:'OCR 服务（本项目整条） OCR pipeline',std_doc_ori:'文档方向分类 Doc orientation',std_unwarp:'扭曲矫正 Unwarping',std_det:'文字检测（官方）',std_line_ori:'行方向分类 Line orientation',std_rec:'文字识别（官方）'});
+Object.assign(labels,{vllm_embedding:'向量编码 Embedding',vllm_rerank:labels.rerank,siglip:'图文编码 SigLIP',siglip_int8:'图文编码 SigLIP',whisper:labels.asr,vl_embedding:'多模态向量 VL-Embedding',vl_rerank:'多模态重排 VL-Reranker',ocr_std:'OCR 服务（官方整条） OCR pipeline',ocr_own:'OCR 服务（本项目整条） OCR pipeline',ocr_vl:'PaddleOCR-VL 官方流水线 OCR pipeline',ocr_vlov:'PaddleOCR-VL 优化版 OCR pipeline',vllm_ocrvl:'PaddleOCR-VL 识别模型 OCR VLM',std_doc_ori:'文档方向分类 Doc orientation',std_unwarp:'扭曲矫正 Unwarping',std_det:'文字检测（官方）',std_line_ori:'行方向分类 Line orientation',std_rec:'文字识别（官方）'});
 const site=(()=>{
  const base={name:'P1',cpu:'Intel Core i7-13700',cpu_short:'i7-13700',igpu:'UHD 770',third:'B70',dgpu:'Arc Pro B70',llm_remote:false,llm_local:false,hub_port:null};
  try{return {...base,...JSON.parse($('#site').textContent)}}catch{return base}
@@ -413,12 +413,14 @@ const testSpecs={
  vl_embedding:['多模态向量（仅文本）','embedding/ 文件里的文本，补齐到 256 token（默认 query_1.json）','文件中的条数','每条 1 个 2,048 维向量','texts/s、QPS'],
  vl_rerank:['多模态重排（仅文本）','rerank/ 文件（默认 docs_4.json），每对补齐到 256 token，逐对计算','文件中的对数','每对 1 个相关度分数',batchMetrics('pairs')],
  vllm_embedding:['向量（vLLM）','embedding/ 文件里的文本，不加检索指令（默认 query_1.json）','文件中的条数','每条 1 个 1,024 维向量','texts/s、QPS'],
+ vllm_ocrvl:['PaddleOCR-VL 识别模型（vLLM）','det/ 里的 PNG 页面整张送给识别模型（不做版面分析）','1 张图','识别出的文字','images/s、QPS'],
  vllm_rerank:['重排（vLLM）','rerank/ 文件（默认 docs_4.json）','文件中的对数','每对 1 个相关度分数',batchMetrics('pairs')]};
 testSpecs.siglip_int8=testSpecs.siglip;
 for(const [role,name,input] of [['std_doc_ori','文档方向分类','det/ 里的页面缩放到 224×224'],['std_unwarp','扭曲矫正','det/ 里的页面缩放到 736×960'],
  ['std_det','文字检测（官方模型）','det/ 里的页面缩放到 736×960'],['std_line_ori','行方向分类','rec/ 里的单行文字缩放到 160×80'],['std_rec','文字识别（官方模型）','rec/ 里的单行文字缩放到 320×48']])
  testSpecs[role]=[name,input+'；只测模型本身，不含前后处理','1 张图','非空输出',role==='std_line_ori'||role==='std_rec'?'lines/s、QPS':'pages/s、QPS'];
-for(const [role,name] of [['ocr_std','官方 OCR 整条服务'],['ocr_own','本项目 OCR 整条服务']])
+for(const [role,name] of [['ocr_std','官方 OCR 整条服务'],['ocr_own','本项目 OCR 整条服务'],
+ ['ocr_vl','PaddleOCR-VL 官方流水线'],['ocr_vlov','PaddleOCR-VL OpenVINO 优化版']])
  testSpecs[role]=[name,'det/ 里的 PNG 页面，走整条 OCR 流水线（含前后处理）','1 页','识别出的文字','pages/s、QPS'];
 function testDocView(role){
  const root=$('#testDocBody');
@@ -643,7 +645,7 @@ function deployedView(){
 }
 // library.js keeps the OCR rows of 01 in step with the services.
 let afterServices=()=>{};
-const isOcr=s=>s.roles.some(r=>r==='det'||r==='rec'||r.startsWith('std_')||r.startsWith('ocr_'));
+const isOcr=s=>s.roles.some(r=>r==='det'||r==='rec'||r==='vllm_ocrvl'||r.startsWith('std_')||r.startsWith('ocr_'));
 function serviceView(){
  const n=k=>services.filter(s=>s.state===k).length;
  $('#serviceCounts').textContent=fresh?`${n('online')}/${services.length} 在线 · ${n('loading')} 加载中 · ${n('fault')} 故障 · ${clock(serviceTime)}`+(paused?' · 监控已暂停':''):'状态不可用 / Stale';
@@ -949,6 +951,8 @@ function stageCard(stage,cn,en,lines,service,target){
 // The whole OCR pipeline behind one service.
 function wholeCard(){
  const s=buildState.service,official=buildState.impl==='official';
+ if(buildState.impl==='vl'||buildState.impl==='vlov')return stageCard('pipeline',buildState.impl==='vl'?'PaddleOCR-VL 官方流水线':'PaddleOCR-VL 优化版','OCR pipeline service',
+  [buildState.impl==='vl'?'版面分析 V4 + 多模态识别':'版面分析 V3 + 成批识别',...s?[s.precision]:[]],s,'#libImpl');
  return stageCard('pipeline',official?'官方 OCR 整条服务':'本项目 OCR 整条服务','OCR pipeline service',
   [official?'页面渲染 + 5 个模型 + 前后处理':'文字检测 + 识别 + 前后处理',...s?[s.precision]:[]],s,'#libDeploy');
 }
@@ -1078,7 +1082,7 @@ function busy(active){
 // The headline ones are what that kind of model is judged by, and are highlighted.
 const metricKinds={llm:['plan','terms','answer'],asr:['asr','whisper'],
  embedding:['query_embedding','vl_embedding','vllm_embedding','doc'],rerank:['rerank','vl_rerank','vllm_rerank'],
- det:['det','std_det','std_doc_ori','std_unwarp','ocr_std','ocr_own'],rec:['rec','std_rec','std_line_ori'],match:['siglip','siglip_int8']};
+ det:['det','std_det','std_doc_ori','std_unwarp','ocr_std','ocr_own','ocr_vl','ocr_vlov','vllm_ocrvl'],rec:['rec','std_rec','std_line_ori'],match:['siglip','siglip_int8']};
 function modelMetrics(role,s){
  const kind=Object.keys(metricKinds).find(k=>metricKinds[k].includes(role)),batch=s.items>1;
  const qps=['请求吞吐 / QPS',s.rps];

@@ -11,6 +11,7 @@ import npu
 import ovms_extra
 import std_ocr
 import vllm_pooling
+import paddle_vl
 from ingest import InputError
 from site_info import SITE
 from routing import ROLES, SHIFT, devices, endpoint, freeze
@@ -202,6 +203,7 @@ class Catalog:
             return
         complete = lambda folders: all((f/"1"/"model.bin").is_file() for f in folders)
         official = extra and extra/"official_ocr"
+        self.discover_paddle_vl(weights, targets, runtime)
         for device, target in targets.items():
             if device == "NPU":  # the pipelines feed their models pictures of any size
                 continue
@@ -220,6 +222,32 @@ class Catalog:
                 profile = [name, precision, "N/A", round(weight/1e9, 3), frame+"OpenVINO Runtime "+runtime,
                            device_label(device)]
                 self.extra[ident] = dict(key=kind, device=device, profile=profile)
+                self.inventory[f"{name} · {precision}"] = "可启动 / On demand"
+
+    def discover_paddle_vl(self, weights, targets, runtime):
+        """PaddleOCR-VL: the official pipeline and zhaohb's OpenVINO pipeline, each on the GPUs."""
+        folder = weights/"paddleocr-vl"
+        if not paddle_vl.installed(weights):
+            return
+        ov_model = (folder/paddle_vl.OV_MODEL/"llm_stateful.bin").is_file()
+        vllm = vllm_pooling.present(weights, "vllm_ocrvl") and "B70" in self.remote.get("rerank", ())
+        for device, target in targets.items():
+            found = []
+            if (folder/paddle_vl.LAYOUT/"inference.pdiparams").is_file():
+                if device == "B70" and vllm:
+                    found.append(("ocr_vl", vllm_pooling.url("vllm_ocrvl"), "BF16", "PaddleX 3.8.0 + vLLM XPU 0.35.0"))
+                elif device == "UHD770" and ov_model:
+                    found.append(("ocr_vl", target, "FP16", "PaddleX 3.8.0 + OpenVINO "+runtime))
+            if device in ("B70", "UHD770") and ov_model and (folder/paddle_vl.OV_LAYOUT).is_file() \
+                    and (paddle_vl.home(weights)/"ov_repo").is_dir():
+                found.append(("ocr_vlov", target, "FP16", "zhaohb OpenVINO "+runtime))
+            for kind, where, precision, frame in found:
+                ident = f"{kind}:{device}"
+                name = "PaddleOCR-VL 1.8 " + ("官方流水线" if kind == "ocr_vl" else "OpenVINO 优化版（版面 V3）")
+                self.native[ident] = (folder, where, kind)
+                weight = sum(p.stat().st_size for p in (folder/paddle_vl.OV_MODEL).glob("*.bin")) if ov_model else 0
+                self.extra[ident] = dict(key=kind, device=device, profile=[
+                    name, precision, "N/A", round(weight/1e9, 3), frame, device_label(device)])
                 self.inventory[f"{name} · {precision}"] = "可启动 / On demand"
 
     def discover_extra(self, root):

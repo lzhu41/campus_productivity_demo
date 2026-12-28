@@ -23,17 +23,18 @@ MODELS = {
 STD = {"std_doc_ori": (1, 3, 224, 224), "std_unwarp": (1, 3, 960, 736), "std_det": (1, 3, 960, 736),
        "std_line_ori": (1, 3, 80, 160), "std_rec": (1, 3, 48, 320)}
 # a whole OCR pipeline as one service: PaddleOCR's own, and this demo's
-PIPES = ("ocr_std", "ocr_own")
-KINDS = tuple(MODELS)+("vllm_embedding", "vllm_rerank")+tuple(STD)+PIPES
+# and the two deployments of PaddleOCR-VL (paddle_vl.py)
+PIPES = ("ocr_std", "ocr_own", "ocr_vl", "ocr_vlov")
+KINDS = tuple(MODELS)+("vllm_embedding", "vllm_rerank", "vllm_ocrvl")+tuple(STD)+PIPES
 GENAI = ("whisper",)  # run through a GenAI pipeline; the others call the Runtime directly
 UNITS = dict(vllm_embedding="queries", vllm_rerank="pairs", siglip="pairs", siglip_int8="pairs", whisper="clips", vl_embedding="queries", vl_rerank="pairs",
              std_doc_ori="pages", std_unwarp="pages", std_det="pages", std_line_ori="lines", std_rec="lines",
-             ocr_std="pages", ocr_own="pages")
+             ocr_std="pages", ocr_own="pages", vllm_ocrvl="images", ocr_vl="pages", ocr_vlov="pages")
 SPECS = dict(vllm_embedding="1 text", vllm_rerank="4 pairs", siglip="1 image 224×224 + 1 text", siglip_int8="1 image 224×224 + 1 text",
              whisper="2 s synthetic audio", vl_embedding="1 text · 256 tokens",
              vl_rerank="4 pairs · 256 tokens",
              **{kind: "1 image %d×%d" % shape[2:] for kind, shape in STD.items()},
-             ocr_std="1 page", ocr_own="1 page")
+             ocr_std="1 page", ocr_own="1 page", vllm_ocrvl="1 image", ocr_vl="1 page", ocr_vlov="1 page")
 WHISPER_FILES = tuple(f"openvino_{part}.{suffix}" for part in ("encoder_model", "decoder_model", "tokenizer",
                                                                 "detokenizer") for suffix in ("xml", "bin"))
 
@@ -80,6 +81,20 @@ def size(folder, kind):
 
 def whole_pipeline(folder, target, kind):
     """A whole OCR pipeline; one request is one page (render) or one picture (ocr)."""
+    if kind in ("ocr_vl", "ocr_vlov"):  # in their own environment and process
+        import paddle_vl
+        import std_ocr
+        weights = folder.parent
+        home, (layout, args) = paddle_vl.home(weights), paddle_vl.backend(folder, target, kind)
+        worker = std_ocr.Worker(home/"venv"/"bin"/"python", home/"paddlex", home, layout, *args,
+                                script=paddle_vl.__file__)
+
+        def vl(request):
+            answer = worker.ask(request)
+            if "error" in answer:
+                raise ValueError(answer["error"])
+            return answer
+        return vl
     if kind == "ocr_std":  # runs under the official environment, in a process of its own
         import std_ocr
         home = folder.parent.parent/"official"
@@ -216,6 +231,8 @@ def valid(kind, args):
 def sample(kind, data=None):
     """Arguments and a check of the reply for one request made from a test input file."""
     value = (data or testdata.load(kind))["value"]
+    if kind == "vllm_ocrvl":
+        return (base64.b64encode(value).decode(),), lambda r: isinstance(r, str) and bool(r.strip())
     if kind in PIPES:
         return (dict(op="ocr", png=base64.b64encode(value).decode()),), lambda r: isinstance(r.get("text"), str)
     if kind in STD:

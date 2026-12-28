@@ -13,11 +13,14 @@ const sizeOf=r=>[r.size??400,r.overlap??40];
 const cutName=r=>sizeOf(r).join(' / ');
 const stdKinds=[['std_doc_ori','文档方向分类','Doc orientation'],['std_unwarp','扭曲矫正','Unwarping'],['std_det','文字检测','Detection'],['std_line_ori','行方向分类','Line orientation'],['std_rec','文字识别','Recognition']];
 const impl=()=>$('#libImpl').value,official=()=>impl()==='official';
-const implName=v=>v==='official'?'官方流水线':'本项目实现';
+const implNames={official:'官方流水线',own:'本项目实现',vl:'PaddleOCR-VL 官方流水线',vlov:'PaddleOCR-VL OpenVINO 优化版'};
+const implName=v=>implNames[v]||implNames.own;
+const isVl=v=>v==='vl'||v==='vlov',vl=()=>isVl(impl());
+const wholeRoles={official:'ocr_std',own:'ocr_own',vl:'ocr_vl',vlov:'ocr_vlov'};
 const stdService=(kind,device)=>services.find(s=>s.roles.includes(kind)&&s.device===device);
-const deploy=()=>$('#libDeploy').value,whole=()=>deploy()==='whole';
+const deploy=()=>vl()?'whole':$('#libDeploy').value,whole=()=>deploy()==='whole';
 const deployName=v=>v==='whole'?'整条一个服务':'拆分多个模型服务';
-const wholeRole=()=>official()?'ocr_std':'ocr_own';
+const wholeRole=()=>wholeRoles[impl()];
 // The role whose services offer the device choice; none when det and rec follow 02's draft.
 const deviceRole=()=>whole()?wholeRole():official()?'std_det':'';
 const cut=()=>({size:+$('#libSize').value,overlap:+$('#libOverlap').value});
@@ -63,7 +66,8 @@ const fieldText=(field,s)=>({model:shortModel(s),precision:shortPrecision(s),fra
 // [step name, its service, the services it may be changed to]
 function ocrSteps(){
  const std=$('#libStd').value;
- if(whole())return [['整条 OCR',stdService(wholeRole(),std),null]];
+ // PaddleOCR-VL's official pipeline on the B70 calls a recogniser served by vLLM: that one starts first.
+ if(whole())return [...impl()==='vl'&&std==='B70'?[['识别模型',stdService('vllm_ocrvl','B70'),null]]:[],['整条 OCR',stdService(wholeRole(),std),null]];
  if(official())return stdKinds.map(([kind,name])=>[name,stdService(kind,std),null]);
  return [['det','文字检测'],['rec','文字识别']].map(([role,name])=>
   [name,endpointFor(role,draftRoute[role]),services.filter(s=>s.roles.includes(role)&&info.options[role]?.[s.choice]?.model&&endpointFor(role,s.choice)===s),role]);
@@ -185,15 +189,21 @@ function modelView(){
   $('#libStd').value=[stored,'UHD770','CPU',devices[0]?.device].find(d=>d&&devices.some(s=>s.device===d))||'';
  }
  $('#libStdBox').hidden=!role;
- $('#libPdf').disabled=official();
- $('#libPdf').value=official()?'ocr':localStorage.libraryPdf==='text'?'text':'ocr';
+ $('#libPdf').disabled=impl()!=='own';
+ $('#libPdf').value=impl()!=='own'?'ocr':localStorage.libraryPdf==='text'?'text':'ocr';
  ocrView();
  const missing=role&&!devices.length?'本机没有这种 OCR 服务。':'';
- $('#libImplNote').textContent=(official()
+ $('#libDeploy').disabled=vl();
+ $('#libDeploy').value=vl()?'whole':localStorage.ocrDeploy==='split'?'split':'whole';
+ $('#libImplNote').textContent=(vl()
+  ?(impl()==='vl'?'PaddleOCR 官方 PaddleOCRVL 流水线（v1.8）：版面模型 PP-DocLayoutV4 在 CPU 上找出各区域，PaddleOCR-VL-1.8 识别正文、表格和公式，输出 Markdown。识别模型在 B70 上由 vLLM 服务（BF16），在核显上用 OpenVINO（FP16）。'
+    :'zhaohb/paddleocr_vl_ov 的整条 OpenVINO 流水线：同一页的区域成批识别（每批 8 个）；版面模型是它的 PP-DocLayoutV3（OpenVINO），不是官方的 V4，结果会有差别。')+'PDF 每页渲染后整页识别。'
+  :official()
   ?`PaddleOCR 3.8.0 通用 OCR 流水线原样执行：pypdfium2 放大 2 倍渲染 → 方向分类 → 扭曲矫正 → PP-OCRv5 mobile 检测 → 行方向分类 → 识别；${whole()?'全部在一个服务进程内执行':'只有推理交给模型服务'}。不取 PDF 内嵌插图，图像向量只处理图片文件。`
   :`本项目实现：固定尺寸输入、长行切段、pdftoppm 渲染、pdfimages 取插图。${whole()?'检测、识别和前后处理在一个服务进程内；渲染和插图提取仍在建库程序内。':''}`)+missing;
  const used=(official()||whole()?['doc']:buildRoles).map(k=>[labels[k].replace('↳ ',''),endpointFor(k,draftRoute[k])]);
  if(whole())used.unshift(['OCR 服务',stdService(wholeRole(),$('#libStd').value)]);
+ if(impl()==='vl'&&$('#libStd').value==='B70')used.unshift(['识别模型',stdService('vllm_ocrvl','B70')]);
  else if(official())used.unshift(...stdKinds.map(([kind,name])=>[name,stdService(kind,$('#libStd').value)]));
  const light=pipeline()==='light';
  if(light)used.push(['图像向量',list.find(s=>s.id===select.value)]);
@@ -201,7 +211,7 @@ function modelView(){
  $('#libHistory').hidden=!current||current.status==='running'||
   !['det','rec','doc','query_embedding','rerank'].some(k=>current.route?.[k]&&current.route[k]!==draftRoute[k]);
  $('#libImageBox').hidden=$('#libImageWorkers').hidden=!light;
- $('#libPdfNote').textContent=official()?'':pdfMode()==='ocr'
+ $('#libPdfNote').textContent=impl()!=='own'?'':pdfMode()==='ocr'
   ?`不使用 pdftotext：pdftoppm 把每一页渲染成长边 2,000 像素的图 → PP-OCRv5 检测（整页缩到 736×960，保持比例）→ 从原图裁出文字行，长行在空白处切段 → 逐行识别 → 按空行和 ${cut().size} 字分块。`
   :'pdftotext 抽取文字层；没有文字层的页才用 pdftoppm 渲染后做 OCR；页内插图用 pdfimages 取出后做 OCR。OCR 为 PP-OCRv5 检测 + 识别。';
  const chips=(id,rows)=>$(id).replaceChildren(...rows.map(([name,s])=>
@@ -232,7 +242,7 @@ function pipelineView(picture){
  const device=running?job.std:$('#libStd').value;
  buildState.std=Object.fromEntries(stdKinds.map(([kind])=>[kind,stdService(kind,device)]));
  buildState.deploy=running?job.deploy||'split':deploy();
- buildState.service=buildState.deploy==='whole'?stdService(buildState.impl==='official'?'ocr_std':'ocr_own',device)||null:undefined;
+ buildState.service=buildState.deploy==='whole'?stdService(wholeRoles[buildState.impl],device)||null:undefined;
  const signature=JSON.stringify([buildState.impl,buildState.deploy,buildState.service?.choice,buildState.service?.state,Object.values(buildState.std).map(s=>[s?.choice,s?.state]),buildState.cut,buildState.chunk,buildState.pdf,light,picture?.id,picture?.state]);
  if(signature!==shown02){
   shown02=signature;
@@ -308,7 +318,7 @@ function perfView(){
  if(run.mode!=='parallel'&&total>spent)rows.push({key:'other',ms:total-spent});
  $('#libPerf').replaceChildren(...rows.map(r=>{
   const line=el('tr',''),timed=r.key!=='warmup';
-  for(const cell of [r.key==='other'?'其他（缩略图、缓存读写等）/ Other':stageNames[r.key],run.models?.[run.deploy==='whole'&&r.key==='ocr'?(run.impl==='official'?'ocr_std':'ocr_own'):run.impl==='official'&&stdStage[r.key]||stageModel[r.key]]||(run.deploy==='whole'&&stdStage[r.key]?'在整条 OCR 服务内执行':run.impl==='official'&&r.key==='render'?'pypdfium2 放大 2 倍渲染（官方 PDF 读取）· CPU':r.key==='ocr'&&run.impl==='official'?'官方流水线整页识别（含前后处理）':r.key==='ocr'&&run.pdf==='ocr'?'PDF 每页渲染后整页识别，不读文字层'
+  for(const cell of [r.key==='other'?'其他（缩略图、缓存读写等）/ Other':stageNames[r.key],run.models?.[run.deploy==='whole'&&r.key==='ocr'?wholeRoles[run.impl||'own']:run.impl==='official'&&stdStage[r.key]||stageModel[r.key]]||(run.deploy==='whole'&&stdStage[r.key]?'在整条 OCR 服务内执行':run.impl==='official'&&r.key==='render'?'pypdfium2 放大 2 倍渲染（官方 PDF 读取）· CPU':r.key==='ocr'&&run.impl==='official'?'官方流水线整页识别（含前后处理）':r.key==='ocr'&&run.pdf==='ocr'?'PDF 每页渲染后整页识别，不读文字层'
     :r.key==='chunk'?`${run.chunking==='merge'?'合并同页短段落，':''}按字符切分 ≤${sizeOf(run)[0]} 字，重叠 ${sizeOf(run)[1]} 字 · CPU（不用模型）`:stageTool[r.key])||'',
     r.count==null?'':`${count(r.count)} ${r.unit}`,num(r.ms/1000),num(active(r)/1000),r.count?num(r.ms/r.count):'',
     r.count&&active(r)&&timed?num(r.count*1000/active(r)):'',total&&timed?`${num(active(r)*100/total)}%`:''])line.append(el('td',cell));
@@ -361,7 +371,7 @@ function compareView(){
  const short=(r,k)=>r.models?.[k]||null;
  group('配置');
  add('流水线',r=>pipelineNames[r.pipeline||'light']);add('OCR 部署',r=>deployName(r.deploy));add('OCR 实现',r=>implName(r.impl));add('PDF 处理',pdfName);add('分块',chunkName);add('每块 / 重叠字数',cutName);add('执行方式',modeName);
- for(const [k,name] of [...stdKinds.map(([kind,label])=>[kind,`官方${label}模型`]),['ocr_std','官方 OCR 整条服务'],['ocr_own','本项目 OCR 整条服务'],['det','文字检测模型'],['rec','文字识别模型'],['doc','文本向量模型'],['image','图像向量模型']])add(name,r=>short(r,k));
+ for(const [k,name] of [...stdKinds.map(([kind,label])=>[kind,`官方${label}模型`]),['ocr_std','官方 OCR 整条服务'],['ocr_own','本项目 OCR 整条服务'],['ocr_vl','PaddleOCR-VL 官方流水线服务'],['ocr_vlov','PaddleOCR-VL 优化版服务'],['vllm_ocrvl','PaddleOCR-VL 识别模型（vLLM）'],['det','文字检测模型'],['rec','文字识别模型'],['doc','文本向量模型'],['image','图像向量模型']])add(name,r=>short(r,k));
  add('目录',r=>r.dirs.map(d=>d.split('/').pop()).join('、'));
  group('整体');
  add('文件',r=>r.files,null,count);add('文本块',r=>r.chunks,null,count);add('总耗时 s（不含预热）',r=>r.seconds,'min');
@@ -387,10 +397,10 @@ function runDetail(r){
  const official=r.impl==='official',whole=r.deploy==='whole',light=(r.pipeline||'light')==='light';
  const model=(name,key)=>{const [m,precision,device]=(r.models[key]||'').split(' · ');return [name,m||'未记录',precision||'—',device||'—']};
  const tool=(name,what)=>[name,what,'—','CPU'];
- const ocr=whole?[model('整条 OCR 服务（含前后处理）',official?'ocr_std':'ocr_own')]
+ const ocr=whole?[...r.models?.vllm_ocrvl?[model('识别模型（vLLM）','vllm_ocrvl')]:[],model('整条 OCR 服务（含前后处理）',wholeRoles[r.impl||'own'])]
   :official?stdKinds.map(([kind,name])=>model(name,kind)):[model('文字检测','det'),model('文字识别','rec')];
  const steps=[tool('文件解析','Python / pdfinfo'),
-  ...official?whole?[]:[tool('页面渲染','pypdfium2 放大 2 倍')]:[...r.pdf==='ocr'?[]:[tool('文字层抽取','pdftotext')],tool('页面渲染','pdftoppm'),...r.pdf!=='ocr'||light?[tool('插图提取','pdfimages')]:[]],
+  ...official?whole?[]:[tool('页面渲染','pypdfium2 放大 2 倍')]:isVl(r.impl)?[tool('页面渲染','pdftoppm'),...light?[tool('插图提取','pdfimages')]:[]]:[...r.pdf==='ocr'?[]:[tool('文字层抽取','pdftotext')],tool('页面渲染','pdftoppm'),...r.pdf!=='ocr'||light?[tool('插图提取','pdfimages')]:[]],
   ...ocr,tool('分块',`${chunkName(r)} · 每块 ${sizeOf(r)[0]} 字 · 重叠 ${sizeOf(r)[1]} 字`),
   model('文本向量','doc'),...light?[model('图像向量','image')]:[],tool('索引与清单','FAISS + JSON')];
  const box=el('div','','run-detail');
@@ -566,7 +576,7 @@ async function search(extra){
 }
 $('#libPipeline').value=localStorage.libraryPipeline==='text'?'text':'light';
 $('#libPdf').value=localStorage.libraryPdf==='text'?'text':'ocr';
-$('#libImpl').value=localStorage.ocrImpl==='own'?'own':'official';
+$('#libImpl').value=implNames[localStorage.ocrImpl]?localStorage.ocrImpl:'official';
 $('#libDeploy').value=localStorage.ocrDeploy==='split'?'split':'whole';
 $('#libDeploy').onchange=()=>{localStorage.ocrDeploy=deploy();modelView();chipView()};
 $('#libImpl').onchange=()=>{localStorage.ocrImpl=impl();modelView();chipView()};

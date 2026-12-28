@@ -311,6 +311,10 @@ def command(unit, settings):
     """Container arguments after the image, identical to deploy.sh."""
     if is_bline(unit):
         return bline.COMMAND
+    if unit.role == "vllm_ocrvl":  # as PaddleOCR serves it with vLLM
+        return ["/model", "--served-model-name", unit.model, "--dtype", "float16", "--max-model-len", "8192",
+                "--max-num-batched-tokens", "16384", "--no-enable-prefix-caching", "--mm-processor-cache-gb", "0",
+                "--trust-request-mm-kwargs", "--gpu-memory-utilization", str(vllm_pooling.MODELS[unit.role][2])]
     if is_pooling(unit):
         return ["/model", "--served-model-name", unit.model, "--runner", "pooling", "--dtype", "float16",
                 "--enforce-eager", "--max-model-len", "512",
