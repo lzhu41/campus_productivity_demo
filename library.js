@@ -99,6 +99,7 @@ function ocrView(){
  if(!info)return;
  const steps=ocrSteps(),own=!whole()&&!official();
  ocrNeeded=steps.map(([,s])=>s).filter(Boolean);
+ cardView();
  $('#libOcrSummary').textContent=`OCR：${deployName(deploy())} · ${implName(impl())} · `
   +(own?steps.map(([name,s])=>`${name} ${s?deviceName(s.device):'无'}`).join('、'):deviceName($('#libStd').value)||'无此服务');
  $('#ocrStartAll').disabled=!fresh||working||!!startingCombo||!ocrNeeded.some(s=>s.state==='stopped'&&s.managed);
@@ -106,7 +107,7 @@ function ocrView(){
  $('#ocrStopAll').disabled=!fresh||working||!!startingCombo||!ocrNeeded.some(s=>s.state!=='stopped'&&s.managed);
  const root=$('#ocrRows');
  if(root.contains(document.activeElement)&&document.activeElement.tagName==='SELECT')return;
- const signature=JSON.stringify([fresh,working,endpointId,steps.map(([name,s,pool])=>[name,s?.id,s?.state,s?.busy,s&&actionBlock(s),s&&failures.get(s.id),pool?.length])]);
+ const signature=JSON.stringify([fresh,working,endpointId,steps.map(([name,s,pool])=>[name,s?.id,s?.state,s?.busy,s&&actionBlock(s),s&&failures.get(s.id),pool?.length,s?.card])]);
  if(signature===ocrShown)return;
  ocrShown=signature;
  const head=el('div','','ocrRow head');
@@ -127,14 +128,23 @@ function ocrView(){
   row.dataset.state=s.state;row.toggleAttribute('data-selected',s.id===endpointId);
   const act=el('button',actionOf(s)==='start'?'启动':'停止'),blocked=actionBlock(s);
   act.type='button';act.disabled=!!blocked;act.title=blocked;act.style.visibility=s.managed?'':'hidden';
-  act.onclick=()=>{endpointId=s.id;serviceView();serviceAction(actionOf(s))};
-  const state=el('span',serviceStates[s.state],'ocrState');state.dataset.state=s.state;
+  act.onclick=()=>{endpointId=s.id;serviceView();serviceAction(actionOf(s),ocrCard(s))};
+  const state=el('span',serviceStates[s.state]+(s.card!=null?` · 卡 ${s.card}`:''),'ocrState');state.dataset.state=s.state;
   row.append(state,act);
   if(s.state==='stopped'&&failures.get(s.id))row.append(el('small',failures.get(s.id)));
   // the test panel below follows the row clicked
   row.onclick=e=>{if(!e.target.closest('button,select')){endpointId=s.id;serviceView()}};
   return row;
  }));
+}
+// On a machine with several B70 cards, the OCR models on a B70 start on the card picked here.
+const ocrCard=s=>s.cards?{card:+$('#libCard').value}:null;
+function cardView(){
+ const cards=Math.max(0,...ocrNeeded.map(s=>s.cards||0)),box=$('#libCardBox'),select=$('#libCard');
+ box.hidden=!cards;
+ if(!cards||select.options.length===cards)return;
+ select.replaceChildren(...Array.from({length:cards},(_,i)=>new Option(`卡 ${i}`,i)));
+ select.value=+localStorage.ocrCard<cards?localStorage.ocrCard:'0';
 }
 async function stopAll(){
  const running=ocrNeeded.filter(s=>s.state!=='stopped'&&s.managed);
@@ -563,7 +573,8 @@ $('#libImpl').value=implNames[localStorage.ocrImpl]?localStorage.ocrImpl:'offici
 $('#libDeploy').value=localStorage.ocrDeploy==='split'?'split':'whole';
 $('#libDeploy').onchange=()=>{localStorage.ocrDeploy=deploy();modelView();chipView()};
 $('#libImpl').onchange=()=>{localStorage.ocrImpl=impl();modelView();chipView()};
-$('#ocrStartAll').onclick=async()=>{await startAll(ocrNeeded.filter(s=>s.state==='stopped'&&s.managed));ocrView()};
+$('#ocrStartAll').onclick=async()=>{await startAll(ocrNeeded.filter(s=>s.state==='stopped'&&s.managed),ocrCard);ocrView()};
+$('#libCard').onchange=()=>{localStorage.ocrCard=$('#libCard').value;ocrShown='';ocrView()};
 $('#ocrStopAll').onclick=()=>stopAll();
 // The model chips of 03 (build and search) follow every service refresh, like the OCR rows of 01.
 afterServices=modelView;

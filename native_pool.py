@@ -69,8 +69,11 @@ class Child:
                 raise InputError("Invalid CPU settings")
             self.settings = settings.copy()
             self.cpus = affinity.resolve(self.settings)
-        elif settings is not None:
+        elif settings is not None and (not spec[1].startswith("GPU") or not isinstance(settings, dict)
+                                       or settings.keys() != {"card"}):
             raise InputError("CPU settings require a CPU service")
+        elif settings is not None:  # which B70 card: already resolved into the target of the spec
+            self.settings = settings.copy()
         self.instance = secrets.token_hex(16)
         self.auth = "Bearer " + secrets.token_urlsafe(32)
         self.control = self.proc = self.port = None

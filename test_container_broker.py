@@ -27,6 +27,7 @@ class BrokerTests(unittest.TestCase):
         self.vacant = stub("container_broker.vacant")
         stub("container_broker.render", side_effect=lambda device: (
             Path("/dev/dri/renderD129" if device == "B70" else "/dev/dri/renderD128"), 44, None))
+        stub("container_broker.renders", side_effect=lambda device: [cb.render(device)])
         stub("container_broker.model_dir", side_effect=lambda root, unit: self.broker.folder(unit))
         self.ready = stub("container_broker.ready", return_value=True)
         stub("os.getuid", create=True, return_value=1000)
@@ -92,7 +93,7 @@ class BrokerTests(unittest.TestCase):
 
     def call(self, action="start", key="CPU/doc", **kwargs):
         device, role = key.split("/")
-        settings = defaults("UHD770" if device == "B70" and role != "llm" else device)
+        settings = defaults("CARD" if device == "B70" and role != "llm" else device)
         request = dict(action=action, id=key, confirm=True, settings=settings)
         return self.broker.request({**request, **kwargs})
 
@@ -137,6 +138,20 @@ class BrokerTests(unittest.TestCase):
         self.add(self.broker.units["B70/rerank"])
         self.containers["case1-b70-35-39127"]["State"]["Status"] = "exited"
         self.assertTrue(self.call(key="B70/llm")["ok"])
+
+    def test_small_model_goes_on_the_card_asked_for(self):
+        self.broker.allow_b70 = True
+        cards = [(Path(f"/dev/dri/renderD{n}"), 44, None) for n in (129, 130)]
+        with patch("container_broker.renders", return_value=cards):
+            self.assertTrue(self.call(key="B70/det", settings={"card": 1})["ok"])
+            args, = self.created
+            self.assertEqual([args[i+1] for i, a in enumerate(args) if a == "--device"], ["/dev/dri/renderD130"])
+            info = self.containers[self.broker.units["B70/det"].name]
+            info["HostConfig"]["Devices"] = [dict(PathOnHost="/dev/dri/renderD130")]
+            self.assertEqual(cb.launch_settings(self.broker.units["B70/det"], info), {"card": 1})
+            self.assertTrue(self.broker.matches(self.broker.units["B70/det"], info))
+            self.assertFalse(self.call(key="B70/rec", settings={"card": 2})["ok"])
+            self.assertFalse(self.call(key="B70/rec", settings={})["ok"])
 
     def test_large_model_spans_tp_times_dp_cards(self):
         self.broker.allow_b70 = True

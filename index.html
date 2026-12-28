@@ -323,6 +323,7 @@ main section[id]>.foldHead{min-height:49px}
 <label title="整条：整条 OCR 流水线起一个服务；拆分：每个模型单独起服务">OCR 部署 <select id="libDeploy"><option value="whole" selected>整条流水线一个服务</option><option value="split">拆分成多个模型服务</option></select></label>
 <label title="官方：PaddleOCR 通用 OCR 流水线的渲染、前后处理和步骤；本项目：此前自行实现的 OCR；PaddleOCR-VL：版面分析 + 多模态识别，输出 Markdown">OCR 实现 <select id="libImpl"><option value="official" selected>官方 PaddleOCR 流水线</option><option value="own">本项目实现</option><option value="vl">PaddleOCR-VL 1.8 官方流水线</option><option value="vlov">PaddleOCR-VL 1.8 OpenVINO 优化版（zhaohb）</option></select></label>
 <label id="libStdBox">OCR 设备 <select id="libStd"></select></label>
+<label id="libCardBox" hidden title="这台机器有多张 B70：OCR 里放在 B70 上的模型从这张卡启动；已在运行的要先停止再启动才会换卡">B70 卡 <select id="libCard"></select></label>
 <div class="ocrActs"><button type="button" id="ocrStartAll">全部启动</button><button type="button" id="ocrStopAll">全部停止</button></div>
 <div id="ocrRows" role="table" aria-label="OCR 各步骤的模型服务"></div>
 <small id="libImplNote"></small></div>

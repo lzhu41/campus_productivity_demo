@@ -181,13 +181,21 @@ class Services:
 
     def device(self, ident):
         """The kind of settings a service takes; a local LLM occupies the B70 slot."""
-        # Only the two large engines on the B70 have settings. A GPU graph, on either GPU, takes none.
+        # The two large engines on the B70 have their launch settings; a small model on a B70,
+        # which card it goes on. A graph on the iGPU takes none.
         if ident == bline.IDENT:
             return "BLINE"
-        if (ident == "B70/vLLM" and SITE["llm_local"]
-                or self.items[ident].device == "B70" and self.items[ident].key != "answer"):
+        if ident == "B70/vLLM" and SITE["llm_local"]:
             return "UHD770"
+        if self.items[ident].device == "B70" and self.items[ident].key != "answer":
+            native = self.catalog.native.get(ident)
+            # PaddleOCR-VL's official pipeline on the B70 asks the vLLM service, which has the card
+            return "CARD" if not native or str(native[1]).startswith("GPU") else "UHD770"
         return self.items[ident].device
+
+    def cards(self, ident):
+        """How many B70 cards a small model may be placed on; none where it has no choice."""
+        return len(self.catalog.cards) if self.device(ident) == "CARD" and len(self.catalog.cards) > 1 else 0
 
     def rows(self, observations):
         return [self.public(ident, observations[ident]) for ident in self.items]
@@ -243,6 +251,10 @@ class Services:
                 result["mtp_reason"] = MTP_REASON
         if item.key in vllm_pooling.KINDS:  # fixed by the broker, not a setting of the page
             result["memory_share"] = vllm_pooling.MODELS[item.key][2]
+        if self.cards(ident):  # where it runs, and how many cards the page may choose from
+            result["cards"] = self.cards(ident)
+            placed = (info.get("affinity") if native else info.get("settings")) or {}
+            result["card"] = placed.get("card", 0) if result["state"] != "stopped" else None
         warm = self.warms.get(ident)
         valid = bool(warm and warm["instance"] == instance and state == "online"
                      and warm["until"] > time.monotonic())

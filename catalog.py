@@ -88,12 +88,31 @@ def hardware():
         # "UHD770" is the service key of the integrated GPU, whatever its model.
         if device.startswith("GPU") and "INTEGRATED" in str(core.get_property(device, "DEVICE_TYPE")).upper():
             targets["UHD770"] = device
-        elif (device.startswith("GPU") and card_present()
-              and is_b70(str(core.get_property(device, "FULL_DEVICE_NAME")))):
-            targets["B70"] = device
         elif device == "NPU":
             targets["NPU"] = device
+    cards = b70_targets(core)
+    if cards:
+        targets["B70"] = cards[0]  # card 0, where the broker puts a small model by default
     return targets
+
+
+def b70_targets(core=None):
+    """The OpenVINO devices of the B70 cards in PCI order, the order of the broker and the monitor."""
+    if not card_present():
+        return []
+    if core is None:
+        import openvino as ov
+        core = ov.Core()
+    found = []
+    for device in core.available_devices:
+        if device.startswith("GPU") and is_b70(str(core.get_property(device, "FULL_DEVICE_NAME"))):
+            try:
+                pci = core.get_property(device, "DEVICE_PCI_INFO")
+                place = (pci.domain, pci.bus, pci.device, pci.function)
+            except (RuntimeError, AttributeError, TypeError):
+                place = (0, 0, 0, 0)
+            found.append((place, int(device.partition(".")[2] or 0), device))
+    return [device for *_, device in sorted(found)]
 
 
 def card_present():
@@ -123,6 +142,10 @@ class Catalog:
         self.ovms = {}  # ident -> (variant, device)
         self.combined = set()
         self.inventory = {}
+        try:  # the B70 cards a small model may be placed on; an OCR step on a B70 offers them
+            self.cards = b70_targets() if args.mode != "demo" else []
+        except (ImportError, RuntimeError):
+            self.cards = []
         self.baseline = {k: v[0] for k, v in self.remote.items()}
         for device in ("baseline", *SHIFT):
             route = self.baseline if device == "baseline" else {

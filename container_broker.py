@@ -108,8 +108,13 @@ def is_vllm(unit):
 
 
 def kind(unit):
-    """Which settings a unit takes: vLLM arguments, CPU binding, or none for a GPU."""
-    return "BLINE" if is_bline(unit) else "B70" if is_vllm(unit) else "CPU" if unit.device == "CPU" else "UHD770"
+    """Which settings a unit takes: vLLM arguments, CPU binding, the card of a small model on
+    a B70, or none for the iGPU."""
+    if is_bline(unit):
+        return "BLINE"
+    if is_vllm(unit):
+        return "B70"
+    return "CPU" if unit.device == "CPU" else "CARD" if unit.device == "B70" else "UHD770"
 
 
 def is_extra_llm(unit):
@@ -227,6 +232,10 @@ def nodes(unit, settings):
         return [card[:2] for card in renders("B70")[:2]]
     need = parallel(settings) if is_vllm(unit) else 1
     if need == 1:
+        if unit.device == "B70" and not is_vllm(unit):
+            cards = renders("B70")
+            require(settings.get("card", 0) < len(cards), "No such B70 card")
+            return [cards[settings.get("card", 0)][:2]]
         return [render(unit.device)[:2]]
     cards = renders("B70")
     require(need <= len(cards), "TP x DP exceeds the number of B70 cards")
@@ -359,6 +368,10 @@ def launch_settings(unit, info):
     if is_bline(unit):  # containers made before the settings existed carry an empty label
         saved = json.loads((info["Config"].get("Labels") or {}).get(LABEL) or "{}")
         return validate_settings("BLINE", saved or defaults("BLINE"))
+    if unit.device == "B70":  # the card it maps; containers made before the setting carry none
+        mapped = [d["PathOnHost"] for d in info["HostConfig"].get("Devices") or []]
+        cards = [str(card[0]) for card in renders("B70")]
+        return {"card": cards.index(mapped[0]) if len(mapped) == 1 and mapped[0] in cards else 0}
     if unit.device != "CPU":
         return {}
     saved = (info["Config"].get("Labels") or {}).get(LABEL)

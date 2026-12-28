@@ -42,7 +42,8 @@ def idle(rows):
     busy = [r["id"] for r in rows if r.get("busy") or r["state"] == "loading"]
     if busy:
         raise SystemExit("有任务在运行或模型在加载，稍后再更新: "+", ".join(busy))
-    return [r["id"] for r in rows if r["state"] == "online" and r["name"].startswith(("Runtime ", "GenAI "))]
+    return [(r["id"], r.get("card")) for r in rows
+            if r["state"] == "online" and r["name"].startswith(("Runtime ", "GenAI "))]
 
 
 def point(root, folder):
@@ -104,9 +105,10 @@ def restore(page, ids):
     if not ids:
         return
     page.head["X-Workspace"] = page.call("session", {})["token"]
-    for ident in ids:
-        try:
-            page.call("service", dict(id=ident, action="start", confirm=True), timeout=400)
+    for ident, card in ids:
+        try:  # back on the B70 card it ran on
+            page.call("service", dict(id=ident, action="start", confirm=True,
+                                      **({"settings": {"card": card}} if card else {})), timeout=400)
             print("恢复", ident)
         except OSError as exc:
             print("未能恢复", ident, exc)

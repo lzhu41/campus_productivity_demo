@@ -16,6 +16,8 @@ def defaults(device):
         return BLINE.copy()
     if device == "CPU":
         return {"mode": "auto"}
+    if device == "CARD":  # a small model on a B70: which card, in PCI order
+        return {"card": 0}
     return VLLM.copy() if device == "B70" else {}
 
 
@@ -27,6 +29,9 @@ def validate_settings(device, settings):
         resolve(settings)
     elif device == "BLINE":
         validate_bline(settings)
+    elif device == "CARD":
+        if settings.keys() != {"card"} or type(settings["card"]) is not int or not 0 <= settings["card"] < 8:
+            raise InputError("B70 卡号无效 / Invalid card")
     elif device == "B70":
         if settings.keys() != VLLM.keys():
             raise InputError("仅允许已列出的 vLLM 参数 / Invalid vLLM fields")
@@ -76,7 +81,7 @@ def plan(item, settings, kind=None):
     elif item.device == "CPU":
         from affinity import resolve
         result["cpus"] = resolve(settings)
-    elif item.device == "B70":
+    elif item.device == "B70" and kind == "B70":
         result["mtp_reason"] = MTP_REASON
         result["arguments"] = {f"--{k.replace('_', '-')}": settings[k]
                                for k in ("gpu_memory_utilization", "max_model_len", "max_num_seqs",

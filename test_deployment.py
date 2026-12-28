@@ -82,7 +82,7 @@ class EmbeddingTests(unittest.IsolatedAsyncioTestCase):
             services = Services(catalog)
             self.assertEqual(services.managed["B70/OVMS/rerank"], "B70/rerank")
             self.assertEqual(services.managed["B70/vLLM"], "B70/llm")
-            self.assertEqual(services.device("B70/OVMS/rerank"), "UHD770")
+            self.assertEqual(services.device("B70/OVMS/rerank"), "CARD")
             self.assertEqual(services.device("B70/vLLM"), "B70")
 
 
@@ -100,6 +100,10 @@ class DeploymentTests(unittest.TestCase):
                 validate_settings("B70", dict(VLLM, **patch_fields))
         with self.assertRaises(InputError):
             validate_settings("UHD770", {"cpus": [1]})
+        self.assertEqual(validate_settings("CARD", {"card": 1}), {"card": 1})
+        for bad in ({}, {"card": -1}, {"card": 8}, {"card": True}, {"card": 0, "x": 1}):
+            with self.assertRaises(InputError):
+                validate_settings("CARD", bad)
 
     def test_broker_verdict_gates_managed_services(self):
         import asyncio

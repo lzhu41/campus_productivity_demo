@@ -586,7 +586,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if "loading" in (running.get("B70/vLLM", ("",))[0], running.get(bline.IDENT, ("",))[0]):
             raise InputError("大模型正在加载，完成后再启动小模型 / Wait for the large model")
-        vram.small(item.key, card_memory())
+        card = settings.get("card", 0)
+        vram.small(item.key, card_memory((card,)) if len(self.server.catalog.cards) > 1 else card_memory())
 
     def service_action(self, session, data):
         srv = self.server
@@ -599,7 +600,7 @@ class Handler(BaseHTTPRequestHandler):
         if action != "warm" and self.headers.get("X-Campus-UI") != "1":
             return self.respond(403, error="仅允许工作台页面 / Workbench page only")
         fields = {"id", "action"} if action == "warm" else {"id", "action", "confirm"}
-        if action == "apply":
+        if action == "apply" or action == "start" and "settings" in data:
             fields.add("settings")
         if set(data) != fields or (action != "warm" and data["confirm"] is not True):
             raise InputError("请明确确认受管实例变更 / Confirmation required")
@@ -618,6 +619,10 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     device = services.device(ident)
                     settings = validate_settings(device, data.get("settings", defaults(device)))
+                    if device == "CARD" and settings["card"] >= max(1, len(srv.catalog.cards)):
+                        raise InputError("没有这张 B70 卡 / No such card")
+                    if action == "apply" and device == "CARD":
+                        raise InputError("换卡请先停止再启动 / Stop, then start on the other card")
                     if action != "stop":
                         self.fits(services, ident, settings)
                     if ident in services.managed:
@@ -635,7 +640,10 @@ class Handler(BaseHTTPRequestHandler):
                         self.instances(services, (ident,))
                         message = "已应用，重新预热后执行 / Applied; warm again"
                     elif action == "start":
-                        srv.pool.start(ident, srv.catalog.native[ident])
+                        spec = srv.catalog.native[ident]
+                        if device == "CARD" and srv.catalog.cards:
+                            spec = (spec[0], srv.catalog.cards[settings["card"]], spec[2])
+                        srv.pool.start(ident, spec, settings if device == "CARD" else None)
                         self.instances(services, (ident,))
                         message = "服务已就绪 / Ready"
                     else:

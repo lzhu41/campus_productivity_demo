@@ -459,7 +459,8 @@ async function startCombo(){
  await startAll(services.filter(s=>listed.has(s.id)&&s.state==='stopped')
   .sort((a,b)=>a.roles.includes('plan')-b.roles.includes('plan')));
 }
-async function startAll(wanted){
+const ocrPlace=s=>typeof ocrCard==='function'&&ocrNeeded.some(x=>x.id===s.id)?ocrCard(s):null;
+async function startAll(wanted,settingsOf=ocrPlace){
  failures.clear();let done=0;
  busy(true);$('#stop').disabled=true;
  try{
@@ -467,7 +468,7 @@ async function startAll(wanted){
    startingCombo=`启动中 ${++done} / ${wanted.length} · ${s.model.replace('BAAI/','')}`;serviceView();
    if(!s.managed){failures.set(s.id,s.reason||'不可启停 / Not managed');continue}
    for(let attempt=0;;attempt++){
-    try{await post('service',{id:s.id,action:'start',confirm:true});break}
+    try{const settings=settingsOf(s);await post('service',{id:s.id,action:'start',confirm:true,...settings?{settings}:{}});break}
     catch(e){
      // another action holds the platform: wait for it rather than skip the model
      if(attempt<60&&e.message.includes('Server busy')){await new Promise(go=>setTimeout(go,5000));continue}
@@ -744,14 +745,16 @@ async function refreshServices(){
 function say(id,text,bad=false){
  messages.set(id,text);badMessages[bad?'add':'delete'](id);
 }
-async function serviceAction(action){
+async function serviceAction(action,settings=null){
  const s=selectedService();
+ // an OCR model on a B70 starts on the card picked in the OCR setup, wherever it is started from
+ if(!settings)settings=ocrPlace(s);
  const restart=s.device==='B70'&&s.roles.includes('plan')?(site.llm_local?'大模型重新加载需要一些时间。':'B70 大模型重新加载需要数分钟。'):'';
  if(action==='stop'&&!window.confirm(`确认停止 ${s.model} · ${deviceName(s.device)}？\n所有正在使用它的人都会受影响。${restart}`))return;
  say(s.id,{start:'启动中 / Starting…',warm:'预热中 / Warming…',stop:'停止中 / Stopping…'}[action]);
  busy(true);$('#stop').disabled=true;serviceView();
  try{
-  const result=await post('service',action==='warm'?{id:s.id,action}:{id:s.id,action,confirm:true});
+  const result=await post('service',action==='warm'?{id:s.id,action}:{id:s.id,action,confirm:true,...settings&&action==='start'?{settings}:{}});
   if(action!=='warm')for(const [side,step] of Object.entries(steps)){
    if(step.preview?.services.some(item=>item.id===s.id)){
     step.prepared=null;$('#'+side+'Prep').textContent='服务变更 · 请重新预热 / Warm again';

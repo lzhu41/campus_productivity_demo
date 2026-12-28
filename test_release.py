@@ -45,7 +45,7 @@ class ReleaseTest(unittest.TestCase):
         rows = [dict(id="CPU/OVMS/rerank", state="online", name="CPU/OVMS/rerank"),
                 dict(id="siglip:CPU", state="online", name="Runtime · siglip:CPU"),
                 dict(id="x:CPU", state="stopped", name="GenAI · x:CPU")]
-        self.assertEqual(apply.idle(rows), ["siglip:CPU"])
+        self.assertEqual(apply.idle(rows), [("siglip:CPU", None)])
         with self.assertRaises(SystemExit):
             apply.idle(rows+[dict(id="B70/vLLM", state="loading", name="B70/vLLM")])
 
