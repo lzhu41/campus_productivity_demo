@@ -265,6 +265,11 @@ mkdir models && tar -xjf vits-melo-tts-zh_en.tar.bz2 -C models   # k2-fsa/sherpa
 `<root>/models/qwen4-35b-a3b-bline/`（权重，可从 `~/models` 硬链接）加本机 Docker 镜像 `bline:ad1405d-neo26.44` 即出现在 01。
 它独占 B70，和 vLLM 35B 二选一；先停一个再启动另一个。密钥由启停代理生成在 `<root>/private/bline-api-key`。
 
+## 核显上的其他大模型（OVMS）
+
+`<root>/models/llm/<目录>/`（导出的 OpenVINO 模型加 `ovms --configure` 生成的 graph.pbtxt，可从 `~/models` 硬链接）存在即出现在 01，
+目录名、端口和镜像见 `igpu_llm.py`。Qwen4-35B 与本机原 35B 二选一；两个 9B 可同时运行。
+
 ## NPU 服务（Core Ultra）
 
 有 NPU 的机器在 01 的 NPU 区块列出：BGE 向量与重排（INT8）、Whisper INT8、SigLIP2、Qwen3-VL 向量与重排、PP-OCRv5 识别、PP-OCRv5 server 检测。

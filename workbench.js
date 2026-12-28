@@ -1117,7 +1117,7 @@ let detected={};
 const modelColors={'bge-large-zh-v1.5':'#2563eb','bge-reranker-large':'#7c3aed','bge-reranker-base':'#c084fc',
  'whisper-large-v3-turbo':'#f59e0b','PP-OCRv5 mobile det':'#059669','PP-OCRv5 server det':'#84cc16',
  'PP-OCRv5 mobile rec':'#0891b2','PP-OCRv5 server rec':'#67e8f9','SigLIP2-base-patch16-224':'#ea580c',
- 'Qwen3-VL-Embedding-2B':'#db2777','Qwen3-VL-Reranker-2B':'#f9a8d4','Qwen3.6-35B-A3B-AWQ':'#dc2626','Qwen4-35B-A3B-B-Line':'#ea580c'};
+ 'Qwen3-VL-Embedding-2B':'#db2777','Qwen3-VL-Reranker-2B':'#f9a8d4','Qwen3.6-35B-A3B-AWQ':'#dc2626','Qwen4-35B-A3B-B-Line':'#ea580c','Qwen4-35B-A3B':'#f97316','Qwen3.5-9B':'#b91c1c'};
 const modelColor=model=>modelColors[model.replace('BAAI/','')]||'#94a3b8';
 function hardwareBlocks(shown){
  const gpus=detected.gpus||[],integrated=gpus.find(g=>g.integrated),cards=gpus.filter(g=>!g.integrated);
@@ -1158,7 +1158,7 @@ function allocation(s){
 const parameterCounts={'bge-large-zh-v1.5':325522944,'bge-reranker-large':559891971,'bge-reranker-base':278044931,
  'whisper-large-v3-turbo':809e6,'PP-OCRv5 mobile det':1.19e6,'PP-OCRv5 mobile rec':4.15e6,
  'PP-OCRv5 server det':22e6,'PP-OCRv5 server rec':21.1e6,'SigLIP2-base-patch16-224':375e6,
- 'Qwen3-VL-Embedding-2B':1.72e9,'Qwen3-VL-Reranker-2B':1.72e9,'Qwen3.6-35B-A3B-AWQ':35e9,'Qwen4-35B-A3B-B-Line':35e9};
+ 'Qwen3-VL-Embedding-2B':1.72e9,'Qwen3-VL-Reranker-2B':1.72e9,'Qwen3.6-35B-A3B-AWQ':35e9,'Qwen4-35B-A3B-B-Line':35e9,'Qwen4-35B-A3B':35e9,'Qwen3.5-9B':9e9};
 function paramText(s){
  const name=s.model.replace('BAAI/',''),n=parameterCounts[name];
  if(!n)return '参数 N/A';

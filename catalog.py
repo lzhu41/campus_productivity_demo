@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 
 import bline
 import extra_models
+import igpu_llm
 import npu
 import ovms_extra
 import std_ocr
@@ -158,6 +159,7 @@ class Catalog:
         if args.weights and args.mode != "demo":
             self.discover_ovms(args.weights.resolve())
             self.discover_bline(args.weights.resolve())
+            self.discover_igpu_llm(args.weights.resolve())
             self.discover_npu(args.weights.resolve(), args.ir_root.resolve() if args.ir_root else None)
         if args.vl_root:
             for role in ("Embedding", "Reranker"):
@@ -289,6 +291,17 @@ class Catalog:
                             "OpenVINO Runtime "+runtime, device_label("NPU")]
                 self.add(key, ident, "NPU", meta, "start", True)
 
+    def discover_igpu_llm(self, weights):
+        found = [role for role in igpu_llm.VARIANTS if igpu_llm.present(weights, role)]
+        if not found or "UHD770" not in hardware():
+            return
+        for role in found:
+            item = igpu_llm.VARIANTS[role]
+            meta = [item.title, item.precision, item.parameters, round(igpu_llm.size(weights, role), 3),
+                    item.framework, device_label("UHD770")]
+            for key in LLM:
+                self.add(key, igpu_llm.ident(role), "UHD770", list(meta), "start", True)
+
     def discover_bline(self, weights):
         """A second large model, on machines whose own B70 serves the first one."""
         if not (card_present() and "B70" in self.remote.get("answer", ()) and bline.present(weights)):
@@ -365,7 +378,7 @@ class Catalog:
             if not isinstance(ident, str) or ident not in self.options[k]:
                 raise InputError("模型已变化，请刷新 / Unknown model")
             meta[k] = self.options[k][ident]["profile"]
-            if ident not in self.native:
+            if ident not in self.native and not igpu_llm.role_of(ident):
                 remote[k] = self.options[k][ident]["device"]
         if len({route[k] for k in LLM}) != 1:
             raise InputError("规划、检索词与回答必须复用同一个 LLM / Select one shared LLM")
@@ -373,6 +386,8 @@ class Catalog:
         cfg = freeze(self.config, self.remote, remote, self.args.uhd_port_offset)
         if route["answer"] == bline.IDENT:
             cfg["llm"] = bline.config(self.args.weights.resolve())
+        if igpu_llm.role_of(route["answer"]):
+            cfg["llm"] = igpu_llm.config(igpu_llm.role_of(route["answer"]))
         query = route["query_embedding"]
         if query in self.combined:
             # Query and document devices may differ. Never borrow the current doc route.

@@ -11,6 +11,7 @@ from monitor import process_memory
 import ovms_extra
 import vllm_pooling
 import bline
+import igpu_llm
 from catalog import LLM
 from deployment_config import Broker, MTP_REASON, defaults
 from ingest import InputError
@@ -86,7 +87,7 @@ class Service:
                 ready = await client.get(base+"/health")
             elif self.key == "answer":
                 path = u.path.removesuffix("/chat/completions") + "/models"
-                ready = await client.get(base+("/v2/health/ready" if SITE["llm_local"] else "/health"))
+                ready = await client.get(base+("/v2/health/ready" if SITE["llm_local"] or path.startswith("/v3/") else "/health"))
             else:
                 path = u.path.removesuffix("/infer") if u.path.endswith("/infer") else "/v3/models"
                 ready = await client.get(base+"/v2/health/ready")
@@ -150,6 +151,14 @@ class Services:
                                               tuple(option["profile"]))
             if self.broker:
                 self.managed[bline.IDENT] = bline.BROKER
+        for role, item in igpu_llm.VARIANTS.items():
+            ident = igpu_llm.ident(role)
+            option = catalog.options.get("answer", {}).get(ident)
+            if option:
+                self.items[ident] = Service(ident, "answer", "UHD770", igpu_llm.config(role)["url"], item.served,
+                                            tuple(option["profile"]))
+                if self.broker:
+                    self.managed[ident] = "UHD770/"+role
         for ident, option in catalog.extra.items():
             if ident in catalog.native or ident in catalog.ovms:
                 continue
@@ -210,7 +219,7 @@ class Services:
         elif ident in self.managed:
             info = self.broker_state.get(self.managed[ident], {})
             managed = info.get("enabled", False)
-            if ident in self.catalog.extra or ident in self.catalog.ovms or ident == bline.IDENT:
+            if ident in self.catalog.extra or ident in self.catalog.ovms or ident == bline.IDENT or igpu_llm.role_of(ident):
                 choice = ident
             reason = info.get("reason") or ("" if info else "代理不可用，无法启停 / Broker unavailable")
             result.update(start_ms=info.get("start_ms"), memory=info.get("memory"))
@@ -277,7 +286,7 @@ class Services:
         api.native[key] = ovms_extra.Client(api.client, name, device, tokenizer)
 
     def resolve(self, key, choice):
-        if choice in self.catalog.native or choice in self.catalog.ovms or choice == bline.IDENT:
+        if choice in self.catalog.native or choice in self.catalog.ovms or choice == bline.IDENT or igpu_llm.role_of(choice):
             return choice
         if key == "query_embedding" and choice in self.catalog.combined:
             key = "doc"

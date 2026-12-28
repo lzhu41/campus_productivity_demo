@@ -24,6 +24,7 @@ import time
 
 import affinity
 import bline
+import igpu_llm as llms
 import monitor
 import ovms_extra
 import vllm_pooling
@@ -75,6 +76,11 @@ def units(prefix="case1", offset=0, igpu_llm=False, weights=None):
         for name, (folder, small, _) in vllm_pooling.MODELS.items():
             result[f"B70/{name}"] = Unit("B70", name, small+offset, folder, folder,
                                          f"{prefix}-{name.replace('_', '-')}-{small+offset}")
+    for role, item in llms.VARIANTS.items():
+        if weights and llms.present(weights, role):
+            own = item.port+offset
+            result[f"UHD770/{role}"] = Unit("UHD770", role, own, item.folder, item.served,
+                                            f"{prefix}-{role.replace('_', '-')}-{own}")
     for name, item in ovms_extra.VARIANTS.items():
         if weights and ovms_extra.present(weights, name):
             for device in ovms_extra.OFFSET:
@@ -103,6 +109,18 @@ def is_vllm(unit):
 def kind(unit):
     """Which settings a unit takes: vLLM arguments, CPU binding, or none for a GPU."""
     return "B70" if is_vllm(unit) else "CPU" if unit.device == "CPU" else "UHD770"
+
+
+def is_extra_llm(unit):
+    return unit.role in llms.VARIANTS
+
+
+def image_of(unit):
+    """(what `docker create` is given, the id a container of this unit must have)."""
+    if is_extra_llm(unit):
+        image = llms.VARIANTS[unit.role].image
+        return image, image
+    return OVMS_IMAGE, OVMS_ID
 
 
 def is_bline(unit):
@@ -230,6 +248,8 @@ def is_classic(unit):
 
 def base_dir(root, unit):
     """CPU graphs and the LLM weights sit in the root; GPU graphs of small models in uhd."""
+    if is_extra_llm(unit):
+        return llms.folder(root, unit.role)
     if unit.role in ovms_extra.VARIANTS:
         return ovms_extra.folder(root, unit.role, unit.device)
     if is_pooling(unit):
@@ -244,7 +264,9 @@ def model_dir(root, unit):
     files = list(folder.rglob("*"))
     require(all(not p.is_symlink() and (p.is_file() or p.is_dir()) for p in files),
             "Unsafe model tree")
-    if is_pooling(unit):
+    if is_extra_llm(unit):
+        require((folder/"graph.pbtxt").is_file() and any(folder.glob("*.bin")), "Missing model weights")
+    elif is_pooling(unit):
         require(vllm_pooling.present(root, unit.role), "Missing model weights")
     elif is_bline(unit):
         require(any(folder.glob("*.safetensors")), "Missing model weights")
@@ -416,7 +438,7 @@ class Broker:
             mounts = [m for m in info["Mounts"] if m["Destination"] == "/model"]
             devices = [d["PathOnHost"] for d in host.get("Devices") or []]
             expected = [str(node) for node, _ in nodes(unit, launch_settings(unit, info))]
-            return (info["Image"] == (VLLM_ID if is_vllm(unit) or is_pooling(unit) else OVMS_ID)
+            return (info["Image"] == (VLLM_ID if is_vllm(unit) or is_pooling(unit) else image_of(unit)[1])
                     and info["Config"]["Cmd"] == command(unit, launch_settings(unit, info))
                     and host["PortBindings"] == {"8000/tcp": [{"HostIp": "127.0.0.1",
                                                               "HostPort": str(unit.port)}]}
@@ -431,7 +453,16 @@ class Broker:
             info = inspect(other.name)
             require(not info or info["State"]["Status"] != "running", TAKEN)
 
+    def one_large_model(self, unit):
+        """The machine's own iGPU model and one too large to share memory with it: one at a time."""
+        alone = [u for u in self.units.values() if is_extra_llm(u) and llms.VARIANTS[u.role].alone]
+        own = [u for u in self.units.values() if u.device == "UHD770" and u.role == "llm"]
+        for other in own if unit in alone else alone if unit in own else []:
+            info = inspect(other.name)
+            require(not info or info["State"]["Status"] != "running", llms.TAKEN)
+
     def startable(self, unit, settings=None):
+        self.one_large_model(unit)
         if unit.device == "B70":
             require(self.allow_b70, "B70 disabled by operator")
             if not is_bline(unit):
@@ -481,7 +512,7 @@ class Broker:
             args += ["--shm-size", "2g", "-e", "HOME=/tmp", "-e", "HF_HUB_OFFLINE=1",
                      "-e", "VLLM_NO_USAGE_STATS=1", VLLM]
         else:
-            args.append(OVMS_IMAGE)
+            args.append(image_of(unit)[0])
         return args + command(unit, settings)
 
     def current(self, unit):
@@ -562,7 +593,7 @@ class Broker:
                     self.startable(unit)
                 except Refused as exc:
                     # The other large model holds the card: that is stopped, not broken. A start says why.
-                    if str(exc) != TAKEN:
+                    if str(exc) not in (TAKEN, llms.TAKEN):
                         raise
                 item["enabled"] = True
                 return item
