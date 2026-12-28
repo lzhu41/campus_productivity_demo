@@ -210,7 +210,8 @@ function modelView(){
  if(whole())used.unshift(['OCR 服务',stdService(wholeRole(),$('#libStd').value)]);
  if(impl()==='vl'&&$('#libStd').value==='B70')used.unshift(['识别模型',stdService('vllm_ocrvl','B70')]);
  else if(official())used.unshift(...stdKinds.map(([kind,name])=>[name,stdService(kind,$('#libStd').value)]));
- const able=!!(vlEmbed()&&vlRank()),option=$('#libPipeline option[value="multimodal"]');
+ const able=!services.length||!!(vlEmbed()&&vlRank()),  // unknown until the services are listed
+      option=$('#libPipeline option[value="multimodal"]');
  multimodalLabel||=option.textContent;
  option.disabled=!able;text(option,able?multimodalLabel:'多模态 · 本机没有 Qwen3-VL 向量和重排模型');
  if(!able&&services.length&&pipeline()==='multimodal')$('#libPipeline').value='light';
