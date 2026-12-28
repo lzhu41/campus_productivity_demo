@@ -232,6 +232,8 @@ class Catalog:
         ov_model = (folder/paddle_vl.OV_MODEL/"llm_stateful.bin").is_file()
         vllm = vllm_pooling.present(weights, "vllm_ocrvl") and "B70" in self.remote.get("rerank", ())
         for device, target in targets.items():
+            if device == "UHD770" and "B70" in targets:
+                continue  # inference of both pipelines crashes on the UHD 770 of the B70 machines
             found = []
             if (folder/paddle_vl.LAYOUT/"inference.pdiparams").is_file():
                 if device == "B70" and vllm:

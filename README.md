@@ -226,7 +226,7 @@ OCR 的部署、实现和设备在 01 模型编排顶部的“OCR 配置”里�
 | 官方流水线（PaddleOCRVL v1.8） | PP-DocLayoutV4 | B70：vLLM XPU 0.35.0，BF16，占显存 25%（单独一个服务“识别模型”，先启动它）；核显：OpenVINO FP16，在服务进程内 |
 | OpenVINO 优化版（[zhaohb/paddleocr_vl_ov](https://github.com/zhaohb/paddleocr_vl_ov) 整条流水线，每批 8 个区域） | PP-DocLayoutV3（OpenVINO） | 核显或 B70：OpenVINO FP16 |
 
-两者版面模型不同，识别结果会有差别。OpenVINO GenAI 尚不支持该模型，模型类来自上述仓库（固定 commit `598857c`）。部署：`<根目录>/private/paddleocr-vl/` 下放 `ov_repo`（该仓库）和 `venv`（CPU 版 torch、paddlepaddle 3.3.1、`paddleocr[doc-parser]==3.8.0`、openvino 2026.5.1、transformers 4.54.0）；`<根目录>/models/paddleocr-vl/` 下放 `base`（OpenVINO IR）、`PP-DocLayoutV4`、`PP-DoclayoutV3-ov`；有 B70 的机器再放 `<根目录>/models/vllm/PaddleOCR-VL-1.8-0.9B`。模型都在 cifa 的 model_barn。
+两者版面模型不同，识别结果会有差别。带 B70 的机器只提供 B70 版：它们的核显 UHD770 跑这两条流水线会在推理时崩溃。OpenVINO GenAI 尚不支持该模型，模型类来自上述仓库（固定 commit `598857c`）。部署：`<根目录>/private/paddleocr-vl/` 下放 `ov_repo`（该仓库）和 `venv`（CPU 版 torch、paddlepaddle 3.3.1、`paddleocr[doc-parser]==3.8.0`、openvino 2026.5.1、transformers 4.54.0）；`<根目录>/models/paddleocr-vl/` 下放 `base`（OpenVINO IR）、`PP-DocLayoutV4`、`PP-DoclayoutV3-ov`；有 B70 的机器再放 `<根目录>/models/vllm/PaddleOCR-VL-1.8-0.9B`。模型都在 cifa 的 model_barn。
 
 ## 独立模型服务
 
