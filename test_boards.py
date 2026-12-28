@@ -11,23 +11,26 @@ import boards
 from ingest import InputError
 
 
+BASE = dict(name="默认", ids=list(boards.DEFAULT))
+
+
 class Boards(unittest.TestCase):
     def test_list_and_combinations(self):
         with tempfile.TemporaryDirectory() as root:
             path = Path(root)/"boards.json"
-            self.assertEqual(boards.read(path), dict(list=list(boards.DEFAULT), active=None, combos=[]))
+            self.assertEqual(boards.read(path), dict(list=list(boards.DEFAULT), active="默认", combos=[BASE]))
             boards.change(path, dict(action="add", id="CPU/a"))
             state = boards.change(path, dict(action="save", name=" ocr ", ids=["CPU/a", "B70/b", "CPU/a"]))
-            self.assertEqual(state["combos"], [dict(name="ocr", ids=["CPU/a", "B70/b"])])
+            self.assertEqual(state["combos"], [BASE, dict(name="ocr", ids=["CPU/a", "B70/b"])])
             self.assertEqual(state["active"], "ocr")
             # editing the list leaves the saved combination alone until it is saved again
             state = boards.change(path, dict(action="remove", id="B70/b"))
-            self.assertEqual((state["list"], state["combos"][0]["ids"]), (["CPU/a"], ["CPU/a", "B70/b"]))
+            self.assertEqual((state["list"], state["combos"][1]["ids"]), (["CPU/a"], ["CPU/a", "B70/b"]))
             state = boards.change(path, dict(action="load", name="ocr"))
             self.assertEqual(state["list"], ["CPU/a", "B70/b"])
             boards.change(path, dict(action="save", name="chat", ids=["B70/b"]))
             state = boards.change(path, dict(action="rename", name="ocr", to="OCR"))
-            self.assertEqual([c["name"] for c in state["combos"]], ["OCR", "chat"])
+            self.assertEqual([c["name"] for c in state["combos"]], ["默认", "OCR", "chat"])
             with self.assertRaises(InputError):
                 boards.change(path, dict(action="rename", name="OCR", to="chat"))
             state = boards.change(path, dict(action="delete", name="chat"))
@@ -61,7 +64,7 @@ class Boards(unittest.TestCase):
                 except urllib.error.HTTPError as exc:
                     return exc.code, None
             try:
-                self.assertEqual(call()[1], dict(list=list(boards.DEFAULT), active=None, combos=[]))
+                self.assertEqual(call()[1], dict(list=list(boards.DEFAULT), active="默认", combos=[BASE]))
                 self.assertEqual(call(dict(action="add", id="CPU/a"), page=False)[0], 403)
                 self.assertEqual(call(dict(action="add", id="CPU/a"))[1]["list"], [*boards.DEFAULT, "CPU/a"])
                 self.assertEqual(call(dict(action="load", name="none"))[0], 400)

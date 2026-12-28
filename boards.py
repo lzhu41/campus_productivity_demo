@@ -33,7 +33,8 @@ def read(path):
         state = json.loads(path.read_text("utf8"))
         return dict(list=list(state["list"]), active=state["active"], combos=list(state["combos"]))
     except FileNotFoundError:
-        return dict(list=list(DEFAULT), active=None, combos=[])
+        # as every platform set up before has it, so a new one looks the same
+        return dict(list=list(DEFAULT), active="默认", combos=[dict(name="默认", ids=list(DEFAULT))])
     except (OSError, ValueError, KeyError, TypeError):
         return dict(list=[], active=None, combos=[])
 
