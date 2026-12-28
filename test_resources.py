@@ -11,7 +11,7 @@ class Core:
         if name == "DEVICE_TYPE":
             return "Type.INTEGRATED" if device == "GPU.0" else "Type.DISCRETE"
         if name == "GPU_DEVICE_TOTAL_MEM_SIZE":
-            return 32_000_000_000
+            return 32656*1048576  # what a B70 reports
         if device == "NPU":
             return "Intel(R) AI Boost"
         return "Intel(R) UHD Graphics 770 (iGPU)" if device == "GPU.0" else "Intel(R) Arc(TM) Pro B70 Graphics (dGPU)"
@@ -34,7 +34,7 @@ class ResourceTest(unittest.TestCase):
         gpus, npu = resources.accelerators(Core())
         self.assertEqual(npu, "AI Boost")
         self.assertEqual(gpus, [dict(name="UHD Graphics 770", integrated=True, memory_gb=None, count=1),
-                                dict(name="Arc Pro B70", integrated=False, memory_gb=32, count=2)])
+                                dict(name="Arc Pro B70", integrated=False, memory_gb=31.9, count=2)])
 
 
 if __name__ == "__main__":

@@ -1848,7 +1848,7 @@ function plots(){
   const size=unit==='GB'?(shared?ramTotal:rows.map(total).findLast(v=>v)):null;
   const max=group?rows.at(-1)?.[group]?.capacity:unit==='%'?100:size||(unit==='GB'?8:unit==='MHz'?1000:5)*Math.ceil(peak()/(unit==='GB'?8:unit==='MHz'?1000:5));
   legend.textContent=group?`${name} Σ · ${max?'0–'+num(max)+'%':'N/A'}`:unit==='%'?name+' · 0–100%':
-   `${name} · ${size?'共 '+fmt(size)+' GB':unit}`;
+   `${name} · ${size?'共 '+fmt(size*(hw==='dgpu'&&many?cards.length:1))+' GB'+(hw==='dgpu'&&many?`（每卡 ${fmt(size)} GB）`:''):unit}`;
   if(!max){reading.textContent=rows.length?'N/A':'断流';continue}
   ctx.font='10px system-ui';ctx.fillStyle='#c1d7e9';
   for(const v of [0,max/2,max]){
@@ -1886,7 +1886,8 @@ function plots(){
    return mean?sum/values.length:sum;
   };
   const show=read=>combine(read)==null?'N/A':fmt(combine(read));
-  const prefix=lines.length>1?(mean?'均 ':'合计 '):'';
+  // Next to a capacity, say that the figure is what is in use.
+  const prefix=size?'已用 ':lines.length>1?(mean?'均 ':'合计 '):'';
   // Bandwidth counters that the host does not expose are unavailable, not zero.
   reading.textContent=silent?(second?'N/A':'断流'):second?`${prefix}${show(value)} / ${show(second)}`:
    combine(value)==null?'N/A':prefix+show(value)+(unit==='%'?'%':' '+unit);

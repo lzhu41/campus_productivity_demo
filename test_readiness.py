@@ -100,7 +100,7 @@ class MemoryTests(unittest.TestCase):
             client = "drm-pdev:\t0000:03:00.0\ndrm-client-id:\t4\ndrm-total-vram0:\t1000000 KiB\n"
             for name in ("1", "2"):  # one client, open twice
                 (proc/"7"/"fdinfo"/name).write_text(client)
-            self.assertEqual(container_memory(7, proc, sysfs), dict(host_gb=3.0, vram_gb=1.024, swap_gb=.3))
+            self.assertEqual(container_memory(7, proc, sysfs), dict(host_gb=2.794, vram_gb=.954, swap_gb=.279))  # 1 GB = 2**30 bytes
             self.assertIsNone(container_memory(8, proc, sysfs))
         self.assertEqual(process_memory([9], root=Path(root)), dict(host_gb=None, vram_gb=None, swap_gb=None))
 

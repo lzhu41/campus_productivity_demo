@@ -77,8 +77,9 @@ def cpu_sample(groups, old, now):
         cores.append(dict(kind=kind, ids=ids, logical=usage, percent=average(usage), mhz=average(freq)))
     mem = {k: int(v.split()[0]) for k, v in
            (line.split(":", 1) for line in Path("/proc/meminfo").read_text().splitlines())}
-    row = {"cores": cores, "ram_gb": round((mem["MemTotal"]-mem["MemAvailable"])*1024/1e9, 4),
-           "ram_total_gb": round(mem["MemTotal"]*1024/1e9, 2)}
+    # Memory sizes are binary (1 GB = 2**30 bytes), as cards and DIMMs are sold: a B70 reads 32 GB.
+    row = {"cores": cores, "ram_gb": round((mem["MemTotal"]-mem["MemAvailable"])/2**20, 4),
+           "ram_total_gb": round(mem["MemTotal"]/2**20, 2)}
     for kind in ("P", "E", "LPE"):
         row[kind] = {k: average([c[k] for c in cores if c["kind"] == kind])
                      for k in ("percent", "mhz")}
@@ -144,7 +145,7 @@ def gpu_values(data):
             val = val.get("current")
         return round(val * scale, 6) if isinstance(val, (int, float)) else None
     return dict(pci=data.get("pci_bdf"), percent=value("utilization", "gpu_percent"), mhz=value("frequency", "gpu_frequency_mhz"),
-                gb=value("memory", "used_mib", 1048576/1e9), read=value("memory", "read_kbps", 1e-6),
+                gb=value("memory", "used_mib", 1/1024), read=value("memory", "read_kbps", 1e-6),
                 write=value("memory", "write_kbps", 1e-6), rx=value("pcie", "rx_kbps", 1e-6),
                 tx=value("pcie", "tx_kbps", 1e-6), window_s=data.get("timestamps", {}).get("elapsed_seconds"))
 
@@ -224,8 +225,8 @@ def process_memory(pids, group=None, root=Path("/proc")):
     # An integrated GPU's buffers are system memory. i915 charges them to the group's shared
     # pages; xe charges them to no group, so only the driver's own count has them.
     host = anon+mapped+max(shared, total("drm-total-system", "drm-total-gtt", "drm-total-stolen"))
-    return dict(host_gb=round(host/1e9, 3), swap_gb=round(swapped/1e9, 3),
-                vram_gb=round(total("drm-total-vram")/1e9, 3) if complete else None)
+    return dict(host_gb=round(host/2**30, 3), swap_gb=round(swapped/2**30, 3),
+                vram_gb=round(total("drm-total-vram")/2**30, 3) if complete else None)
 
 
 def container_memory(pid, proc=Path("/proc"), sysfs=Path("/sys/fs/cgroup")):
@@ -295,7 +296,7 @@ def vram_total_gb(device):
         size = int(json.loads(raw).get("memory_physical_size_byte", 0))
     except (OSError, subprocess.SubprocessError, ValueError, TypeError, AttributeError):
         return None
-    return round(size/1e9, 2) or None
+    return round(size/2**30, 2) or None
 
 
 def card_memory(devices=(0, 1, 2, 3)):

@@ -59,7 +59,7 @@ def accelerators(core=None):
             if not device.startswith("GPU"):
                 continue
             integrated = "INTEGRATED" in str(core.get_property(device, "DEVICE_TYPE")).upper()
-            memory = None if integrated else round(int(core.get_property(device, "GPU_DEVICE_TOTAL_MEM_SIZE"))/1e9, 1)
+            memory = None if integrated else round(int(core.get_property(device, "GPU_DEVICE_TOTAL_MEM_SIZE"))/2**30, 1)
             key = (clean(str(core.get_property(device, "FULL_DEVICE_NAME"))), integrated, memory)
             gpus[key] = gpus.get(key, 0)+1
     except (ImportError, RuntimeError, ValueError):
@@ -74,7 +74,7 @@ def hardware():
     total = field(read("/proc/meminfo"), "MemTotal").split()
     gpus, npu = accelerators()
     return dict(cpu=clean(field(read("/proc/cpuinfo"), "model name")), **cores(),
-                memory_gb=round(int(total[0])*1024/1e9, 1) if total else None, gpus=gpus, npu=npu,
+                memory_gb=round(int(total[0])/2**20, 1) if total else None, gpus=gpus, npu=npu,
                 os=field(read("/etc/os-release"), "PRETTY_NAME", "="), kernel=platform.release())
 
 
