@@ -68,6 +68,9 @@ class DeskTests(unittest.IsolatedAsyncioTestCase):
         data = dict(device_list=[dict(device_id=n, device_name="Intel(R) Arc(TM) Pro B60 Graphics")
                                  for n in range(8)])
         self.assertEqual(discovered(data), [(n, "Arc Pro B60") for n in range(8)])
+        # an older xpu-smi names a B70 by its device id only
+        self.assertEqual(discovered(dict(device_list=[dict(device_id=0, device_name="Intel(R) Graphics [0xe223]")])),
+                         [(0, "Arc Pro B70")])
 
     def test_i915_engine_time_is_read_as_busy_over_elapsed(self):
         with tempfile.TemporaryDirectory() as tmp:

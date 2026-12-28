@@ -324,9 +324,14 @@ def gpu_devices():
         return []
 
 
+CARD_NAMES = {"0xe223": "Arc Pro B70"}  # what an xpu-smi that does not know the card prints instead
+
+
 def discovered(data):
-    return [(int(item["device_id"]), str(item.get("device_name", "")).replace("Intel(R) ", "")
-             .replace("(TM)", "").removesuffix(" Graphics")) for item in data["device_list"]]
+    def name(text):
+        text = text.replace("Intel(R) ", "").replace("(TM)", "").removesuffix(" Graphics")
+        return next((v for k, v in CARD_NAMES.items() if f"[{k}]" in text), text)
+    return [(int(item["device_id"]), name(str(item.get("device_name", "")))) for item in data["device_list"]]
 
 
 def gpu(out, device, stop, name=""):

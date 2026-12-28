@@ -204,7 +204,11 @@ def main():
         server.jobs = Queue(maxsize=8)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         control.sendall(json.dumps([server.server_port, server.path, load_ms]).encode())
-        run_jobs(server.jobs, call, kind, cpus)
+        # Inference runs off the leader: the CPU runtime may pin the thread that calls it to fewer
+        # cores while it works, and the leader's mask is what proves the binding.
+        worker = threading.Thread(target=run_jobs, args=(server.jobs, call, kind, cpus), daemon=True)
+        worker.start()
+        worker.join()
 
 
 if __name__ == "__main__":
