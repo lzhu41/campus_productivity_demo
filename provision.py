@@ -206,14 +206,20 @@ def pack(name, *what):
     return ["tar", "-C", BARN[name], *[f"--exclude={n}" for n in NOTES], "-cf", "-", *(what or ["."])]
 
 
-def fetch(host, path, target, label):
-    """Copy a folder from the repository unless the platform already has it."""
-    if exists(host, target):
+def whole(target, part):
+    return target+("/"+part["check"] if part.get("check") else "")
+
+
+def fetch(host, path, target, label, part=None):
+    """Copy a folder from the repository unless the platform already has all of it. An incomplete
+    folder is replaced only once the full copy has arrived."""
+    if exists(host, whole(target, part or {})):
         return
     step("复制 "+label)
     run(host, f"rm -rf {target}.partial && mkdir -p {target}.partial")
     send(pack(path), host, target+".partial")
-    run(host, f"mv {target}.partial {target}; sync")
+    run(host, f"rm -rf {target}.old; if [ -e {target} ]; then mv {target} {target}.old; fi; "
+              f"mv {target}.partial {target} && rm -rf {target}.old; sync")
 
 
 def load_image(host, image, archive):
@@ -229,7 +235,7 @@ def has_b70(host):
 
 def present(host, root, items):
     """The ids of the items whose folders the target all has."""
-    script = "".join(f"{' && '.join(['true']+[f'test -e '+place(root, p['path']) for p in e['parts'] if p['kind'] == 'dir'])}"
+    script = "".join(f"{' && '.join(['true']+[f'test -e '+whole(place(root, p['path']), p) for p in e['parts'] if p['kind'] == 'dir'])}"
                      f" && echo {e['id']} || true\n" for e in items)
     return run(host, script).split()
 
@@ -258,7 +264,7 @@ def install_models(host, root, config, name, card):
                 continue
         for part in entry["parts"]:
             if part["kind"] == "dir":
-                fetch(host, part["path"], place(root, part["path"]), f"{entry['title']} {entry['precision']}")
+                fetch(host, part["path"], place(root, part["path"]), f"{entry['title']} {entry['precision']}", part)
             else:
                 load_image(host, part["ref"], part["archive"])
         done.append(entry["id"])

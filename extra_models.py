@@ -27,13 +27,14 @@ STD = {"std_doc_ori": (1, 3, 224, 224), "std_unwarp": (1, 3, 960, 736), "std_det
 # and the two deployments of PaddleOCR-VL (paddle_vl.py)
 PIPES = ("ocr_std", "ocr_own", "ocr_vl", "ocr_vlov")
 KINDS = tuple(MODELS)+("vllm_embedding", "vllm_rerank", "vllm_ocrvl", "vllm_vl_embedding", "vllm_vl_rerank")+tuple(STD)+PIPES
+VL_KINDS = ("vl_embedding", "vl_rerank", "vllm_vl_embedding", "vllm_vl_rerank")
 GENAI = ("whisper",)  # run through a GenAI pipeline; the others call the Runtime directly
 UNITS = dict(vllm_embedding="queries", vllm_rerank="pairs", vllm_vl_embedding="queries", vllm_vl_rerank="pairs", siglip="pairs", siglip_int8="pairs", whisper="clips", vl_embedding="queries", vl_rerank="pairs",
              std_doc_ori="pages", std_unwarp="pages", std_det="pages", std_line_ori="lines", std_rec="lines",
              ocr_std="pages", ocr_own="pages", vllm_ocrvl="images", ocr_vl="pages", ocr_vlov="pages")
-SPECS = dict(vllm_embedding="1 text", vllm_rerank="4 pairs", vllm_vl_embedding="1 text", vllm_vl_rerank="4 pairs", siglip="1 image 224×224 + 1 text", siglip_int8="1 image 224×224 + 1 text",
-             whisper="2 s synthetic audio", vl_embedding="1 text · 256 tokens",
-             vl_rerank="4 pairs · 256 tokens",
+SPECS = dict(vllm_embedding="1 text", vllm_rerank="4 pairs", vllm_vl_embedding="1 text + 1 image", vllm_vl_rerank="4 pairs + 1 image", siglip="1 image 224×224 + 1 text", siglip_int8="1 image 224×224 + 1 text",
+             whisper="2 s synthetic audio", vl_embedding="1 text · 256 tokens + 1 image 640×480",
+             vl_rerank="4 pairs · 256 tokens + 1 image 640×480",
              **{kind: "1 image %d×%d" % shape[2:] for kind, shape in STD.items()},
              ocr_std="1 page", ocr_own="1 page", vllm_ocrvl="1 image", ocr_vl="1 page", ocr_vlov="1 page")
 WHISPER_FILES = tuple(f"openvino_{part}.{suffix}" for part in ("encoder_model", "decoder_model", "tokenizer",
@@ -157,6 +158,8 @@ def load(folder, target, kind):
         path = folder/g/"1"/"model.xml"
         if target != "NPU":
             return core.compile_model(str(path), target)
+        if kind.startswith("vl_") and g in ("vision", "image"):  # exported with static shapes
+            return core.compile_model(str(path), "NPU", npu.config())
         if kind.startswith("vl_"):  # input_ids [1, LENGTH] and last_idx [1]
             return npu.compile_static(core, path, lambda name, rank: [1] if rank == 1 else [1, LENGTH])
         return npu.compile_static(core, path, lambda name, rank: [1, 3, 224, 224] if g == "vision" else [1, 64])
@@ -168,8 +171,8 @@ def load(folder, target, kind):
         return (vector / np.linalg.norm(vector)).astype("float32").tolist()
 
     table = None
-    if kind.startswith("vl_") and target != "NPU" and qwen_vl.takes_pictures(folder, kind):
-        models.update({g: core.compile_model(str(folder/g/"1"/"model.xml"), target) for g in ("vision", "image")})
+    if kind.startswith("vl_") and qwen_vl.takes_pictures(folder, kind):
+        models.update({g: graph(g) for g in ("vision", "image")})
         if kind == "vl_rerank":
             table = np.load(folder/"embed_tokens_fp16.npy", mmap_mode="r")
 
@@ -272,11 +275,15 @@ def sample(kind, data=None):
         return (value,), lambda r: r.ndim >= 2 and r.size > 0
     if kind == "whisper":
         return (base64.b64encode(value).decode(),), lambda r: isinstance(r, str) and bool(r.strip())
+    # a Qwen3-VL model is tested on words and a picture: a page of text joins the inputs
+    picture = [dict(image=base64.b64encode(testdata.picture()).decode())] if kind in VL_KINDS else []
     if kind in ("vl_embedding", "vllm_embedding", "vllm_vl_embedding"):
         size = 1024 if kind == "vllm_embedding" else 2048
+        value = list(value)+picture
         return (value,), lambda r: len(r) == len(value) and all(len(v) == size for v in r)
     if kind in ("vl_rerank", "vllm_rerank", "vllm_vl_rerank"):
         query, docs = value
+        docs = list(docs)+picture
         return (query, docs), lambda r: sorted(i for i, _ in r) == list(range(len(docs)))
     text, image = value
     return (([text], [image]),

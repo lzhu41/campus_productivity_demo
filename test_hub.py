@@ -47,6 +47,15 @@ class HubTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 hub.save_table(dict(platforms={"A": ["no-such-model"]}))
 
+    def test_an_incomplete_model_folder_is_copied_again(self):
+        import model_catalog
+        from provision import whole
+        parts = {e["id"]: e["parts"][0] for e in model_catalog.ITEMS if e["id"].startswith("qwen3vl")}
+        self.assertEqual(whole("/r/models_extra/qwen3vl_embedding", parts["qwen3vl_embedding"]),
+                         "/r/models_extra/qwen3vl_embedding/image/1/model.bin")
+        self.assertTrue(whole("/r/x", parts["qwen3vl_reranker"]).endswith(".npy"))
+        self.assertEqual(whole("/r/x", {}), "/r/x")
+
     def test_generated_config_and_units(self):
         import tomllib
         config = tomllib.loads(CONFIG)

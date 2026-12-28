@@ -373,11 +373,11 @@ const testSpecs={
  det:['文字检测','det/ 里的 PNG 页面，缩放到 736×960 并归一化，不含后处理','1 页','非空的文字概率图','pages/s、QPS'],
  rec:['文字识别','rec/ 里的单行文字 PNG，缩放到高 48，不含解码','1 行','非空的字符得分','lines/s、QPS'],
  siglip:['图文匹配','match/ 文件指定的 1 段英文和 1 张图','1 图 + 1 文','图、文各 1 个 768 维向量','pairs/s、QPS'],
- vl_embedding:['多模态向量（仅文本）','embedding/ 文件里的文本，补齐到 256 token（默认 query_1.json）','文件中的条数','每条 1 个 2,048 维向量','texts/s、QPS'],
- vl_rerank:['多模态重排（仅文本）','rerank/ 文件（默认 docs_4.json），每对补齐到 256 token，逐对计算','文件中的对数','每对 1 个相关度分数',batchMetrics('pairs')],
+ vl_embedding:['多模态向量（图文）','embedding/ 文件里的文本，补齐到 256 token（默认 query_1.json），另加 1 张图（det/notice_page.png，缩放补白到 640×480）','文件中的条数 + 1 张图','每条、每张图各 1 个 2,048 维向量','inputs/s、QPS'],
+ vl_rerank:['多模态重排（图文）','rerank/ 文件（默认 docs_4.json），每对补齐到 256 token；另加 1 张图（det/notice_page.png）作候选；逐对计算','文件中的对数 + 1 张图','每对 1 个相关度分数',batchMetrics('pairs')],
  vllm_embedding:['向量（vLLM）','embedding/ 文件里的文本，不加检索指令（默认 query_1.json）','文件中的条数','每条 1 个 1,024 维向量','texts/s、QPS'],
- vllm_vl_embedding:['多模态向量（vLLM，图文）','embedding/ 文件里的文本（默认 query_1.json）；建库时图片走同一个服务','文件中的条数','每条 1 个 2,048 维向量','texts/s、QPS'],
- vllm_vl_rerank:['多模态重排（vLLM，图文）','rerank/ 文件（默认 docs_4.json）；检索时图片走同一个服务','文件中的对数','每对 1 个相关度分数',batchMetrics('pairs')],
+ vllm_vl_embedding:['多模态向量（vLLM，图文）','embedding/ 文件里的文本（默认 query_1.json），另加 1 张图（det/notice_page.png）','文件中的条数 + 1 张图','每条、每张图各 1 个 2,048 维向量','inputs/s、QPS'],
+ vllm_vl_rerank:['多模态重排（vLLM，图文）','rerank/ 文件（默认 docs_4.json），另加 1 张图（det/notice_page.png）作候选','文件中的对数 + 1 张图','每对 1 个相关度分数',batchMetrics('pairs')],
  vllm_ocrvl:['PaddleOCR-VL 识别模型（vLLM）','det/ 里的 PNG 页面整张送给识别模型（不做版面分析）','1 张图','识别出的文字','images/s、QPS'],
  vllm_rerank:['重排（vLLM）','rerank/ 文件（默认 docs_4.json）','文件中的对数','每对 1 个相关度分数',batchMetrics('pairs')]};
 testSpecs.siglip_int8=testSpecs.siglip;

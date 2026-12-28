@@ -14,9 +14,10 @@ VLLM_TAG, BLINE_TAG = VLLM.split("@")[0], "bline:ad1405d-neo26.44"
 VLLM_TAR, OVMS_TAR = "vllm-xpu-0.35.0.tar", "ovms-2026.5.0.tar"  # in the bundle's images
 
 
-def folder(target):
-    """A folder on a platform; barn.json says where the model repository keeps it."""
-    return dict(kind="dir", path=target)
+def folder(target, check=None):
+    """A folder on a platform; barn.json says where the model repository keeps it. A folder
+    without the file check is incomplete and is copied again."""
+    return dict(kind="dir", path=target, **(dict(check=check) if check else {}))
 
 
 def image(ref, archive):
@@ -30,8 +31,8 @@ def item(ident, group, title, engine, precision, devices, size, parts, kinds=KIN
                 size=size, parts=parts, kinds=kinds, required=required, memory=memory, note=note)
 
 
-def extra(name):
-    return folder(f"models_extra/{name}")
+def extra(name, check=None):
+    return folder(f"models_extra/{name}", check)
 
 
 def genai(name):
@@ -64,10 +65,10 @@ ITEMS = [
     item("siglip2", "多模态", "SigLIP2", "OpenVINO / OVMS", "FP16", "CPU / 核显 / B70 / NPU", .8, [extra("siglip2")]),
     item("siglip2_int8", "多模态", "SigLIP2", "OpenVINO / OVMS", "INT8", "CPU / 核显 / B70 / NPU", .4,
          [extra("siglip2_int8")]),
-    item("qwen3vl_embedding", "多模态", "Qwen3-VL-Embedding-2B", "OpenVINO / OVMS", "INT8",
-         "CPU / 核显 / B70 / NPU", 4, [extra("qwen3vl_embedding")]),
-    item("qwen3vl_reranker", "多模态", "Qwen3-VL-Reranker-2B", "OpenVINO / OVMS", "INT8",
-         "CPU / 核显 / B70 / NPU", 4.2, [extra("qwen3vl_reranker")]),
+    item("qwen3vl_embedding", "多模态", "Qwen3-VL-Embedding-2B", "OpenVINO Runtime", "INT8",
+         "CPU / 核显 / B70 / NPU", 3.7, [extra("qwen3vl_embedding", "image/1/model.bin")]),
+    item("qwen3vl_reranker", "多模态", "Qwen3-VL-Reranker-2B", "OpenVINO Runtime", "INT8",
+         "CPU / 核显 / B70 / NPU", 3.9, [extra("qwen3vl_reranker", "embed_tokens_fp16.npy")]),
     item("whisper_int8", "语音", "Whisper large-v3-turbo", "OpenVINO / OVMS", "INT8", "CPU / 核显 / B70", .1,
          [extra("whisper_int8")]),
     item("tts", "语音", "语音合成（测试音频）", "sherpa-onnx", "—", "CPU", .5, [folder("private/tts")]),

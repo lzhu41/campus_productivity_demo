@@ -29,6 +29,9 @@ class Variant:
     precision: str = "INT8"
 
 
+# Qwen3-VL served by OVMS read words only (the picture needs the Runtime's own code around the graphs):
+# no longer offered, but they keep their places so that the ports after them stay where they were.
+RETIRED = dict.fromkeys(("ov_vl_embedding", "ov_vl_rerank"))
 VARIANTS = {
     "ov_whisper": Variant("asr", "whisper-large-v3-turbo", "whisper-int8", "extra:whisper_int8", "whisper"),
     "ov_rerank_base": Variant("rerank", "BAAI/bge-reranker-base", "bge-reranker-base-int8",
@@ -36,20 +39,20 @@ VARIANTS = {
     **{f"ov_{role}_{size}": Variant(role, f"PP-OCRv5 {size} {role}", f"ppocrv5_{size}_{role}_int8",
                                     f"extra:ppocrv5_{size}_int8/{role}")
        for size in ("mobile", "server") for role in ("det", "rec")},
-    "ov_vl_embedding": Variant("vl_embedding", "Qwen3-VL-Embedding-2B", "qwen3vl_embedding_int8",
-                               "extra:qwen3vl_embedding/text"),
-    "ov_vl_rerank": Variant("vl_rerank", "Qwen3-VL-Reranker-2B", "qwen3vl_reranker_int8",
-                            "extra:qwen3vl_reranker/text"),
+    **RETIRED,
     # the official PaddleOCR pipeline's models; appended last so that no earlier port moves
     **{kind: Variant(kind, title, kind, f"extra:official_ocr/{std_ocr.MODELS[kind][0]}", precision="FP32")
        for kind, title in (("std_doc_ori", "PP-LCNet_x1_0_doc_ori"), ("std_unwarp", "UVDoc"),
                            ("std_det", "PP-OCRv5 mobile det（官方）"), ("std_line_ori", "PP-LCNet_x1_0_textline_ori"),
                            ("std_rec", "PP-OCRv5 mobile rec（官方）"))},
 }
+ORDER = list(VARIANTS)
+for name in RETIRED:
+    del VARIANTS[name]
 
 
 def port(name, device, offset=0):
-    return BASE+list(VARIANTS).index(name)+OFFSET[device]+offset
+    return BASE+ORDER.index(name)+OFFSET[device]+offset
 
 
 def folder(weights, name, device):
@@ -82,17 +85,11 @@ class Client:
     """The same call shape as a native worker, over the OVMS HTTP API."""
     concurrent = True  # the server schedules parallel requests itself
 
-    def __init__(self, client, name, device, tokenizer=None):
-        self.client, self.name, self.url, self.tokenizer = client, name, url(name, device), tokenizer
+    def __init__(self, client, name, device):
+        self.client, self.name, self.url = client, name, url(name, device)
 
     async def post(self, **body):
         return (await self.client.post(self.url, timeout=120, **body)).raise_for_status().json()
-
-    async def tensor(self, prompt, tail, extra=()):
-        ids = self.tokenizer.encode(prompt, add_special_tokens=False).ids + list(extra)
-        inputs = [dict(name=key, datatype="INT64", shape=list(value.shape), data=value.ravel().tolist())
-                  for key, value in extra_models.fit(ids, tail).items()]
-        return (await self.post(json=dict(inputs=inputs)))["outputs"][0]["data"]
 
     def tensor_of(self, key, picture):
         """A single-model test: one picture sized for the model, without pre- or post-processing."""
@@ -115,23 +112,9 @@ class Client:
         if key == "rerank":
             data = await self.post(json=dict(model=model, query=args[0], documents=args[1]))
             return [(row["index"], row["relevance_score"]) for row in data["results"]]
-        import numpy as np
         if key in extra_models.STD:
             return await asyncio.to_thread(self.tensor_of, key, args[0])
-        if key == "vl_embedding":
-            rows = []
-            for text in args[0]:
-                vector = np.asarray(await self.tensor(extra_models.chat("Represent the user's input.", text),
-                                                      6, (extra_models.END,)), dtype="float32")
-                rows.append((vector/np.linalg.norm(vector)).tolist())
-            return rows
-        scores = []
-        for i, doc in enumerate(args[1]):
-            prompt = extra_models.chat(extra_models.SYSTEM,
-                                       f"<Instruct>: {extra_models.INSTRUCT}<Query>:{args[0]}\n<Document>:{doc}")
-            logit = float((await self.tensor(prompt, 5))[0])
-            scores.append((i, float(1/(1+np.exp(-logit)))))
-        return sorted(scores, key=lambda item: -item[1])
+        raise ValueError("Not served by OVMS: "+key)
 
 
 def link(source, target):

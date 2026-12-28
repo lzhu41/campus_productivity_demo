@@ -148,6 +148,11 @@ def read(folder, path):
     return (value["text"], base64.b64encode(image).decode()), "1 图 + 1 文", {}
 
 
+def picture():
+    """The page of text that the Qwen3-VL tests add to their words."""
+    return (ROOT/"det"/"notice_page.png").read_bytes()
+
+
 def load(role, name=None):
     """The chosen input of a role. Only a name that the folder lists is accepted."""
     folder, default = ROLES[role]

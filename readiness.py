@@ -299,12 +299,7 @@ class Services:
         if key in ("det", "rec"):
             api.config = dict(api.config, ocr=dict(api.config["ocr"], **{key: self.items[ident].url}))
             return
-        tokenizer = None
-        if key.startswith("vl_"):
-            from tokenizers import Tokenizer
-            source = ovms_extra.VARIANTS[name].source.partition(":")[2].split("/")[0]
-            tokenizer = Tokenizer.from_file(str(self.catalog.args.extra_root/source/"tokenizer.json"))
-        api.native[key] = ovms_extra.Client(api.client, name, device, tokenizer)
+        api.native[key] = ovms_extra.Client(api.client, name, device)
 
     def resolve(self, key, choice):
         if choice in self.catalog.native or choice in self.catalog.ovms or choice == bline.IDENT or igpu_llm.role_of(choice):

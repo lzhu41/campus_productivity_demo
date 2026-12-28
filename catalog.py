@@ -301,6 +301,10 @@ class Catalog:
             return
         for kind, folder in extra_models.discover(root):
             _, name, precision, _ = extra_models.MODELS[kind]
+            # a Qwen3-VL folder without its picture graphs reads words only: not offered as Qwen3-VL
+            if kind.startswith("vl_") and not qwen_vl.takes_pictures(folder, kind):
+                self.inventory[f"{name} · {precision}"] = "不完整：缺图片部分 / Picture graphs missing"
+                continue
             for device, target in targets.items():
                 ident = f"{kind}:{device}"
                 self.native[ident] = (folder, target, kind)
@@ -308,8 +312,8 @@ class Catalog:
                            "OpenVINO GenAI "+genai if kind in extra_models.GENAI else "OpenVINO Runtime "+runtime,
                            device_label(device)]
                 self.extra[ident] = dict(key=kind, device=device, profile=profile)
-                if kind.startswith("vl_") and device == "UHD770" and qwen_vl.takes_pictures(folder, kind):
-                    self.extra[ident]["pictures"] = True  # the multimodal pipeline can use it
+                if kind.startswith("vl_"):
+                    self.extra[ident]["pictures"] = True  # words and pictures, on every device
             self.inventory[f"{name} · {precision}"] = "可启动 / On demand"
 
     def discover_ovms(self, weights):

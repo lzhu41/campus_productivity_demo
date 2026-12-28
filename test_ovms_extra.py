@@ -44,6 +44,15 @@ class OvmsVariantTest(unittest.TestCase):
         self.assertEqual(ovms_extra.url("ov_det_mobile", "CPU").rsplit("/", 2)[-2], "ppocrv5_mobile_det_int8")
 
 
+class RetiredTest(unittest.TestCase):
+    def test_vl_variants_are_gone_but_keep_their_ports(self):
+        for name in ovms_extra.RETIRED:
+            self.assertNotIn(name, ovms_extra.VARIANTS)
+        self.assertEqual(ovms_extra.port("std_doc_ori", "CPU")-ovms_extra.port("ov_whisper", "CPU"),
+                         ovms_extra.ORDER.index("std_doc_ori"))
+        self.assertLess(ovms_extra.ORDER.index("ov_vl_rerank"), ovms_extra.ORDER.index("std_doc_ori"))
+
+
 class RerankTurnTest(unittest.TestCase):
     """Server-backed rerankers take calls side by side; an in-process worker takes turns."""
 

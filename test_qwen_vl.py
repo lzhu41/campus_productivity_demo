@@ -12,6 +12,29 @@ except ImportError:
     np = None
 
 
+class PictureTest(unittest.TestCase):
+    def test_folders_without_picture_graphs_read_words_only(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp).resolve()
+            for graph in ("vision", "image"):
+                (folder/graph/"1").mkdir(parents=True)
+                for name in ("model.xml", "model.bin"):
+                    (folder/graph/"1"/name).write_bytes(b"x")
+            self.assertTrue(qwen_vl.takes_pictures(folder, "vl_embedding"))
+            self.assertFalse(qwen_vl.takes_pictures(folder, "vl_rerank"))  # needs the token table too
+            (folder/"embed_tokens_fp16.npy").write_bytes(b"x")
+            self.assertTrue(qwen_vl.takes_pictures(folder, "vl_rerank"))
+            (folder/"image/1/model.bin").unlink()
+            self.assertFalse(qwen_vl.takes_pictures(folder, "vl_embedding"))
+
+    def test_the_self_test_sends_a_picture(self):
+        for kind in ("vl_embedding", "vl_rerank"):
+            args, _ = extra_models.sample(kind)
+            self.assertTrue(any(isinstance(x, dict) and x.get("image") for x in args[-1]), kind)
+
+
 class InputTest(unittest.TestCase):
     def test_pictures_are_accepted_beside_words(self):
         picture = dict(image="aGk=")
