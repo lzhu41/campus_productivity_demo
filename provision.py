@@ -24,8 +24,9 @@ LLM_PORT = 39127
 PACKAGES = ("openvino==2026.5.1 openvino-genai==2026.5.1.0 openvino-tokenizers==2026.5.1.0 "
             "numpy faiss-cpu httpx opencv-python-headless pyyaml tokenizers==0.23.3")
 NEEDED_GB = 9
+CARD_NEEDED_GB = 75  # plus the vLLM image, the large model and the small vLLM models
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=15"]
-CONFIG = """# 由 provision.py 生成。回答模型由 P1 提供，经 hub 主机的 SSH 隧道访问。
+CONFIG = """# 由 provision.py 生成。回答模型在本机运行：有 B70 用 B70，否则见 README。
 [doc]
 device = "CPU"
 model = "bge-large-zh-v1.5"
@@ -118,6 +119,7 @@ echo USER=$(id -un)
 for d in /sys/class/drm/renderD*/device; do
   [[ $(cat $d/vendor) == 0x8086 && $(basename $(readlink -f $d)) == 0000:00:* ]] && echo IGPU=1 && break
 done
+grep -qs 0xe223 /sys/class/drm/renderD*/device/device && echo B70=1
 echo FREE=$(df -BG --output=avail $HOME | tail -1 | tr -dc 0-9)
 test -d $HOME/{DEST}/models_extra/qwen3vl_reranker && echo HAVE=1
 echo IMAGE=$(docker image inspect --format '{{{{.Id}}}}' {OVMS} 2>/dev/null || true)
@@ -128,8 +130,9 @@ echo IMAGE=$(docker image inspect --format '{{{{.Id}}}}' {OVMS} 2>/dev/null || t
         raise Failed(lacking)
     if "IGPU" not in facts:
         raise Failed("没有找到 Intel 核显")
-    if "HAVE" not in facts and int(facts.get("FREE") or 0) < NEEDED_GB:
-        raise Failed(f"磁盘剩余 {facts.get('FREE')} GB，至少需要 {NEEDED_GB} GB")
+    needed = CARD_NEEDED_GB if "B70" in facts else NEEDED_GB
+    if "HAVE" not in facts and int(facts.get("FREE") or 0) < needed:
+        raise Failed(f"磁盘剩余 {facts.get('FREE')} GB，至少需要 {needed} GB")
     return facts
 
 
@@ -212,12 +215,20 @@ def card_llm(host, root):
         step("复制大模型权重")
         run(host, f"mkdir -p {root}/models")
         stream([*SSH, SOURCE, f"tar -C {SOURCE_ROOT}/models -cf - {LLM}"], [*SSH, host, f"tar -C {root}/models -xf -"])
+    # The small models the card can also serve with vLLM; without the weights they cannot start.
+    have = run(host, f"ls {root}/models/vllm 2>/dev/null || true").split()
+    for name in run(SOURCE, f"ls {SOURCE_ROOT}/models/vllm").split():
+        if name not in have:
+            step("复制 B70 模型 "+name)
+            run(host, f"mkdir -p {root}/models/vllm")
+            stream([*SSH, SOURCE, f"tar -C {SOURCE_ROOT}/models/vllm -cf - {name}"],
+                   [*SSH, host, f"tar -C {root}/models/vllm -xf -"])
+    run(host, "sync")
 
 
 def site_script(root, name, hub_port, local=False, card=False):
-    remote = not (local or card)
-    third, dgpu = (("LLM", "") if local else ("B70", "Arc Pro B70") if card
-                   else ("远程 B70", "Core 13700+1xB70 · Arc Pro B70"))
+    none = not (local or card)  # no large model: nothing here can serve one
+    third, dgpu = (("B70", "Arc Pro B70") if card else ("LLM", ""))
     return f"""
 cd {root}/private
 {root}/.venv/bin/python - <<'PY'
@@ -232,7 +243,7 @@ igpu = igpu.replace("Intel ", "")
 if igpu == "Intel":  # the driver reports no model name
     igpu = "核显"
 json.dump(dict(name={name!r}, cpu=cpu, cpu_short=cpu.replace("Intel Core ", ""), igpu=igpu, third={third!r},
-               dgpu={dgpu!r} or igpu, llm_remote={remote}, llm_local={local}, hub_port={hub_port}),
+               dgpu={dgpu!r} or igpu, llm_remote=False, llm_local={local}, llm_none={none}, hub_port={hub_port}),
           open("site.json", "w"), ensure_ascii=False)
 print(cpu, "/", igpu)
 PY
@@ -241,7 +252,7 @@ PY
 
 def serves_from_card(site):
     """True when the machine's own B70 serves the large model."""
-    return not (site.get("llm_local") or site.get("llm_remote"))  # older files lack keys
+    return not (site.get("llm_local") or site.get("llm_remote") or site.get("llm_none"))  # older files lack keys
 
 
 def units(root, lan=False, card=False):
@@ -325,6 +336,7 @@ set -a; . /etc/environment; set +a
 """, timeout=1800)
     prepare_ovms(host, root, folder)
     local_model = local_llm(host, root, llm_dir)
+    own_card = own_card or ("B70" in facts and not local_model)
     if own_card:
         card_llm(host, root)
     step("识别硬件")
@@ -332,17 +344,11 @@ set -a; . /etc/environment; set +a
     step("启动工作台服务")
     run(host, f"loginctl enable-linger\nln -sfn {folder} {root}/running\n" + install(units(root, card=own_card), root+"/running"))
     step("建立访问隧道")
-    local = {
-        "campus-hub-llm": tunnel(f"-L 127.0.0.1:{LLM_PORT}:127.0.0.1:{LLM_PORT}", SOURCE),
-        f"campus-{ident}-llm": tunnel(f"-R 127.0.0.1:{LLM_PORT}:127.0.0.1:{LLM_PORT}", host),
-        f"campus-{ident}-web": tunnel(f"-L {BIND}:{port}:127.0.0.1:48860", host),
-    }
-    remove = ""
-    if local_model or own_card:
-        remote = f"campus-{ident}-llm"
-        local = {f"campus-{ident}-web": local[f"campus-{ident}-web"]}
-        remove = (f"export XDG_RUNTIME_DIR=/run/user/$(id -u)\nif [[ -f $HOME/.config/systemd/user/{remote}.service ]]; then\n"
-                  f"systemctl --user disable -q --now {remote}; rm $HOME/.config/systemd/user/{remote}.service\nfi\n")
+    # No platform borrows another machine's model; drop the tunnel an earlier deployment made.
+    remote = f"campus-{ident}-llm"
+    local = {f"campus-{ident}-web": tunnel(f"-L {BIND}:{port}:127.0.0.1:48860", host)}
+    remove = (f"export XDG_RUNTIME_DIR=/run/user/$(id -u)\nif [[ -f $HOME/.config/systemd/user/{remote}.service ]]; then\n"
+              f"systemctl --user disable -q --now {remote}; rm $HOME/.config/systemd/user/{remote}.service\nfi\n")
     subprocess.run(["bash", "-c", "set -e\n"+remove+install(local)], check=True, capture_output=True, timeout=60)
     step("启动模型容器")
     print(run(host, "sleep 5\n"+START, timeout=1800).strip(), flush=True)

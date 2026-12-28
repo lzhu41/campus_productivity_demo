@@ -92,7 +92,7 @@ def hardware():
 
 def card_present():
     """Only the machine whose own B70 serves the large model offers it to small models."""
-    return not (SITE["llm_local"] or SITE["llm_remote"])
+    return not (SITE["llm_local"] or SITE["llm_remote"] or SITE["llm_none"])
 
 
 def has_card():

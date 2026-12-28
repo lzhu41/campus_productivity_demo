@@ -11,7 +11,7 @@ const stageKey=k=>ocrRoles.includes(k)?'ocr':k;
 // Stand-alone services: added after the stage lists so they never appear in the flow.
 Object.assign(labels,{vllm_embedding:'向量编码 Embedding',vllm_rerank:labels.rerank,siglip:'图文编码 SigLIP',siglip_int8:'图文编码 SigLIP',whisper:labels.asr,vl_embedding:'多模态向量 VL-Embedding',vl_rerank:'多模态重排 VL-Reranker',vllm_vl_embedding:'多模态向量 VL-Embedding',vllm_vl_rerank:'多模态重排 VL-Reranker',ocr_std:'OCR 服务（官方整条） OCR pipeline',ocr_own:'OCR 服务（本项目整条） OCR pipeline',ocr_vl:'PaddleOCR-VL 官方流水线 OCR pipeline',ocr_vlov:'PaddleOCR-VL 优化版 OCR pipeline',vllm_ocrvl:'PaddleOCR-VL 识别模型 OCR VLM',std_doc_ori:'文档方向分类 Doc orientation',std_unwarp:'扭曲矫正 Unwarping',std_det:'文字检测（官方）',std_line_ori:'行方向分类 Line orientation',std_rec:'文字识别（官方）'});
 const site=(()=>{
- const base={name:'P1',cpu:'Intel Core i7-13700',cpu_short:'i7-13700',igpu:'UHD 770',third:'B70',dgpu:'Arc Pro B70',llm_remote:false,llm_local:false,hub_port:null};
+ const base={name:'P1',cpu:'Intel Core i7-13700',cpu_short:'i7-13700',igpu:'UHD 770',third:'B70',dgpu:'Arc Pro B70',llm_remote:false,llm_local:false,llm_none:false,hub_port:null};
  try{return {...base,...JSON.parse($('#site').textContent)}}catch{return base}
 })();
 // Every displayed number: below 1 two decimals, one integer digit one decimal, else none; thousands separated.
@@ -1179,7 +1179,7 @@ function hardwareBlocks(shown){
  for(const g of cards)for(let n=0;n<g.count;n++,index++)blocks.push({tag:'dGPU',
   name:cards.length>1||g.count>1?`${g.name} #${index+1}`:g.name,
   ...!local?none:index?{devices:[],models:llm&&index<spread?[llm]:[]}:on(['B70'])});
- if(site.llm_remote||!cards.length&&!site.llm_local)
+ if(site.llm_remote||!cards.length&&!site.llm_local&&!site.llm_none)
   blocks.push({tag:site.llm_remote?'远程':'dGPU',name:site.dgpu,...on(['B70']),remote:site.llm_remote});
  return blocks;
 }

@@ -41,7 +41,7 @@ button{grid-column:2}pre{background:#0f2940;color:#dce8f2;padding:10px;max-heigh
 <label>IP</label><input name="host" required placeholder="10.x.x.x"><label>用户名</label><input name="user" required value="intel">
 <label>密码</label><input name="password" type="password" autocomplete="off" placeholder="已装过密钥可留空重新部署">
 <button>一键部署 / Deploy</button></form><p id="msg" role="status"></p>
-<p><small>密码只用一次来安装本机的 SSH 密钥，不保存。目标机器需要：Intel 核显、docker 权限、python3-venv、约 9 GB 磁盘。回答模型使用 Core 13700+1xB70 的 B70。</small></p>
+<p><small>密码只用一次来安装本机的 SSH 密钥，不保存。目标机器需要：Intel 核显、docker 权限、python3-venv、约 9 GB 磁盘（带 B70 约 75 GB）。有 B70 时回答模型在本机 B70 上运行，不借用其他机器的模型。</small></p>
 <pre id="log" hidden></pre>
 <script>
 const $=s=>document.querySelector(s);let picked=null;
