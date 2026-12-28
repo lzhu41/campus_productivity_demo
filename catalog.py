@@ -74,6 +74,11 @@ def check(cfg, keys):
     return results
 
 
+def is_b70(name):
+    """Some driver versions report the card only by its PCI id."""
+    return "B70" in name or "0xe223" in name
+
+
 def hardware():
     import openvino as ov
     core = ov.Core()
@@ -83,7 +88,7 @@ def hardware():
         if device.startswith("GPU") and "INTEGRATED" in str(core.get_property(device, "DEVICE_TYPE")).upper():
             targets["UHD770"] = device
         elif (device.startswith("GPU") and card_present()
-              and "B70" in str(core.get_property(device, "FULL_DEVICE_NAME"))):
+              and is_b70(str(core.get_property(device, "FULL_DEVICE_NAME")))):
             targets["B70"] = device
         elif device == "NPU":
             targets["NPU"] = device

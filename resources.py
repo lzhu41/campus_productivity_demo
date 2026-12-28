@@ -14,6 +14,8 @@ def clean(name):
         name = name.replace(noise, "")
     name = re.sub(r"^\d+\w\w Gen ", "", " ".join(name.split())).removeprefix("Intel ").removesuffix(" CPU")
     name = name.split(" @ ")[0].removesuffix(" (dGPU)").removesuffix(" (iGPU)").removesuffix(" Graphics")
+    if "0xe223" in name:  # the driver reports only the PCI id of this card
+        return "Arc Pro B70"
     return "Intel Graphics" if name == "Graphics" else name
 
 
