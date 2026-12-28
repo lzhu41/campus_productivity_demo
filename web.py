@@ -405,7 +405,8 @@ class Handler(BaseHTTPRequestHandler):
             if (set(data) != {"id", "settings"} or not isinstance(data["id"], str)
                     or data["id"] not in srv.services.items):
                 raise InputError("无效部署请求 / Invalid deployment")
-            return self.respond(200, **plan(srv.services.items[data["id"]], data["settings"]))
+            return self.respond(200, **plan(srv.services.items[data["id"]], data["settings"],
+                                            srv.services.device(data["id"])))
         if self.path in ("/preview", "/prepare", "/trial"):
             return self.prepare_task(session, data)
         if self.path == "/start":
@@ -524,22 +525,28 @@ class Handler(BaseHTTPRequestHandler):
         session.warm_times.append(now)
 
     def fits(self, services, ident, settings):
-        """Keep the large model and the small models within the B70's memory."""
+        """Keep the large models and the small models within the B70's memory."""
         item = services.items[ident]
-        # a local large model sits on the iGPU under the B70 name; B-Line starts on an empty card only
-        if item.device != "B70" or ident == bline.IDENT or ident == "B70/vLLM" and site_info.SITE["llm_local"]:
+        # a local large model sits on the iGPU under the B70 name
+        if item.device != "B70" or ident == "B70/vLLM" and site_info.SITE["llm_local"]:
             return
         running = asyncio.run(services.observe(tuple(services.items)))
         if running[ident][0] in ("online", "loading"):
             return
-        if running.get(bline.IDENT, ("",))[0] in ("online", "loading"):
-            raise InputError(bline.TAKEN)
+        if ident == bline.IDENT:  # it takes one or two cards and sizes itself to what is free
+            cap = settings["vram_cap_gib"]
+            for card in range(2):
+                memory = card_memory((card,))
+                if card and memory is None:
+                    break
+                vram.bline(min(bline.NEED_GIB, cap or bline.NEED_GIB), memory)
+            return
         if item.key == "answer":
             cards = settings["tensor_parallel_size"]*settings["data_parallel_size"]
             for card in range(cards):  # xpu-smi numbers the cards from 0, ahead of the integrated GPU.
                 vram.large(settings["gpu_memory_utilization"], card_memory((card,) if cards > 1 else (0, 1, 2, 3)))
             return
-        if running.get("B70/vLLM", ("",))[0] == "loading":
+        if "loading" in (running.get("B70/vLLM", ("",))[0], running.get(bline.IDENT, ("",))[0]):
             raise InputError("大模型正在加载，完成后再启动小模型 / Wait for the large model")
         vram.small(item.key, card_memory())
 

@@ -108,7 +108,7 @@ def is_vllm(unit):
 
 def kind(unit):
     """Which settings a unit takes: vLLM arguments, CPU binding, or none for a GPU."""
-    return "B70" if is_vllm(unit) else "CPU" if unit.device == "CPU" else "UHD770"
+    return "BLINE" if is_bline(unit) else "B70" if is_vllm(unit) else "CPU" if unit.device == "CPU" else "UHD770"
 
 
 def is_extra_llm(unit):
@@ -125,9 +125,6 @@ def image_of(unit):
 
 def is_bline(unit):
     return unit.role == bline.ROLE
-
-
-TAKEN = bline.TAKEN
 
 
 class Refused(Exception):
@@ -348,6 +345,9 @@ def launch_settings(unit, info):
             mtp=False, num_speculative_tokens=0,
             **{k: int(value("--"+k.replace("_", "-"))) if "--"+k.replace("_", "-") in cmd else 1
                for k in ("tensor_parallel_size", "data_parallel_size")}))
+    if is_bline(unit):  # containers made before the settings existed carry an empty label
+        saved = json.loads((info["Config"].get("Labels") or {}).get(LABEL) or "{}")
+        return validate_settings("BLINE", saved or defaults("BLINE"))
     if unit.device != "CPU":
         return {}
     saved = (info["Config"].get("Labels") or {}).get(LABEL)
@@ -451,12 +451,6 @@ class Broker:
         except (Refused, *LOCAL_ERRORS):
             return False
 
-    def without_bline(self):
-        other = next((u for u in self.units.values() if is_bline(u)), None)
-        if other:
-            info = inspect(other.name)
-            require(not info or info["State"]["Status"] != "running", TAKEN)
-
     def one_large_model(self, unit):
         """The machine's own iGPU model and one too large to share memory with it: one at a time."""
         alone = [u for u in self.units.values() if is_extra_llm(u) and llms.VARIANTS[u.role].alone]
@@ -469,15 +463,12 @@ class Broker:
         self.one_large_model(unit)
         if unit.device == "B70":
             require(self.allow_b70, "B70 disabled by operator")
-            if not is_bline(unit):
-                self.without_bline()
-            if is_vllm(unit):  # Foreign users of the card still block it; our small models do not.
-                ours = {u.name for u in self.units.values() if u.device == "B70" and not is_bline(u)}
-                for node, _ in nodes(unit, settings or defaults("B70")):
+            # Foreign users of a card block the large models; our own do not: the free video
+            # memory decides what fits next to what (web.py).
+            if is_vllm(unit) or is_bline(unit):
+                ours = {u.name for u in self.units.values() if u.device == "B70"}
+                for node, _ in nodes(unit, settings or defaults(kind(unit))):
                     gpu_free(node, unit.name, ours)
-            elif is_bline(unit):  # it needs all of the memory: nothing else may hold a card
-                for node, _ in nodes(unit, {}):
-                    gpu_free(node, unit.name, message=TAKEN)
         model_dir(self.root, unit)
 
     def prepare(self, unit, settings):
@@ -495,7 +486,7 @@ class Broker:
                 args += ["--group-add", str(gid)]
             key = bline.ensure_key(self.root)
             args += ["--ulimit", "memlock=-1", "--mount", f"type=bind,src={key},dst={bline.KEY_MOUNT},readonly",
-                     *bline.container_args(len(mapped)), bline.IMAGE_ID]
+                     *bline.container_args(len(mapped), settings or None), bline.IMAGE_ID]
             return args + command(unit, settings)
         if unit.device == "CPU":
             if settings != {"mode": "auto"}:
@@ -596,8 +587,8 @@ class Broker:
                 try:
                     self.startable(unit)
                 except Refused as exc:
-                    # The other large model holds the card: that is stopped, not broken. A start says why.
-                    if str(exc) not in (TAKEN, llms.TAKEN):
+                    # The other large model holds the iGPU: that is stopped, not broken. A start says why.
+                    if str(exc) != llms.TAKEN:
                         raise
                 item["enabled"] = True
                 return item

@@ -181,8 +181,10 @@ class Services:
 
     def device(self, ident):
         """The kind of settings a service takes; a local LLM occupies the B70 slot."""
-        # Only vLLM has B70 settings. A GPU graph, on either GPU, takes none.
-        if (ident == bline.IDENT or ident == "B70/vLLM" and SITE["llm_local"]
+        # Only the two large engines on the B70 have settings. A GPU graph, on either GPU, takes none.
+        if ident == bline.IDENT:
+            return "BLINE"
+        if (ident == "B70/vLLM" and SITE["llm_local"]
                 or self.items[ident].device == "B70" and self.items[ident].key != "answer"):
             return "UHD770"
         return self.items[ident].device
@@ -232,10 +234,10 @@ class Services:
             result["roles"] = ["doc", "query_embedding"]
         if ident == "B70/vLLM" and SITE["llm_local"]:
             result["name"] = "UHD770/OVMS/llm"
-        if self.device(ident) in ("CPU", "B70"):
+        if self.device(ident) in ("CPU", "B70", "BLINE"):
             result.update(defaults=defaults(self.device(ident)), settings=info.get("affinity") if native else info.get("settings"),
-                          cpus=info.get("cpus") or [], verified=bool(info.get("verified") and state == "online"))
-            if item.device == "B70":
+                          engine=self.device(ident), cpus=info.get("cpus") or [], verified=bool(info.get("verified") and state == "online"))
+            if self.device(ident) == "B70":
                 result["mtp_reason"] = MTP_REASON
         if item.key in vllm_pooling.KINDS:  # fixed by the broker, not a setting of the page
             result["memory_share"] = vllm_pooling.MODELS[item.key][2]

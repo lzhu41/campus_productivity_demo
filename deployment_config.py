@@ -3,6 +3,7 @@ import json
 import math
 import socket
 
+from bline import BLINE, BLINE_CONTEXT, environment as bline_environment
 from ingest import InputError
 
 
@@ -11,6 +12,8 @@ VLLM = dict(gpu_memory_utilization=.88, max_model_len=8192, max_num_seqs=4,
 MTP_REASON = ("此模型含 MTP 层，但 vLLM 0.35 XPU + Qwen3.6-35B-A3B-AWQ 尚无本机验证；"
               "禁止推测解码 / Not qualified on this XPU stack")
 def defaults(device):
+    if device == "BLINE":
+        return BLINE.copy()
     if device == "CPU":
         return {"mode": "auto"}
     return VLLM.copy() if device == "B70" else {}
@@ -22,6 +25,8 @@ def validate_settings(device, settings):
     if device == "CPU":
         from affinity import resolve
         resolve(settings)
+    elif device == "BLINE":
+        validate_bline(settings)
     elif device == "B70":
         if settings.keys() != VLLM.keys():
             raise InputError("仅允许已列出的 vLLM 参数 / Invalid vLLM fields")
@@ -44,11 +49,31 @@ def validate_settings(device, settings):
     return settings.copy()
 
 
-def plan(item, settings):
-    settings = validate_settings(item.device, settings)
+def validate_bline(settings):
+    if settings.keys() != BLINE.keys():
+        raise InputError("仅允许已列出的 B-Line 参数 / Invalid B-Line fields")
+    cap, reserve = settings["vram_cap_gib"], settings["reserve_gib"]
+    pool, context = settings["kv_pool_tokens"], settings["max_context"]
+    number = lambda v: type(v) in (float, int) and math.isfinite(v)
+    if not number(cap) or cap != 0 and not 8 <= cap <= 32:
+        raise InputError("显存预算为 0（不限）或 8–32 GiB")
+    if not number(reserve) or not .25 <= reserve <= 28:
+        raise InputError("预留显存 0.25–28 GiB")
+    for value, most in ((context, BLINE_CONTEXT), (pool, 4*BLINE_CONTEXT)):
+        if type(value) is not int or value != 0 and (value % 1024 or not 4096 <= value <= most):
+            raise InputError("上下文上限 4k–1024k，缓存总量 4k–4096k（0 为默认）")
+    if pool and pool < (context or BLINE_CONTEXT):
+        raise InputError("缓存总量不能小于单请求上下文上限（默认 1024k），请同时调小上下文上限")
+
+
+def plan(item, settings, kind=None):
+    kind = kind or item.device
+    settings = validate_settings(kind, settings)
     result = dict(id=item.id, device=item.device, model=item.profile[0], framework=item.profile[4],
                   settings=settings, applied=False)
-    if item.device == "CPU":
+    if kind == "BLINE":
+        result["environment"] = bline_environment(settings)
+    elif item.device == "CPU":
         from affinity import resolve
         result["cpus"] = resolve(settings)
     elif item.device == "B70":

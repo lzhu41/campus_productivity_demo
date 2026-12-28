@@ -11,8 +11,8 @@
  function profile(s){
   const root=create('details'), fields=create('div'), effective=create('small'), message=create('div');
   const preview=create('button','生成配置 / Export'),apply=create('button','应用并重新加载 / Apply');
-  const cpu=s.device==='CPU', initial=s.settings||s.defaults;
-  const heading=create('summary',cpu?'CPU 核心配置 / Affinity':'vLLM 启动配置 / Launch');
+  const cpu=s.device==='CPU', bline=s.engine==='BLINE', initial=s.settings||s.defaults;
+  const heading=create('summary',cpu?'CPU 核心配置 / Affinity':bline?'B-Line 启动配置 / Launch':'vLLM 启动配置 / Launch');
   root.append(heading,effective,fields);
   fields.className='toolbar';
   message.setAttribute('role','status');
@@ -54,6 +54,23 @@
    },err=>{mapping.textContent=err.message;mode.disabled=true;topology=null});
    read=()=>mode.value==='split'?{mode:'split',p:p.valueAsNumber,e:e.valueAsNumber}:
     mode.value==='total'?{mode:'total',total:total.valueAsNumber}:{mode:'auto'};
+  }else if(bline){
+   const tokens=(name,label,sizes,value)=>select(name,label,{0:'默认',...Object.fromEntries(sizes.map(k=>[k*1024,k+'k']))},value);
+   const context=tokens('context','上下文上限',[8,32,64,128,256,512,1024],initial.max_context);
+   const pool=tokens('pool','缓存总量',[32,64,128,256,512,1024,2048],initial.kv_pool_tokens);
+   const cap=number('cap','显存预算 GiB',initial.vram_cap_gib,0,32,.5);
+   const reserve=number('reserve','预留显存 GiB',initial.reserve_gib,.25,28,.25);
+   const notes=create('ul');
+   for(const [name,what] of [
+    ['上下文上限（XEN_CONTEXT）','单个请求的提示加回答最多多少 token。默认 1024k。相当于 vLLM 的 max_model_len。'],
+    ['缓存总量（XEN_KV_POOL_TOKENS）','所有请求共用的 KV 缓存，占显存的主要可调部分。默认自动：单卡把放完权重后剩下的显存都用上。不能小于上下文上限。'],
+    ['显存预算（XEN_VRAM_CAP_GIB）','每张卡最多按这么多显存做规划，0 为不限。只是预算，不是硬上限。最接近 vLLM 的 gpu_memory_utilization；压得太低时部分专家层放不进显存，会变慢。'],
+    ['预留显存（XEN_RESERVE）','加载后每张卡至少空出这么多，给其他模型用。默认 0.25 GiB；调大同样可能挤出专家层而变慢。']]){
+    const item=create('li');item.append(create('b',name),' '+what);notes.append(item);
+   }
+   root.append(notes);
+   read=()=>({vram_cap_gib:cap.valueAsNumber,reserve_gib:reserve.valueAsNumber,
+    kv_pool_tokens:+pool.value,max_context:+context.value});
   }else{
    const memory=number('memory','显存比例',initial.gpu_memory_utilization,.5,.90,.01);
    // The usual sizes in k (1k = 1,024 tokens), or one typed in.
@@ -122,7 +139,9 @@
    let detail='当前未核实 / Unverified';
    if(service.verified&&service.settings){
     const active=service.settings;
-    detail=cpu?`生效 · ${active.mode} · 逻辑 CPU ${service.cpus.join(', ')}`:
+    const k=v=>v?v/1024+'k':'默认';
+    detail=bline?`生效 · 上下文 ${k(active.max_context)} · 缓存 ${k(active.kv_pool_tokens)} · 显存预算 ${active.vram_cap_gib||'不限'} · 预留 ${active.reserve_gib} GiB`:
+     cpu?`生效 · ${active.mode} · 逻辑 CPU ${service.cpus.join(', ')}`:
      `生效 · 显存 ${active.gpu_memory_utilization} · 上下文 ${active.max_model_len%1024?active.max_model_len.toLocaleString('en-US'):active.max_model_len/1024+'k'} · 并行序列 ${active.max_num_seqs} · TP ${active.tensor_parallel_size??1} · DP ${active.data_parallel_size??1} · MTP ${active.mtp?'On':'Off'}`;
    }else if(service.state==='stopped')detail='未启动 · 下列配置尚未生效';
    effective.textContent=detail;

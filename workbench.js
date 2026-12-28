@@ -1397,6 +1397,12 @@ function settingText(c){
  if(c.cpus)parts.push(`${count(c.cpus)} 线程绑定`);else if(c.mode==='auto')parts.push('CPU 不限核');
  if(c.gpu_memory_utilization!=null)parts.push(`GPU_mem_util ${num(c.gpu_memory_utilization*100)}%`);
  if(c.tensor_parallel_size!=null)parts.push(`TP${c.tensor_parallel_size}/DP${c.data_parallel_size??1}`);
+ if(c.kv_pool_tokens!=null){
+  const k=v=>v?`${count(v/1024)}k`:'默认';
+  parts.push(`上下文 ${k(c.max_context)} · 缓存 ${k(c.kv_pool_tokens)}`);
+  if(c.vram_cap_gib)parts.push(`显存预算 ${num(c.vram_cap_gib)} GiB`);
+  if(c.reserve_gib>.25)parts.push(`预留 ${num(c.reserve_gib)} GiB`);
+ }
  return parts.join(' · ');
 }
 async function loadResults(){

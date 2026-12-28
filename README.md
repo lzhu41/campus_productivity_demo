@@ -274,7 +274,10 @@ mkdir models && tar -xjf vits-melo-tts-zh_en.tar.bz2 -C models   # k2-fsa/sherpa
 ## B-Line 版 Qwen4-35B（第二个大模型，仅 Arc Pro B70）
 
 `<root>/models/qwen4-35b-a3b-bline/`（权重，可从 `~/models` 硬链接）加本机 Docker 镜像 `bline:ad1405d-neo26.44` 即出现在 01。
-它独占 B70，和 vLLM 35B 二选一；先停一个再启动另一个。密钥由启停代理生成在 `<root>/private/bline-api-key`。
+密钥由启停代理生成在 `<root>/private/bline-api-key`。
+
+启动设置（01 里点模型行）：上下文上限 `XEN_CONTEXT`、缓存总量 `XEN_KV_POOL_TOKENS`、显存预算 `XEN_VRAM_CAP_GIB`、预留显存 `XEN_RESERVE`，不设即用引擎默认。B-Line 与 B70 上的其他模型没有固定互斥：能否同时运行只看启动时的剩余显存（B-Line 至少需约 12 GB）。
+
 
 ## 核显上的其他大模型（OVMS）
 
