@@ -204,8 +204,10 @@ class Build(Folders):
         import web
         session = types.SimpleNamespace(index_pipelines={"m": "multimodal", "t": "text"})
         catalog = types.SimpleNamespace(extra={
-            "B70/vLLM/vl_embedding": dict(profile=["E", "BF16"]),
-            "B70/vLLM/vl_rerank": dict(profile=["R", "BF16"])}, native={}, ovms={})
+            "B70/vLLM/vl_embedding": dict(key="vllm_vl_embedding", profile=["E", "BF16"]),
+            "B70/vLLM/vl_rerank": dict(key="vllm_vl_rerank", profile=["R", "BF16"]),
+            "vl_embedding:CPU": dict(key="vl_embedding", profile=["E", "INT8"], pictures=True),
+            "vl_rerank:CPU": dict(key="vl_rerank", profile=["R", "INT8"])}, native={}, ovms={})
         metadata = dict(query_embedding=["bge", "INT8"], rerank=["bge-r", "INT8"])
         self.assertEqual(web.follow_library(catalog, session, "ask", "t", metadata), {})
         self.assertEqual(web.follow_library(catalog, session, "build", None, metadata), {})
@@ -213,6 +215,14 @@ class Build(Folders):
         self.assertEqual((metadata["query_embedding"], metadata["rerank"]), (["E", "BF16"], ["R", "BF16"]))
         with self.assertRaises(InputError):
             web.follow_library(types.SimpleNamespace(extra={}), session, "ask", "m", metadata)
+        # what 01 picked wins, and a model that reads only words is refused
+        picked = {"vllm_vl_embedding": "vl_embedding:CPU", "vllm_vl_rerank": "B70/vLLM/vl_rerank"}
+        self.assertEqual(web.follow_library(catalog, session, "ask", "m", dict(metadata), picked), picked)
+        with self.assertRaises(InputError):
+            web.multimodal_idents(catalog, {"vllm_vl_embedding": "vl_embedding:CPU",
+                                            "vllm_vl_rerank": "vl_rerank:CPU"})
+        with self.assertRaises(InputError):
+            web.multimodal_idents(catalog, {"vllm_vl_embedding": "B70/vLLM/vl_embedding"})
 
         services = readiness.Services.__new__(readiness.Services)
         services.items = dict.fromkeys(fixed.values())

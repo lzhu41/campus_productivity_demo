@@ -82,8 +82,8 @@ const route=()=>({...draftRoute});
 const vlStage={query_embedding:'vllm_vl_embedding',rerank:'vllm_vl_rerank'};
 const vlIndex=id=>info.index_pipelines?.[id]==='multimodal';
 const multimodalNow=()=>current?['ask','bench'].includes(current.kind)&&!!current.profile?.query_embedding?.[0]?.startsWith('Qwen3-VL'):vlIndex($('#index').value);
-// The service that stands in for a stage; undefined where the route decides, null where the machine has none.
-const vlService=k=>vlStage[k]&&multimodalNow()?services.find(s=>s.roles.includes(vlStage[k]))||services.find(s=>s.pictures&&s.roles.includes(vlStage[k].slice(5)))||null:undefined;
+// The service that stands in for a stage; undefined where the route decides, null where 01 picked none.
+const vlService=k=>vlStage[k]&&multimodalNow()?chainService(vlStage[k].slice(5))||null:undefined;
 const peripheral=['det','rec','doc','asr','query_embedding','rerank'];
 const isModel=k=>Object.values(info.options[k]||{}).some(v=>v.model);
 // Speech uses the INT8 service on whichever device is picked, where the platform has it.
@@ -92,17 +92,6 @@ const defaults=uhd=>Object.fromEntries(Object.entries(info.choices).map(([k,v])=
  return [k,k==='asr'&&info.options[k][int8]?int8:device];
 }));
 const available=r=>Object.keys(info.options).every(k=>ready(k,r[k]));
-function presetStatus(r){
- const same=p=>Object.keys(p).every(k=>r[k]===p[k]);
- const cpu=same(defaults(false)),uhd=same(defaults(true));
- $('#base').setAttribute('aria-pressed',cpu);
- $('#mix').setAttribute('aria-pressed',uhd);
- $('#variant').textContent=cpu||uhd?'':'自定义 / Custom';
- const reason=working?pending:'';
- for(const id of ['base','mix'])gate(id,reason||(!available(defaults(id==='mix'))?'预设服务未全部在线 / Preset unavailable':''));
- gate('save',reason||(current?'先返回草稿 / Resume draft':''));
- gate('restore',reason||(!localStorage.caseRoute?'尚无保存配置 / No saved draft':''));
-}
 function visibleProfile(){
  if(current)return current.profile;
  const profile={...info.profile};
@@ -118,56 +107,43 @@ const modelName=p=>p.slice(0,2).join(' · ');
 function flowStatus(job){
  const draft=route(),frozen=job?.route||draft;
  const dirty=Object.keys(draft).some(k=>draft[k]!==frozen[k]);
- presetStatus(frozen);
- $('#flowMode').textContent=job?`${job.status==='running'?'运行中 · 冻结配置 / Frozen':'历史结果 / History'} · ${job.id.slice(0,6)}${dirty?' · 草稿不同 / Draft differs':''}`:'编排草稿 / Draft';
+ $('#flowMode').textContent=job?`${job.status==='running'?'运行中 · 冻结配置 / Frozen':'历史结果 / History'} · ${job.id.slice(0,6)}${dirty?' · 01 当前选择不同 / Differs from 01':''}`:'当前配置（模型在 01 选择）/ Current';
  $('#draft').hidden=!job||job.status==='running';
  $('#resumeDraft').hidden=$('#draft').hidden;
- $('#copy').hidden=$('#draft').hidden;
  $('#live').textContent=job?`${states[job.status]} / ${job.status} · ${job.phase} ${dirty?'· 新配置待应用 / Pending':''}`:'待应用 / Pending';
 }
 function describe(){
- $('#migration').textContent='';
  indexes(info.indexes);
- $('#save').textContent='暂存草稿 / Stash';
+ if(Object.keys(draftRoute).length)localStorage.chainRoute=JSON.stringify(draftRoute);
  if(current?.status==='running'){flowStatus(current);return}
  $('#runPanel').hidden=true;
  retained=null;$('#summary').textContent='';$('#rows').replaceChildren();$('#error').textContent='';
  current=null;$('#export').disabled=true;$('#history').selectedIndex=0;historyTools();
  flow(online);flow(offline);details(online);flowStatus(null);syncSteps();
 }
-function preset(saved,hybrid=false){
- const next=saved||defaults(hybrid);
- if(!available(next)&&(!saved||!Object.keys(info.options).every(k=>info.options[k][next[k]]))){error(Error('配置不可用，请刷新模型 / Unavailable'));return false}
- draftRoute=Object.fromEntries(Object.keys(info.options).map(k=>[k,next[k]]));
+function preset(saved){
+ if(!Object.keys(info.options).every(k=>info.options[k][saved[k]])){error(Error('配置不可用，请刷新模型 / Unavailable'));return false}
+ draftRoute=Object.fromEntries(Object.keys(info.options).map(k=>[k,saved[k]]));
  describe();
  return true;
 }
 const firstChoice={doc:'UHD770',query_embedding:'UHD770',det:'UHD770',rec:'UHD770'};
 const firstRoute=()=>Object.fromEntries(Object.entries(defaults(false)).map(([k,v])=>
  [k,info.options[k][firstChoice[k]]?firstChoice[k]:v]));
+// The models of the chain last picked in 01 in this browser, while this machine still offers them.
+function storedRoute(){
+ try{
+  const r=JSON.parse(localStorage.chainRoute);
+  return Object.keys(info.options).every(k=>info.options[k][r[k]])?r:null;
+ }catch{return null}
+}
 function routes(saved){
  $('#inventory').replaceChildren(...Object.entries(info.inventory).map(([name,state])=>el('div',`${name} · ${state}`)));
  $('#preset').textContent=`模型清单 / Inventory · ${Object.keys(info.inventory).length} · 展开查看状态与原因`;
- $('#policy').textContent=mode==='external'?'预设：外围模型 OVMS · 规划 / 检索词 / 回答共用 '+(site.llm_local||site.llm_variant?site.igpu:'B70')+' 大模型 · 工具 CPU':
+ $('#policy').textContent=mode==='external'?'各步骤的模型在 01「链路模型」中选择，只用 01 清单里的服务；规划、检索词与回答共用一个大模型 · 工具 CPU':
   '规则规划与回答 / Rules · 工具 CPU';
- $('#base').onclick=()=>preset();$('#mix').onclick=()=>preset(null,true);
- $('#save').onclick=()=>{
-  localStorage.caseRoute=JSON.stringify({version:3,route:route()});
-  gate('restore','');$('#save').textContent='已暂存 / Stashed';
- };
- $('#restore').onclick=()=>{
-  try{
-   const saved=JSON.parse(localStorage.caseRoute),r=saved.route||saved;
-   // Saved routes may still name the removed legacy, owned or extra instances.
-   const moved=[];
-   for(const [k,id] of Object.entries(r)){
-    const next=String(id).replace(/^(legacy|owned|extra):/,'');
-    if(next!==id){r[k]=next;moved.push(labels[k])}
-   }
-   if(preset(r))$('#migration').textContent=moved.length?`旧实例已合并为单一服务 / Merged · ${moved.join(' / ')}`:'';
-  }catch(e){error(e)}
- };
- draftRoute=saved||firstRoute();
+ draftRoute=saved||storedRoute()||firstRoute();
+ alignChain();
  describe();
 }
 const tools={
@@ -188,7 +164,6 @@ function panel(){
   $('#editorInfo').textContent+=`\n服务 / Service · ${s?.name||id||'不可用'}\n${s?.url||''}`;
  }
  $('#nodeSettings').hidden=!model||!!current||working;
- $('#panelCopy').hidden=!current||working;
  $('#panelStop').hidden=current?.status!=='running';
  $('#nodeResult').textContent='';
  if(current){
@@ -208,46 +183,22 @@ function openNode(k){
   k=ocrRoles.find(r=>r===current?.options.role||['running','failed'].includes(nodes?.[r]?.state))||'det';
  }
  panelKey=k;
- const editor=$('#editor'),m=$('#model'),s=$('#engine');
+ const editor=$('#editor');
  $('#nodeError').textContent='';
  if(!current&&isModel(k)){
   editor.dataset.choices=choiceSignature(k);
-  const entries=services.map(row=>{
-   const id=routeChoice(k,row);
-   return id&&ready(k,id)?{id,option:info.options[k][id]}:null;
-  }).filter(Boolean);
-  m.replaceChildren(...Array.from(new Set(entries.map(e=>modelName(e.option.profile))),name=>new Option(name,name)));
-  const fill=()=>{
-   s.replaceChildren();
-   for(const {id,option:v} of entries.filter(e=>modelName(e.option.profile)===m.value))
-    s.add(new Option(`${v.profile[4]} · ${deviceName(v.device)}`,id));
-  };
-  const apply=()=>{
-   if(!ready(k,s.value)){
-    $('#nodeError').textContent='该组合不可用 / Unavailable';
-    nodeGates();return;
-   }
-   for(const role of llm.includes(k)?llm:[k])draftRoute[role]=s.value;
-   $('#nodeError').textContent='';
-   $('#quick').disabled=$('#minute').disabled=working;
-   describe();panel();
-  };
-  const valid=ready(k,draftRoute[k]),entry=entries.find(e=>e.id===draftRoute[k]);
-  if(!entry)m.add(new Option('选择在线模型 / Select online model',''),0);
-  m.value=entry?modelName(entry.option.profile):'';fill();s.value=entry?.id||'';
-  if(!valid)$('#nodeError').textContent='原配置未就绪，请启动服务或重新选择 / Not ready';
-  m.onchange=()=>{
-   const device=info.options[k][s.value]?.device;fill();
-   const same=[...s.options].find(o=>info.options[k][o.value].device===device);
-   if(same)s.value=same.value;
-   apply();
-  };
-  s.onchange=apply;
-  $('#constraint').textContent=llm.includes(k)?'规划、检索词与回答共用服务 / Shared LLM':['doc','query_embedding'].includes(k)?'索引与查询模型、精度须一致 / Match index model':
-   entries.length===1?'仅此部署可用 / Single backend':'选择立即写入草稿 / Applied to draft';
+  const s=vlService(k)||endpointFor(k,draftRoute[k]);
+  text($('#nodeModel'),s?`${shortModel(s)} · ${shortPrecision(s)} · ${shortEngine(s)} · ${deviceName(s.device)} · ${serviceStates[s.state]}`:'01 未选择 / Not picked in 01');
+  if(!ready(k,draftRoute[k]))$('#nodeError').textContent='所选服务未就绪，请在 01 启动或改选 / Not ready';
+  $('#constraint').textContent=llm.includes(k)?'规划、检索词与回答共用一个大模型；在 01「链路模型」选择':'在 01「链路模型」选择 / Picked in 01';
  }
  panel();
  if(!editor.open)editor.showModal();
+}
+// Scrolls to 01's chain models with the row of this step focused.
+function toChain(role){
+ const box=$('#chainConfig');unfold(box);box.scrollIntoView({block:'center'});
+ (box.querySelector(`[data-chain-role="${role}"] select`)||box.querySelector('select'))?.focus({preventScroll:true});
 }
 function setupEditor(){
  const editor=$('#editor');
@@ -255,8 +206,7 @@ function setupEditor(){
  $('#closeEditor').onclick=()=>editor.close();
  editor.onclose=()=>{document.querySelector(`[data-stage="${stageKey(panelKey)}"]`)?.focus({preventScroll:true});panelKey=null};
  for(const b of document.querySelectorAll('#ocrRoles button'))b.onclick=()=>openNode(b.dataset.role);
- $('#copy').onclick=()=>preset(current.route);
- $('#panelCopy').onclick=()=>{if(preset(current.route))openNode(panelKey)};
+ $('#toChain').onclick=()=>{const k=panelKey;editor.close();toChain(llm.includes(k)?'answer':vlStage[k]&&vlService(k)!==undefined?vlStage[k].slice(5):k)};
  $('#quick').onclick=()=>start('probe',panelKey);
  $('#minute').onclick=()=>start('probe',panelKey,true);
  $('#panelStop').onclick=()=>$('#stop').click();
@@ -658,6 +608,102 @@ function deployedView(){
  }));
  root.hidden=!services.length;
 }
+// 01 decides every model of the chain: one row per step, picked among the services 01 shows.
+// 02 draws what is picked here; 03 builds and searches with it.
+const chainSteps=[['asr','语音识别'],['answer','大模型'],['query_embedding','查询向量'],['rerank','重排'],['doc','文本向量'],
+ ['image','图像向量'],['vl_embedding','多模态向量'],['vl_rerank','多模态重排']];
+const chainNotes={image:'轻量多模态和多模态流水线用',vl_embedding:'多模态流水线和多模态资料库用',vl_rerank:'多模态流水线和多模态资料库用'};
+const extraRoles=['image','vl_embedding','vl_rerank'];
+let chainExtra={};
+try{chainExtra=JSON.parse(localStorage.chainExtra||'{}')}catch{}
+const inBoard=s=>members().has(s.id)||isRunning(s)||kept.has(s.id);
+function chainPool(role){
+ if(role==='image')return services.filter(s=>s.roles.some(r=>r==='siglip'||r==='siglip_int8'));
+ // only a service that reads pictures as well as words is a multimodal model
+ if(role.startsWith('vl_'))return services.filter(s=>s.roles.includes('vllm_'+role)||s.pictures&&s.roles.includes(role));
+ return services.filter(s=>s.roles.includes(role)&&info.options[role]?.[s.choice]?.model&&endpointFor(role,s.choice)===s);
+}
+function chainService(role){
+ if(extraRoles.includes(role))return chainPool(role).find(s=>s.id===chainExtra[role]);
+ return info?endpointFor(role,draftRoute[role]):undefined;
+}
+const vlChoice=()=>{
+ const e=chainService('vl_embedding'),r=chainService('vl_rerank');
+ return e&&r?{vllm_vl_embedding:e.id,vllm_vl_rerank:r.id}:undefined;
+};
+const chainRoles=()=>chainSteps.filter(([role])=>extraRoles.includes(role)?chainPool(role).length:isModel(role));
+function setChain(role,s){
+ if(extraRoles.includes(role)){chainExtra[role]=s.id;localStorage.chainExtra=JSON.stringify(chainExtra);return}
+ for(const k of role==='answer'?llm:[role])if(info.options[k]?.[s.choice])draftRoute[k]=s.choice;
+ localStorage.chainRoute=JSON.stringify(draftRoute);
+}
+// Keeps the picks on services 01 shows: a pick that left 01 moves to a listed one, running first.
+function alignChain(){
+ if(!info||!fresh||!services.length)return false;
+ const rank={online:3,loading:2,fault:1,stopped:0};
+ let changed=false;
+ for(const [role] of chainRoles()){
+  const now=chainService(role);
+  if(now&&inBoard(now))continue;
+  const listed=chainPool(role).filter(inBoard);
+  // the query is embedded by the model that embedded the library
+  const doc=role==='query_embedding'&&chainService('doc');
+  const score=s=>rank[s.state]*2+(doc&&s.model===doc.model&&s.precision===doc.precision?1:0);
+  const best=listed.sort((a,b)=>score(b)-score(a))[0];
+  if(best&&best!==now){setChain(role,best);changed=true}
+ }
+ return changed;
+}
+let chainShown='';
+function chainView(){
+ if(!info)return;
+ if(alignChain()){if(!current)describe();afterServices()}
+ const rows=chainRoles(),root=$('#chainRows');
+ $('#chainConfig').hidden=!rows.length;
+ const needed=rows.map(([role])=>chainService(role)).filter(s=>s&&inBoard(s)&&s.state==='stopped'&&s.managed);
+ $('#chainStartAll').disabled=!fresh||working||!!startingCombo||!needed.length;
+ $('#chainStartAll').onclick=()=>startAll(needed);
+ if(root.contains(document.activeElement)&&document.activeElement.tagName==='SELECT')return;
+ const signature=JSON.stringify([fresh,working,startingCombo,endpointId,[...members()],rows.map(([role])=>{
+  const s=chainService(role);return [role,s?.id,s?.state,s&&actionBlock(s),s&&failures.get(s.id),chainPool(role).map(x=>x.id)];
+ })]);
+ if(signature===chainShown)return;
+ chainShown=signature;
+ const head=el('div','','ocrRow chainRow head');
+ head.append(...['步骤','模型 · 精度 · 框架 · 设备','状态','操作'].map(t=>el('span',t)));
+ const label=s=>`${shortModel(s)} · ${shortPrecision(s)} · ${shortEngine(s)} · ${deviceName(s.device)}`;
+ root.replaceChildren(head,...rows.map(([role,name])=>{
+  const s=chainService(role),pool=chainPool(role),row=el('div','','ocrRow chainRow');
+  row.dataset.chainRole=role;
+  const title=el('b',name);
+  if(chainNotes[role])title.append(el('small',chainNotes[role]));
+  const select=el('select','');select.setAttribute('aria-label',name);
+  const listed=pool.filter(inBoard),others=pool.filter(x=>!inBoard(x));
+  const group=(text,items)=>{const g=el('optgroup');g.label=text;g.append(...items.map(x=>new Option(label(x),x.id)));return g};
+  select.replaceChildren(...s?[]:[new Option('选择 / Pick','')],...listed.length?[group('01 清单 / Listed',listed)]:[],
+   ...others.length?[group('选中后加入 01 清单 / Adds to the list',others)]:[]);
+  select.value=s?.id||'';
+  select.onchange=()=>{
+   const next=pool.find(x=>x.id===select.value);select.blur();
+   if(!next)return;
+   setChain(role,next);
+   if(!inBoard(next))changeBoard({action:'add',id:next.id});
+   if(!current||current.status!=='running')describe();
+   serviceView();
+  };
+  row.append(title,select);
+  if(!s){row.append(el('span',pool.length?'未选择':'本机没有'),el('span',''));return row}
+  row.dataset.state=s.state;row.toggleAttribute('data-selected',s.id===endpointId);
+  const state=el('span',inBoard(s)?serviceStates[s.state]:'不在 01 清单','ocrState');state.dataset.state=inBoard(s)?s.state:'stopped';
+  const act=el('button',!inBoard(s)?'加入':actionOf(s)==='start'?'启动':'停止'),blocked=inBoard(s)?actionBlock(s):'';
+  act.type='button';act.disabled=!!blocked;act.title=blocked;act.style.visibility=s.managed||!inBoard(s)?'':'hidden';
+  act.onclick=()=>{endpointId=s.id;if(!inBoard(s))changeBoard({action:'add',id:s.id});else{serviceView();serviceAction(actionOf(s))}};
+  row.append(state,act);
+  if(s.state==='stopped'&&failures.get(s.id))row.append(el('small',failures.get(s.id)));
+  row.onclick=e=>{if(!e.target.closest('button,select')){endpointId=s.id;serviceView()}};
+  return row;
+ }));
+}
 // library.js keeps the OCR rows of 01 in step with the services.
 let afterServices=()=>{};
 const isOcr=s=>s.roles.some(r=>r==='det'||r==='rec'||r==='vllm_ocrvl'||r.startsWith('std_')||r.startsWith('ocr_'));
@@ -665,7 +711,7 @@ function serviceView(){
  const n=k=>services.filter(s=>s.state===k).length;
  $('#serviceCounts').textContent=fresh?`${n('online')}/${services.length} 在线 · ${n('loading')} 加载中 · ${n('fault')} 故障 · ${clock(serviceTime)}`+(paused?' · 监控已暂停':''):'状态不可用 / Stale';
  if(endpointId==null)endpointId=(services.find(isRunning)||services[0])?.id;
- boardView();deployedView();endpointView();afterServices();
+ boardView();deployedView();chainView();endpointView();afterServices();
 }
 async function refreshServices(){
  const seq=++revision;
@@ -677,7 +723,7 @@ async function refreshServices(){
   if(seq!==revision)return;
  }catch{if(seq!==revision)return;fresh=false}
  const y=window.scrollY,focused=document.activeElement;
- serviceView();syncSteps();presetStatus(current?.route||draftRoute);lamps();faultWatch();
+ serviceView();syncSteps();lamps();faultWatch();
  if(!current){
   for(const node of document.querySelectorAll('[data-ready-role]')){
    const k=node.dataset.readyRole;node.hidden=ready(k,draftRoute[k]);
@@ -721,7 +767,10 @@ function serviceProbe(metric){
 }
 function requestPlan(side){
  const isOffline=side==='offline',modality=$(isOffline?'#offlineKind':'#onlineMode').value;
- return {route:route(),kind:isOffline?'build':$('#onlineKind').value,modality,index:isOffline?null:$('#index').value};
+ const plan={route:route(),kind:isOffline?'build':$('#onlineKind').value,modality,index:isOffline?null:$('#index').value};
+ // a multimodal library is searched with the multimodal models picked in 01
+ if(!isOffline&&vlIndex(plan.index)&&vlChoice())plan.vl=vlChoice();
+ return plan;
 }
 function syncSteps(){
  if(!info)return;
@@ -992,21 +1041,21 @@ function imageCard(){
  const s=buildState.image,node=el('article','','waiting');
  const meta=el('div','','stageMeta');
  if(s)meta.append(el('span',s.model),el('span',s.precision),el('b',deviceName(s.device)),specLine({spec:s.id}));
- else meta.append(el('span','无图像模型','issue'));
+ else meta.append(el('span','01 未选择图像向量模型','issue'));
  if(s&&s.state!=='online')meta.append(el('span',`${serviceStates[s.state]} / Not ready`,notStarted(s)?'issue idle':'issue'));
  node.dataset.stage='image';node.tabIndex=0;node.setAttribute('role','button');
- node.onclick=()=>{unfold($('#libImage'));$('#libImage').scrollIntoView({block:'center'});$('#libImage').focus({preventScroll:true})};
+ node.onclick=()=>toChain('image');
  node.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();node.onclick()}};
  node.append(el('strong','图像向量'),el('small','Image embedding'),meta,
-  el('em',buildState.active.includes('image')?'运行 running':'建库时执行'),el('span','✎ 在 03 选择','nodeAction'));
+  el('em',buildState.active.includes('image')?'运行 running':'建库时执行'),el('span','✎ 在 01 选择','nodeAction'));
  return node;
 }
 // The multimodal pipeline embeds text and pictures with this one model instead of the text model.
 function vlCard(){
  const s=buildState.vl,node=stageCard('doc','多模态向量','Text + picture embedding',
-  [...s?[s.model,s.precision]:[],'文字和图片进同一个向量空间'],s,'#libPipeline');
+  [...s?[s.model,s.precision]:[],'文字和图片进同一个向量空间'],s,'#chainConfig');
  node.querySelector('em').textContent=buildState.active.some(k=>k==='doc'||k==='image')?'运行 running':'建库时执行';
- node.querySelector('.nodeAction').textContent='✎ 在 03 选择';
+ node.onclick=()=>toChain('vl_embedding');
  return node;
 }
 function arrow(){
@@ -1050,17 +1099,17 @@ function flow(list,nodes={},reuse=false){
   node.append(el('strong',cn),el('small',en),meta,el('em',caption));
   if(!single&&!reuse&&n?.ms!=null)node.lastChild.append(el('br',''),`${num(n.ms)} ms`);
   const editable=k==='ocr'?ocrRoles.some(isModel):isModel(k);
-  node.append(el('span',!editable?'ⓘ 说明':current?'查看 / View':'✎ 配置','nodeAction'));
+  node.append(el('span',!editable?'ⓘ 说明':current?'查看 / View':'查看 · 测试','nodeAction'));
   // The OCR models are chosen with the rest of the OCR setup in 01.
   if(k==='ocr'&&!net&&!current&&buildState.pdf!==undefined){
    node.lastChild.textContent='✎ 在 01 选择';node.removeAttribute('aria-haspopup');
    node.onclick=()=>{unfold($('#ocrConfig'));$('#ocrConfig').scrollIntoView({block:'center'});$('#ocrRows select')?.focus({preventScroll:true})};
    node.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();node.onclick()}};
   }
-  // A multimodal library brings its own query embedding and reranker.
+  // A multimodal library is searched with the multimodal models picked in 01.
   if(net&&!current&&vlService(k)!==undefined){
-   node.lastChild.textContent='随资料库决定';node.removeAttribute('aria-haspopup');
-   node.onclick=()=>{$('#index').scrollIntoView({block:'center'});$('#index').focus({preventScroll:true})};
+   node.lastChild.textContent='多模态资料库 · 在 01 选择';node.removeAttribute('aria-haspopup');
+   node.onclick=()=>toChain(vlStage[k].slice(5));
    node.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();node.onclick()}};
   }
   return node;
@@ -1110,12 +1159,12 @@ function details(list,row){
 function busy(active){
  working=active;
  for(const b of document.querySelectorAll('.run,#history'))b.disabled=active;
- for(const id of ['offlineKind','onlineKind','onlineMode','index','wav','q','parallel','total','draft','resumeDraft','copy']){
+ for(const id of ['offlineKind','onlineKind','onlineMode','index','wav','q','parallel','total','draft','resumeDraft']){
   $('#'+id).disabled=active;
  }
  gate('stop',active?'':'无运行任务 / No active job');
  gate('export',active?pending:current||retained?'':'请选择记录 / Select a result');
- if(info){presetStatus(current?.route||draftRoute);if(panelKey)panel()}
+ if(info&&panelKey)panel();
  syncSteps();endpointView();
 }
 // Probe cards follow what is usually reported for each kind of model: [label, value, headline].

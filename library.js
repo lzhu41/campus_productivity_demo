@@ -5,10 +5,9 @@
 const imageRoles=['siglip','siglip_int8'],buildRoles=['det','rec','doc'];
 const pipelineNames={text:'文本型',light:'轻量多模态',multimodal:'多模态'};
 const pipeline=()=>$('#libPipeline').value;
-// The two Qwen3-VL services of the multimodal pipeline; a machine without them cannot run it.
-// The B70's vLLM services, else the integrated GPU's that take pictures.
-const vlFor=kind=>stdService('vllm_vl_'+kind,'B70')||services.find(s=>s.pictures&&s.roles.includes('vl_'+kind));
-const vlEmbed=()=>vlFor('embedding'),vlRank=()=>vlFor('rerank');
+// The two Qwen3-VL services of the multimodal pipeline, as picked in 01.
+const vlEmbed=()=>chainService('vl_embedding'),vlRank=()=>chainService('vl_rerank');
+const imagePick=()=>chainService('image');
 let multimodalLabel='';
 const pdfMode=()=>$('#libPdf').value;
 const pdfName=r=>r.pdf==='ocr'?'全部 OCR':'优先文字层';
@@ -86,45 +85,16 @@ function chooseStep(role,pool,current,field,value){
  endpointId=next.id;document.activeElement.blur();
  preset({...draftRoute,[role]:next.choice});serviceView();modelView();chipView();
 }
-// The models a search uses are picked right where one searches; they are the same setting as 02's online chain.
-function searchRole(name,role){
- return {name,service:endpointFor(role,draftRoute[role]),
-  pool:services.filter(s=>s.roles.includes(role)&&info.options[role]?.[s.choice]?.model&&endpointFor(role,s.choice)===s),
-  pick:s=>{preset({...draftRoute,[role]:s.choice});modelView();chipView()}};
-}
-let searchShown='';
+// A search uses the models picked in 01, shown here with their state like the build's.
 function searchModels(rows){
- const pictures=rows.some(r=>r.name==='图像向量'),multimodal=rows.some(r=>r.name==='多模态重排');
- text($('#libSearchNote'),multimodal?'文字查询：多模态向量召回文本和图片，再重排成一个列表。以图搜图：多模态向量和 SigLIP2 两路召回图片，合并后'+(vlRank()&&vlRank().device!=='B70'?'按两路名次排列（核显上的重排模型一次只能看一张图）。':'重排。'):(pictures?'查询向量和 02 在线问答链路是同步的，在哪边改都一样；图像向量和 03 建库是同一份设置。'
-  :'查询向量、重排和 02 在线问答链路是同步的，在哪边改都一样。')+'查询向量要和建库时的文本向量一致。');
- const root=$('#libSearchModels');
- if(root.contains(document.activeElement)&&document.activeElement.tagName==='SELECT')return;
- const signature=JSON.stringify([fresh,working,rows.map(r=>[r.name,r.service?.id,r.service?.state,r.pool.map(s=>s.id),r.service&&actionBlock(r.service),r.service&&failures.get(r.service.id)])]);
- if(signature===searchShown)return;
- searchShown=signature;
- root.replaceChildren(...rows.map(({name,service,pool,pick})=>{
-  const row=el('div','','searchModel'),select=el('select','');
-  select.setAttribute('aria-label',name);
-  // The same model can be deployed by more than one service; list it once, preferring the one in use or running.
-  const label=s=>`${shortModel(s)} · ${shortPrecision(s)} · ${deviceName(s.device)}`,rank=s=>s.id===service?.id?2:s.state==='online'?1:0;
-  const listed=new Map();
-  for(const s of pool)if(!listed.has(label(s))||rank(s)>rank(listed.get(label(s))))listed.set(label(s),s);
-  select.replaceChildren(...[...listed].map(([name,s])=>new Option(name,s.id)));
-  select.value=service?.id||'';
-  select.onchange=()=>{const next=pool.find(s=>s.id===select.value);select.blur();if(next)pick(next)};
-  row.append(el('b',name),select);
-  if(!service){row.append(el('span','未部署','lib-off'));return row}
-  row.append(el('span',serviceStates[service.state],service.state==='online'?'lib-on':service.state==='stopped'?'lib-off':service.state==='loading'?'lib-loading':'issue'));
-  if(service.state==='stopped'&&service.managed){
-   const start=el('button','启动'),blocked=actionBlock(service);
-   start.type='button';start.disabled=!!blocked;start.title=blocked;
-   start.onclick=()=>{endpointId=service.id;serviceView();serviceAction('start')};
-   row.append(start);
-   if(failures.get(service.id))row.append(el('small',failures.get(service.id),'issue'));
-  }
-  return row;
- }));
+ const pictures=rows.some(r=>r[0]==='图像向量'),multimodal=rows.some(r=>r[0]==='多模态重排');
+ text($('#libSearchNote'),multimodal?'文字查询：多模态向量召回文本和图片，再重排成一个列表。以图搜图：多模态向量和 SigLIP2 两路召回图片，合并后'+(vlRank()&&!vlRank().roles.includes('vllm_vl_rerank')?'按两路名次排列（Runtime 版重排模型一次只能看一张图）。':'重排。'):(pictures?'查询向量和图像向量都在 01「链路模型」选择。'
+  :'查询向量和重排都在 01「链路模型」选择。')+'查询向量要和建库时的文本向量一致。');
+ chips('#libSearchModels',rows);
 }
+const chips=(id,rows)=>$(id).replaceChildren(...rows.map(([name,s])=>
+ el('span',`${name}：${s?`${s.model} · ${s.precision} · ${deviceName(s.device)}`:'01 未选择'}${s?.state==='online'?'':s?'（未启动）':''}`,
+    s?.state==='online'?'lib-on':'lib-off')));
 function ocrView(){
  if(!info)return;
  const steps=ocrSteps(),own=!whole()&&!official();
@@ -178,15 +148,8 @@ async function stopAll(){
  }finally{busy(false);await refreshServices()}
 }
 function modelView(){
- const list=imageServices(),select=$('#libImage'),signature=JSON.stringify(list.map(s=>[s.id,s.state]));
- if(signature!==models){
-  models=signature;
-  // only an explicit pick sticks; otherwise a started service wins, then anything but the CPU
-  const chosen=localStorage.libraryImage;
-  select.replaceChildren(...list.map(s=>new Option(`${s.model} · ${s.precision} · ${deviceName(s.device)}${s.state==='online'?'':'（未启动）'}`,s.id)));
-  select.value=list.some(s=>s.id===chosen)?chosen:(list.find(s=>s.state==='online')||list.find(s=>s.device!=='CPU')||list[0])?.id||'';
- }
  if(!info)return;
+ const picture=imagePick();
  const role=deviceRole(),devices=services.filter(s=>s.roles.includes(role)),seen=JSON.stringify([role,devices.map(s=>s.device)]);
  if(seen!==stdSeen){
   stdSeen=seen;
@@ -211,37 +174,35 @@ function modelView(){
  if(whole())used.unshift(['OCR 服务',stdService(wholeRole(),$('#libStd').value)]);
  if(impl()==='vl'&&$('#libStd').value==='B70')used.unshift(['识别模型',stdService('vllm_ocrvl','B70')]);
  else if(official()&&!whole())used.unshift(...stdKinds.map(([kind,name])=>[name,stdService(kind,$('#libStd').value)]));
- const able=!services.length||!!(vlEmbed()&&vlRank()),  // unknown until the services are listed
+ // A machine without Qwen3-VL services that read pictures cannot run the multimodal pipeline.
+ const able=!services.length||!!(chainPool('vl_embedding').length&&chainPool('vl_rerank').length),  // unknown until the services are listed
       option=$('#libPipeline option[value="multimodal"]');
  multimodalLabel||=option.textContent;
- option.disabled=!able;text(option,able?multimodalLabel:'多模态 · 本机没有 Qwen3-VL 向量和重排模型');
+ option.disabled=!able;text(option,able?multimodalLabel:'多模态 · 本机没有能处理图片的 Qwen3-VL 向量和重排模型');
  if(!able&&services.length&&pipeline()==='multimodal')$('#libPipeline').value='light';
+ text($('#libPipelineName'),'流水线：'+pipelineNames[pipeline()]);
  const multimodal=pipeline()==='multimodal',light=pipeline()!=='text';
  if(multimodal){
   const at=used.findIndex(([name])=>name===labels.doc.replace('↳ ',''));
   used.splice(at,1,['多模态向量',vlEmbed()]);
  }
- if(light)used.push(['图像向量',list.find(s=>s.id===select.value)]);
+ if(light)used.push(['图像向量',picture]);
  // Only worth saying when the task 02 is showing ran these roles differently from what a build would use now.
  $('#libHistory').hidden=!current||current.status==='running'||
   !['det','rec','doc','query_embedding','rerank'].some(k=>current.route?.[k]&&current.route[k]!==draftRoute[k]);
- $('#libImageBox').hidden=$('#libImageWorkers').hidden=!light;
+ $('#libImageWorkers').hidden=!light;
  $('#libPdfNote').textContent=impl()!=='own'?'':pdfMode()==='ocr'
   ?`不使用 pdftotext：pdftoppm 把每一页渲染成长边 2,000 像素的图 → PP-OCRv5 检测（整页缩到 736×960，保持比例）→ 从原图裁出文字行，长行在空白处切段 → 逐行识别 → 按空行和 ${cut().size} 字分块。`
   :'pdftotext 抽取文字层；没有文字层的页才用 pdftoppm 渲染后做 OCR；页内插图用 pdfimages 取出后做 OCR。OCR 为 PP-OCRv5 检测 + 识别。';
- const chips=(id,rows)=>$(id).replaceChildren(...rows.map(([name,s])=>
-  el('span',`${name}：${s?`${s.model} · ${s.precision} · ${deviceName(s.device)}`:'无'}${s?.state==='online'?'':'（未启动）'}`,
-     s?.state==='online'?'lib-on':'lib-off')));
  chips('#libModels',used);
  // Searching follows the pipeline of the library picked, which may differ from the form's.
  const found=data?.libraries.find(l=>l.name===$('#libSelect').value),searched=found?found.pipeline||'light':pipeline();
- const picture={name:'图像向量',pool:list,service:list.find(s=>s.id===select.value),pick:s=>{$('#libImage').value=s.id;$('#libImage').onchange()}};
- const fixed=(name,service)=>({name,service,pool:service?[service]:[],pick:()=>{}});
- searchModels(searched==='multimodal'?[fixed('多模态向量',vlEmbed()),picture,fixed('多模态重排',vlRank())]
-  :[searchRole('查询向量','query_embedding'),searched==='light'?picture:searchRole('重排','rerank')]);
+ const query=['查询向量',endpointFor('query_embedding',draftRoute.query_embedding)];
+ searchModels(searched==='multimodal'?[['多模态向量',vlEmbed()],['图像向量',picture],['多模态重排',vlRank()]]
+  :[query,searched==='light'?['图像向量',picture]:['重排',endpointFor('rerank',draftRoute.rerank)]]);
  const fits=multimodal?cutView(vlEmbed(),vlRank()):cutView(endpointFor('doc',draftRoute.doc),endpointFor('rerank',draftRoute.rerank));
  gates(used.every(([,s])=>s?.state==='online'),fits);
- pipelineView(list.find(s=>s.id===select.value));
+ pipelineView(picture);
 }
 // 02 shows what a build is doing: its stage lamps and, for a multimodal pipeline, the picture card.
 let shown02='';
@@ -492,7 +453,7 @@ function csv(){
  a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
 }
 // A configuration is what decides how a build runs: models, devices and concurrency.
-const currentConfig=()=>({route:route(),image:pipeline()!=='text'?$('#libImage').value:'',workers:workers(),pipeline:pipeline(),pdf:pdfMode(),chunking:chunking(),...cut(),impl:impl(),deploy:deploy(),std:$('#libStd').value||'CPU'});
+const currentConfig=()=>({route:route(),image:pipeline()!=='text'?imagePick()?.id||'':'',workers:workers(),pipeline:pipeline(),pdf:pdfMode(),chunking:chunking(),...cut(),impl:impl(),deploy:deploy(),std:$('#libStd').value||'CPU'});
 const configKey=c=>{
  const kind=c.pipeline||'light',light=kind!=='text';
  return JSON.stringify([kind,c.route.det,c.route.rec,c.route.doc,light&&c.image,
@@ -518,21 +479,18 @@ function chipView(){
   chip.append(use,over,rename,drop);return chip;
  }));
 }
+// Applies what a saved configuration says about the build itself; models and OCR stay as 01 has them.
 function applyPreset(p){
  fail();
- if(!preset({...p.route}))return;
  $('#libPipeline').value=localStorage.libraryPipeline=p.pipeline||'light';
- if(p.image)localStorage.libraryImage=p.image;
  $('#libPdf').value=localStorage.libraryPdf=p.pdf||'text';
- $('#libImpl').value=localStorage.ocrImpl=p.impl||'own';
- $('#libDeploy').value=localStorage.ocrDeploy=p.deploy||'split';
- if(p.std)$('#libStd').value=localStorage.ocrDevice=p.std;
  $('#libChunk').value=localStorage.libraryChunk=p.chunking||'paragraph';
  [$('#libSize').value,$('#libOverlap').value]=sizeOf(p);localStorage.libraryCut=JSON.stringify(sizeOf(p));
- models='';
  $('#libMode').value=p.workers?'parallel':'serial';$('#libWorkers').hidden=!p.workers;
  if(p.workers)for(const s of document.querySelectorAll('[data-stage-workers]'))s.value=p.workers[s.dataset.stageWorkers];
  modelView();chipView();
+ if(configKey(p)!==configKey(currentConfig()))
+  fail(Error('提示：此配置保存时用的模型或 OCR 与 01 当前选择不同；建库按 01 当前选择执行，要完全复现请先在 01 改选。'));
 }
 async function storePreset(name,config,rename){
  fail();
@@ -541,7 +499,7 @@ async function storePreset(name,config,rename){
 function savePreset(){
  const config=currentConfig(),w=config.workers;
  const roles=config.deploy==='whole'||config.impl==='official'?['doc']:buildRoles;
- const used=roles.map(k=>endpointFor(k,draftRoute[k])).concat(deviceRole()?{device:config.std}:[],imageServices().find(s=>s.id===config.image));
+ const used=roles.map(k=>endpointFor(k,draftRoute[k])).concat(deviceRole()?{device:config.std}:[],config.image?imagePick():[]);
  const how=w?`并行 ${w.ocr}/${w.doc}${config.pipeline!=='text'?`/${w.image}`:''}`:'串行';
  const name=prompt('配置名称',`${pipelineNames[config.pipeline]}${config.pdf==='ocr'?' · PDF 全部 OCR':''}${config.chunking==='merge'?' · 合并短段落':''}${cutName(config)==='400 / 40'?'':` · ${cutName(config)} 字`} · ${how} · ${[...new Set(used.map(s=>s?.device&&deviceName(s.device)).filter(Boolean))].join('+')}`);
  if(name?.trim())storePreset(name.trim(),config);
@@ -596,7 +554,7 @@ function results(found){
 async function search(extra){
  fail();$('#libNote').textContent='检索中 / Searching';
  try{
-  results(await post('library',{action:'search',name:$('#libSelect').value,route:route(),image:$('#libImage').value,...extra}));
+  results(await post('library',{action:'search',name:$('#libSelect').value,route:route(),image:imagePick()?.id||'',...vlChoice()?{vl:vlChoice()}:{},...extra}));
  }catch(e){$('#libNote').textContent='';fail(e)}
 }
 $('#libPipeline').value=['text','multimodal'].includes(localStorage.libraryPipeline)?localStorage.libraryPipeline:'light';
@@ -621,12 +579,11 @@ for(const s of document.querySelectorAll('[data-stage-workers]'))s.onchange=chip
 $('#libSavePreset').onclick=savePreset;
 $('#libDraft').onclick=()=>{describe();modelView()};
 $('#libReload').onclick=()=>reload().catch(fail);
-$('#libImage').onchange=()=>{localStorage.libraryImage=$('#libImage').value;modelView();chipView()};
 $('#libSelect').onchange=()=>{libraryInfo();results({notes:[],ms:{},images:[],text:[]});modelView()};
 $('#libBuild').onclick=async()=>{
  fail();gate('libBuild','启动中');
  try{
-  job=(await post('library',{action:'build',pipeline:pipeline(),pdf:pdfMode(),chunking:chunking(),...cut(),impl:impl(),deploy:deploy(),std:$('#libStd').value||'CPU',name:$('#libName').value.trim(),dirs:[...picked],route:route(),image:$('#libImage').value,
+  job=(await post('library',{action:'build',pipeline:pipeline(),pdf:pdfMode(),chunking:chunking(),...cut(),impl:impl(),deploy:deploy(),std:$('#libStd').value||'CPU',name:$('#libName').value.trim(),dirs:[...picked],route:route(),image:imagePick()?.id||'',...pipeline()==='multimodal'&&vlChoice()?{vl:vlChoice()}:{},
    reuse:$('#libReuse').checked,workers:workers()})).job;
   // A short build may already be over before the first poll.
   if(job.status==='running'){jobView();poll()}else await reload(true);

@@ -85,24 +85,36 @@ def check_index(session, kind, index, metadata):
         raise InputError("请选择和当前文本向量一致的资料库 / Select a matching library")
 
 
-def multimodal_idents(catalog):
-    """{role: service} of the two models a multimodal library needs: the B70's vLLM services,
-    else the integrated GPU's Runtime services where their picture graphs are present."""
+def takes_pictures(catalog, key, ident):
+    """Whether ident is a service of the multimodal role key that reads pictures as well as words."""
+    extra = catalog.extra.get(ident) if isinstance(ident, str) else None
+    return bool(extra) and (extra["key"] == key or extra["key"] == key.removeprefix("vllm_") and extra.get("pictures"))
+
+
+def multimodal_idents(catalog, chosen=None):
+    """{role: service} of the two models a multimodal library needs. chosen is what 01 picked;
+    without it the B70's vLLM services, else Runtime services that take pictures."""
+    if chosen is not None:
+        if (not isinstance(chosen, dict) or set(chosen) != set(vllm_pooling.VL)
+                or not all(takes_pictures(catalog, key, ident) for key, ident in chosen.items())):
+            raise InputError("请在 01 链路模型中选择能处理图片的多模态模型 / Pick the multimodal models in 01")
+        return dict(chosen)
     card = {key: "B70/vLLM/"+key.removeprefix("vllm_") for key in vllm_pooling.VL}
     if all(ident in catalog.extra for ident in card.values()):
         return card
-    own = {key: key.removeprefix("vllm_")+":UHD770" for key in vllm_pooling.VL}
-    if all(catalog.extra.get(ident, {}).get("pictures") for ident in own.values()):
-        return own
+    for device in ("UHD770", "B70", "CPU", "NPU"):
+        own = {key: key.removeprefix("vllm_")+":"+device for key in vllm_pooling.VL}
+        if all(takes_pictures(catalog, key, ident) for key, ident in own.items()):
+            return own
     raise InputError("这台机器没有多模态向量/重排模型 / Qwen3-VL models not prepared")
 
 
-def follow_library(catalog, session, kind, index, metadata):
+def follow_library(catalog, session, kind, index, metadata, chosen=None):
     """A question against a multimodal library is embedded and reranked by the multimodal
     models, whatever the route says. Returns {key: service} of those; metadata follows."""
     if kind == "build" or not isinstance(index, str) or session.index_pipelines.get(index) != "multimodal":
         return {}
-    fixed = multimodal_idents(catalog)
+    fixed = multimodal_idents(catalog, chosen)
     metadata["query_embedding"] = catalog.extra[fixed[vllm_pooling.VL_EMBED]]["profile"]
     metadata["rerank"] = catalog.extra[fixed[vllm_pooling.VL_RERANK]]["profile"]
     return fixed
@@ -686,8 +698,9 @@ class Handler(BaseHTTPRequestHandler):
         fixed = tuple(key for key in keys if key in vllm_pooling.VL)
         ids = {key: image if key == "image" else services.resolve(key, route[key])
                for key in keys if key not in fixed}
+        chosen = multimodal_idents(catalog, data.get("vl")) if fixed else {}
         for key in fixed:
-            ids[key] = multimodal_idents(catalog)[key]
+            ids[key] = chosen[key]
             metadata[key] = catalog.extra[ids[key]]["profile"]
         if swap:  # services that take the place of det and rec, all on the chosen device
             device = data.get("std", "CPU")
@@ -934,7 +947,8 @@ class Handler(BaseHTTPRequestHandler):
     def prepare_task(self, session, data):
         srv, prepare = self.server, self.path != "/preview"
         desk = srv.desk
-        if set(data) != {"route", "kind", "modality", "index"} | ({"services"} if prepare else set()):
+        # vl: the multimodal models picked in 01, for a multimodal library
+        if set(data) - {"vl"} != {"route", "kind", "modality", "index"} | ({"services"} if prepare else set()):
             raise InputError("无效准备参数 / Invalid preparation fields")
         kind, mode, index, route = (data[k] for k in ("kind", "modality", "index", "route"))
         if not isinstance(kind, str) or kind not in ROUTE_KEYS:
@@ -945,7 +959,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             services = srv.services
             config, metadata = services.catalog.select(route, data)
-            fixed = follow_library(services.catalog, session, kind, index, metadata)
+            fixed = follow_library(services.catalog, session, kind, index, metadata, data.get("vl"))
             ids, unsupported = services.plan(route, kind, mode, fixed)
             check_index(session, kind, index, metadata)
             observed = asyncio.run(services.observe(ids))
