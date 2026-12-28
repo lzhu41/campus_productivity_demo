@@ -240,6 +240,14 @@ class Build(Folders):
         self.assertIs(api.native["query"], api.native[vllm_pooling.VL_EMBED])
         self.assertIs(api.native["rerank"], api.native[vllm_pooling.VL_RERANK])
         self.assertEqual(api.config["query"]["prefix"], "", "the BGE instruction is not for this model")
+        # the Runtime versions picked in 01 stand in the same way
+        runtime = {"vllm_vl_embedding": "vl_embedding:CPU", "vllm_vl_rerank": "vl_rerank:CPU"}
+        catalog.native = dict.fromkeys(runtime.values())
+        services.pool = types.SimpleNamespace(bind=lambda api, key, ident: api.native.__setitem__(key, ident))
+        api = chain.External({"doc": {"model": "m"}, "query": {"model": "m", "prefix": "BGE: "}}, None)
+        services.bind(api, runtime, tuple(runtime.values()))
+        self.assertEqual((api.native["query"], api.native["rerank"]), ("vl_embedding:CPU", "vl_rerank:CPU"))
+        self.assertEqual(api.config["query"]["prefix"], "")
 
     def test_multimodal_models_take_text_and_pictures(self):
         import vllm_pooling

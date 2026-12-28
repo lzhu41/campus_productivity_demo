@@ -284,11 +284,12 @@ class Services:
                 self.bind_ovms(api, key, ident)
             elif ident in ids and key in vllm_pooling.KINDS:
                 api.native[key] = vllm_pooling.Client(api.client, key)
-                if key == vllm_pooling.VL_EMBED:  # also the query embedding of the online chain
-                    api.native["query"], api.model = api.native[key], vllm_pooling.MODELS[key][0]
-                    api.config = dict(api.config, query=dict(api.config.get("query", {}), prefix=""))
-                elif key == vllm_pooling.VL_RERANK:
-                    api.native["rerank"] = api.native[key]
+            # the multimodal models, vLLM or Runtime, also stand in for the online chain's two
+            if ident in ids and key == vllm_pooling.VL_EMBED and key in api.native:
+                api.native["query"], api.model = api.native[key], vllm_pooling.MODELS[key][0]
+                api.config = dict(api.config, query=dict(api.config.get("query", {}), prefix=""))
+            elif ident in ids and key == vllm_pooling.VL_RERANK and key in api.native:
+                api.native["rerank"] = api.native[key]
 
     def bind_ovms(self, api, key, ident):
         name, device = self.catalog.ovms[ident]
