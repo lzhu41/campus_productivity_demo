@@ -264,7 +264,7 @@ def valid(kind, args):
             and all(isinstance(i, str) for i in args[1]))
 
 
-def sample(kind, data=None):
+def sample(kind, data=None, pictures=True):
     """Arguments and a check of the reply for one request made from a test input file."""
     value = (data or testdata.load(kind))["value"]
     if kind == "vllm_ocrvl":
@@ -276,7 +276,7 @@ def sample(kind, data=None):
     if kind == "whisper":
         return (base64.b64encode(value).decode(),), lambda r: isinstance(r, str) and bool(r.strip())
     # a Qwen3-VL model is tested on words and a picture: a page of text joins the inputs
-    picture = [dict(image=base64.b64encode(testdata.picture()).decode())] if kind in VL_KINDS else []
+    picture = [dict(image=base64.b64encode(testdata.picture()).decode())] if kind in VL_KINDS and pictures else []
     if kind in ("vl_embedding", "vllm_embedding", "vllm_vl_embedding"):
         size = 1024 if kind == "vllm_embedding" else 2048
         value = list(value)+picture
@@ -290,9 +290,9 @@ def sample(kind, data=None):
             lambda r: len(r["text"]) == len(r["image"]) == 1 and len(r["image"][0]) == 768)
 
 
-async def invoke(api, kind, data=None):
+async def invoke(api, kind, data=None, pictures=True):
     """One request; returns how many units of work it carried."""
-    args, check = sample(kind, data)
+    args, check = sample(kind, data, pictures)
     if not check(await api.native[kind].infer(*args)):
         raise InputError("模型输出异常 / Unexpected output")
     if kind in ("vl_rerank", "vllm_rerank", "vllm_vl_rerank"):

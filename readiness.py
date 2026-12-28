@@ -403,7 +403,8 @@ class Services:
         error = None
         try:
             with stage(trace, key):
-                await asyncio.wait_for(warm_model(api, key, api.assets, trace), 35)
+                # no picture on an NPU: compiling its vision graph takes minutes and once left 358H unreachable
+                await asyncio.wait_for(warm_model(api, key, api.assets, trace, not ident.endswith(":NPU")), 35)
             if (await self.observe((ident,)))[ident] != ("online", instance):
                 error = "Service changed"
         except (httpx.HTTPError, TimeoutError, ValueError, RuntimeError, OSError, KeyError,

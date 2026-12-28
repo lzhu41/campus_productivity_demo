@@ -33,6 +33,8 @@ class PictureTest(unittest.TestCase):
         for kind in ("vl_embedding", "vl_rerank"):
             args, _ = extra_models.sample(kind)
             self.assertTrue(any(isinstance(x, dict) and x.get("image") for x in args[-1]), kind)
+            args, _ = extra_models.sample(kind, pictures=False)  # the NPU warmup
+            self.assertFalse(any(isinstance(x, dict) for x in args[-1]), kind)
 
 
 class InputTest(unittest.TestCase):

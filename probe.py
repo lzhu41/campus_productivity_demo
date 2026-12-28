@@ -14,9 +14,9 @@ SPECS = dict(doc="8 chunks", query_embedding="1 query", rerank="10 pairs",
              plan="1 date prompt", terms="1 search prompt", answer="1 answer prompt", **extra_models.SPECS)
 
 
-async def warm_model(api, key, assets, trace):
+async def warm_model(api, key, assets, trace, pictures=True):
     if key in extra_models.KINDS:
-        await extra_models.invoke(api, key)
+        await extra_models.invoke(api, key, pictures=pictures)
     elif key in ("doc", "query_embedding"):
         vectors = await api.embed("doc" if key == "doc" else "query", [DOCS[0]])
         if len(vectors) != 1 or len(vectors[0]) != 1024:
