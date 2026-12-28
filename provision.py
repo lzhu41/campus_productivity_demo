@@ -87,11 +87,34 @@ def stream(source, sink, timeout=3600):
         raise Failed("Transfer failed: "+second.stderr.decode(errors="replace")[-600:])
 
 
+def prerequisites(facts):
+    """Everything missing that needs sudo, and the one command that supplies it; "" when ready."""
+    user = facts.get("USER", "$USER")
+    missing, packages, steps = [], [], []
+    if "VENV" not in facts:
+        missing.append("缺少 python3-venv")
+        packages.append("python3-venv")
+    if "DOCKER" not in facts:
+        missing.append("用户不能使用 docker" if "HASDOCKER" in facts else "没有安装 docker")
+        if "HASDOCKER" not in facts:
+            packages.append("docker.io")
+        # a running user manager keeps the old groups until it restarts
+        steps += [f"sudo usermod -aG docker {user}", f"sudo loginctl enable-linger {user}",
+                  f"sudo systemctl restart user@$(id -u {user})"]
+    if not missing:
+        return ""
+    if packages:
+        steps.insert(0, "sudo apt-get update && sudo apt-get install -y "+" ".join(packages))
+    return "；".join(missing)+"。在目标机器上执行后重新部署:\n"+" && ".join(steps)
+
+
 def check(host):
     out = run(host, f"""
 echo HOME=$HOME
 python3 -c 'import venv, ensurepip' && echo VENV=1
 docker ps >/dev/null && echo DOCKER=1
+command -v docker >/dev/null && echo HASDOCKER=1
+echo USER=$(id -un)
 for d in /sys/class/drm/renderD*/device; do
   [[ $(cat $d/vendor) == 0x8086 && $(basename $(readlink -f $d)) == 0000:00:* ]] && echo IGPU=1 && break
 done
@@ -100,10 +123,11 @@ test -d $HOME/{DEST}/models_extra/qwen3vl_reranker && echo HAVE=1
 echo IMAGE=$(docker image inspect --format '{{{{.Id}}}}' {OVMS} 2>/dev/null || true)
 """)
     facts = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
-    for key, problem in (("VENV", "缺少 python3-venv"), ("DOCKER", "用户不能使用 docker"),
-                         ("IGPU", "没有找到 Intel 核显")):
-        if key not in facts:
-            raise Failed(problem)
+    lacking = prerequisites(facts)
+    if lacking:
+        raise Failed(lacking)
+    if "IGPU" not in facts:
+        raise Failed("没有找到 Intel 核显")
     if "HAVE" not in facts and int(facts.get("FREE") or 0) < NEEDED_GB:
         raise Failed(f"磁盘剩余 {facts.get('FREE')} GB，至少需要 {NEEDED_GB} GB")
     return facts
