@@ -100,7 +100,8 @@ def usable_perf(wanted, root=Path("/usr/lib")):
 
 
 def dram(out, perf, interval, stop):
-    events = ",".join(f"uncore_imc_free_running_*/data_{name}/" for name in ("read", "write"))
+    # the bare PMU name covers every controller in perf 6.8 and 7.0; perf 6.8 rejects "_*"
+    events = ",".join(f"uncore_imc_free_running/data_{name}/" for name in ("read", "write"))
     cmd = [perf, "stat", "-a", "-x,", "-I", str(interval), "-e", events]
     try:
         with subprocess.Popen(cmd, stderr=subprocess.PIPE, text=True, env={**os.environ, "LC_ALL": "C"}) as proc:
