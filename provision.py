@@ -1,7 +1,8 @@
 """Deploy the workbench to another Intel machine. Runs on the hub host (cifa).
 
 Models come from the model repository on this host (model_barn; barn.json says which folder
-is which), images from deploy/bundle/images; the target is reached with the hub's SSH key. No other platform is involved.
+is which), images from deploy/bundle/images; the target is reached with the hub's SSH key. The only thing
+taken from another platform is P1's library data sets (datasets/), copied once when the target lacks them.
 Safe to run again: code is replaced, models already present are kept.
 """
 import argparse
@@ -330,6 +331,29 @@ def copy_models(host, root):
     run(host, "sync")
 
 
+DATASETS = ("all", "base_txt", "multi_modal")  # the library sets of P1; the only thing taken from it
+
+
+def copy_datasets(host, root):
+    """P1's library sets for 03, each only when the target has no folder of that name."""
+    if host == HAND_BUILT:
+        return
+    have = run(host, f"mkdir -p {root}/datasets; ls {root}/datasets").split()
+    missing = [n for n in DATASETS if n not in have]
+    if not missing:
+        return
+    need = int(run(HAND_BUILT, f"du -sm {' '.join(f'{HAND_ROOT}/datasets/{n}' for n in missing)} | "
+                               "awk '{s+=$1} END {print s}'").strip() or 0)
+    free = int(run(host, "df -BM --output=avail $HOME | tail -1 | tr -dc 0-9").strip())
+    if need+5000 > free:
+        print(f"磁盘剩余 {free} MB，数据集要 {need} MB，跳过", flush=True)
+        return
+    step("复制建库数据集 "+" ".join(missing))
+    stream([*SSH, HAND_BUILT, f"tar -C {HAND_ROOT}/datasets -cf - {' '.join(missing)}"],
+           [*SSH, host, f"tar -C {root}/datasets --skip-old-files -xf -"])
+    run(host, "sync")
+
+
 def prepare_ovms(host, root, folder):
     """The OVMS variants are hard links to weights already copied, plus one graph per device."""
     step("准备 OVMS INT8 模型")
@@ -464,6 +488,7 @@ def provision(host, ident, name, port, hub_port, llm_dir=None, own_card=False, p
     install_python(host, root)
     card = own_card or ("B70" in facts and not llm_dir)
     installed = install_models(host, root, models, name, card)
+    copy_datasets(host, root)
     variant = None if card or llm_dir else answer_variant(installed)
     prepare_ovms(host, root, folder)
     local_model = local_llm(host, root, llm_dir)

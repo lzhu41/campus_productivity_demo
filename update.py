@@ -18,6 +18,7 @@ def update(host, name="", models=None):
     folder = provision.copy_code(host, root)
     if not by_hand:
         provision.copy_models(host, root)
+        provision.copy_datasets(host, root)
     if models:  # asked for on the hub's model page
         provision.install_models(host, root, models, name, provision.has_b70(host))
     if models or not by_hand:
