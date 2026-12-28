@@ -78,7 +78,7 @@ async function save(){
 async function apply(name){
  if(!confirm(`按配置更新 ${name}？会先保存当前配置，复制缺少的模型，并重启该平台的页面服务。`))return;
  if(!await save())return;
- const r=await fetch('/update',{method:'POST',headers,body:JSON.stringify({names:[name]})});
+ const r=await fetch('/update',{method:'POST',headers,body:JSON.stringify({names:[name],models:true})});
  $('#msg').textContent=r.ok?`已开始更新 ${name}，进度在平台页点“日志”看`:(await r.json()).error;load();
 }
 $('#save').onclick=save;

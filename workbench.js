@@ -1634,7 +1634,8 @@ async function platforms(){
  try{
   const list=await (await fetch(hub+'/platforms',{signal:AbortSignal.timeout(5000)})).json();
   const add=tag('＋ 添加 / Add',hub+'/');add.className='add';
-  bar.replaceChildren(...list.map(p=>tag(p.name,`${host}:${p.port}/`,p.name===site.name)),add);
+  const models=tag('模型配置 / Models',hub+'/config');models.className='add';
+  bar.replaceChildren(...list.map(p=>tag(p.name,`${host}:${p.port}/`,p.name===site.name)),add,models);
   sortable(bar,hub);
  }catch{}
 }

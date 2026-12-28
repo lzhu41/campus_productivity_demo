@@ -18,7 +18,8 @@ def update(host, name="", models=None):
     folder = provision.copy_code(host, root)
     if not source:
         provision.copy_models(host, root)
-        provision.install_models(host, root, models, name, provision.has_b70(host))
+        if models:  # asked for on the hub's model page
+            provision.install_models(host, root, models, name, provision.has_b70(host))
         provision.prepare_ovms(host, root, folder)
     step("切换版本并重启页面服务")
     units = "" if source else " --write-units"

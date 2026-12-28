@@ -266,7 +266,7 @@ def page_version(address, port):
         return "离线"
 
 
-def update(hub, entries):
+def update(hub, entries, models=False):
     for entry in entries:
         name = entry["name"]
         log = hub.logs[name] = deque(maxlen=200)
@@ -275,7 +275,7 @@ def update(hub, entries):
         try:
             process = subprocess.Popen(
                 [sys.executable, "-u", str(HERE/"update.py"), "--host", f"{entry['user']}@{entry['host']}",
-                 "--name", name, "--models", str(hub.models)],
+                 "--name", name, *(["--models", str(hub.models)] if models else [])],
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             for line in process.stdout:
                 log.append(line.rstrip())
@@ -375,10 +375,11 @@ class Handler(BaseHTTPRequestHandler):
             size = int(self.headers.get("Content-Length", "0"))
             if not 0 < size <= 2048:
                 raise ValueError("请求过大")
-            entries = self.server.hub.queue(json.loads(self.rfile.read(size))["names"])
+            data = json.loads(self.rfile.read(size))
+            entries = self.server.hub.queue(data["names"])
         except (ValueError, KeyError, TypeError) as exc:
             return self.reply(400, dict(error=str(exc)))
-        threading.Thread(target=update, args=(self.server.hub, entries), daemon=True).start()
+        threading.Thread(target=update, args=(self.server.hub, entries, data.get("models") is True), daemon=True).start()
         self.reply(202, dict(ok=True))
 
     def edit_table(self):
