@@ -66,7 +66,6 @@ const imageServices=()=>services.filter(s=>s.roles.some(r=>imageRoles.includes(r
 // 01 holds the OCR setup, one row per step of the chosen pipeline; 02 and 03 follow it.
 let ocrNeeded=[],ocrShown='';
 const ocrFields=['model','precision','framework','device'];
-const deviceName=d=>d==='UHD770'?'iGPU '+site.igpu:d;
 const fieldText=(field,s)=>({model:shortModel(s),precision:shortPrecision(s),framework:shortEngine(s),device:deviceName(s.device)})[field];
 // [step name, its service, the services it may be changed to]
 function ocrSteps(){
@@ -129,7 +128,7 @@ function ocrView(){
  const steps=ocrSteps(),own=!whole()&&!official();
  ocrNeeded=steps.map(([,s])=>s).filter(Boolean);
  $('#libOcrSummary').textContent=`OCR：${deployName(deploy())} · ${implName(impl())} · `
-  +(own?steps.map(([name,s])=>`${name} ${s?.device||'无'}`).join('、'):$('#libStd').value||'无此服务');
+  +(own?steps.map(([name,s])=>`${name} ${s?deviceName(s.device):'无'}`).join('、'):deviceName($('#libStd').value)||'无此服务');
  $('#ocrStartAll').disabled=!fresh||working||!!startingCombo||!ocrNeeded.some(s=>s.state==='stopped'&&s.managed);
  $('#ocrStartAll').textContent=startingCombo||'全部启动';
  $('#ocrStopAll').disabled=!fresh||working||!!startingCombo||!ocrNeeded.some(s=>s.state!=='stopped'&&s.managed);
@@ -182,7 +181,7 @@ function modelView(){
   models=signature;
   // only an explicit pick sticks; otherwise a started service wins, then anything but the CPU
   const chosen=localStorage.libraryImage;
-  select.replaceChildren(...list.map(s=>new Option(`${s.model} · ${s.precision} · ${s.device}${s.state==='online'?'':'（未启动）'}`,s.id)));
+  select.replaceChildren(...list.map(s=>new Option(`${s.model} · ${s.precision} · ${deviceName(s.device)}${s.state==='online'?'':'（未启动）'}`,s.id)));
   select.value=list.some(s=>s.id===chosen)?chosen:(list.find(s=>s.state==='online')||list.find(s=>s.device!=='CPU')||list[0])?.id||'';
  }
  if(!info)return;
@@ -190,7 +189,7 @@ function modelView(){
  if(seen!==stdSeen){
   stdSeen=seen;
   const stored=localStorage.ocrDevice;
-  $('#libStd').replaceChildren(...devices.map(s=>new Option(s.device,s.device)));
+  $('#libStd').replaceChildren(...devices.map(s=>new Option(deviceName(s.device),s.device)));
   $('#libStd').value=[stored,'UHD770','CPU',devices[0]?.device].find(d=>d&&devices.some(s=>s.device===d))||'';
  }
  $('#libStdBox').hidden=!role;
@@ -229,7 +228,7 @@ function modelView(){
   ?`不使用 pdftotext：pdftoppm 把每一页渲染成长边 2,000 像素的图 → PP-OCRv5 检测（整页缩到 736×960，保持比例）→ 从原图裁出文字行，长行在空白处切段 → 逐行识别 → 按空行和 ${cut().size} 字分块。`
   :'pdftotext 抽取文字层；没有文字层的页才用 pdftoppm 渲染后做 OCR；页内插图用 pdfimages 取出后做 OCR。OCR 为 PP-OCRv5 检测 + 识别。';
  const chips=(id,rows)=>$(id).replaceChildren(...rows.map(([name,s])=>
-  el('span',`${name}：${s?`${s.model} · ${s.precision} · ${s.device}`:'无'}${s?.state==='online'?'':'（未启动）'}`,
+  el('span',`${name}：${s?`${s.model} · ${s.precision} · ${deviceName(s.device)}`:'无'}${s?.state==='online'?'':'（未启动）'}`,
      s?.state==='online'?'lib-on':'lib-off')));
  chips('#libModels',used);
  // Searching follows the pipeline of the library picked, which may differ from the form's.
@@ -542,7 +541,7 @@ function savePreset(){
  const roles=config.deploy==='whole'||config.impl==='official'?['doc']:buildRoles;
  const used=roles.map(k=>endpointFor(k,draftRoute[k])).concat(deviceRole()?{device:config.std}:[],imageServices().find(s=>s.id===config.image));
  const how=w?`并行 ${w.ocr}/${w.doc}${config.pipeline!=='text'?`/${w.image}`:''}`:'串行';
- const name=prompt('配置名称',`${pipelineNames[config.pipeline]}${config.pdf==='ocr'?' · PDF 全部 OCR':''}${config.chunking==='merge'?' · 合并短段落':''}${cutName(config)==='400 / 40'?'':` · ${cutName(config)} 字`} · ${how} · ${[...new Set(used.map(s=>s?.device).filter(Boolean))].join('+')}`);
+ const name=prompt('配置名称',`${pipelineNames[config.pipeline]}${config.pdf==='ocr'?' · PDF 全部 OCR':''}${config.chunking==='merge'?' · 合并短段落':''}${cutName(config)==='400 / 40'?'':` · ${cutName(config)} 字`} · ${how} · ${[...new Set(used.map(s=>s?.device&&deviceName(s.device)).filter(Boolean))].join('+')}`);
  if(name?.trim())storePreset(name.trim(),config);
 }
 // The online chain offers each library as an index.

@@ -110,7 +110,7 @@
    let settings;
    message.classList.remove('bad');
    try{settings=read()}catch(err){message.textContent=err.message;message.classList.add('bad');return}
-   if(change&&!confirm(`确认应用到 ${s.model} · ${s.device}？会重启该服务，所有正在使用它的人都会受影响。`))return;
+   if(change&&!confirm(`确认应用到 ${s.model} · ${deviceName(s.device)}？会重启该服务，所有正在使用它的人都会受影响。`))return;
    busy(true);document.querySelector('#stop').disabled=true;
    message.textContent=change?'正在应用 / Applying…':'正在校验 / Checking…';
    try{

@@ -196,6 +196,8 @@ td:nth-child(4),th:nth-child(n+4){text-align:right}
 main[data-load-cols="3"] #plots .charts:has(>:nth-child(4 of figure:not([hidden]))):not(:has(>:nth-child(5 of figure:not([hidden])))) figure{flex-basis:calc(50% - 6px)}
 #plots figure{min-width:0;margin:4px 0}#plots .cards{font-size:12px;font-variant-numeric:tabular-nums}#plots .cards div{padding:1px 0}#plots h3{cursor:pointer;user-select:none}#plots h3::before{content:"▾";width:10px;color:#9fc0d8}#plots .folded h3::before{content:"▸"}#plots .folded{padding-bottom:6px}#plots .folded>div{display:none}
 #plots figcaption{font-size:13px;flex-wrap:wrap}#plots strong{font-size:16px}
+/* title and figure of a chart share one line; the type shrinks with a narrow column */
+#plots figure{container-type:inline-size}#plots figcaption{flex-direction:row;flex-wrap:nowrap;white-space:nowrap;gap:6px;font-size:clamp(9px,5.5cqw,13px)}#plots figcaption strong{font-size:clamp(10px,6.4cqw,16px)}#plots .charts figure.band{flex-basis:100%!important}
 @media(min-width:981px){main{grid-template-columns:minmax(0,1fr) clamp(420px,31vw,600px)}main>#services{grid-column:1;grid-row:1}main>div{grid-column:1;grid-row:2}main[data-load-cols="1"]{grid-template-columns:minmax(0,1fr) clamp(300px,22vw,380px)}main[data-load-cols="3"]{grid-template-columns:minmax(0,1fr) clamp(600px,46vw,900px)}main>aside{grid-column:2;grid-row:1/span 2}main:has(aside[hidden]){grid-template-columns:minmax(0,1fr)}}
 @media(max-width:1500px){.console{grid-template-columns:minmax(0,1fr)}#endpoint{position:static;max-height:none}}
 #platforms{order:-1;flex-basis:100%;display:flex;flex-wrap:wrap;gap:8px;min-height:36px}#platforms[hidden]{display:none}

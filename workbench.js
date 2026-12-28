@@ -6,6 +6,9 @@ const labels={asr:'语音 ASR',plan:'日期解析 Plan',calendar:'日程查询 C
  doc:'文本向量 Doc embedding',index:'向量索引 Index',save:'持久化 Persist'};
 const states={waiting:'等待',running:'运行',done:'完成',skipped:'跳过',failed:'失败',stopped:'已停止',reuse:'复用'};
 const keys=Object.keys(labels),online=keys.slice(0,9),offline=keys.slice(9);
+// "UHD770" is the service key of the integrated GPU on every platform; people read the model this machine has.
+// Service names that start with the key read "iGPU/…".
+const deviceName=d=>d==='UHD770'?'iGPU '+site.igpu:d?.replace(/^UHD770\//,'iGPU/');
 const ocrRoles=['det','rec'],offlineSteps=offline.filter(k=>!ocrRoles.includes(k));
 const stageKey=k=>ocrRoles.includes(k)?'ocr':k;
 // Stand-alone services: added after the stage lists so they never appear in the flow.
@@ -106,7 +109,7 @@ function visibleProfile(){
  for(const [key,id] of Object.entries(route()))profile[key]=info.options[key][id]?.profile||[...info.profile[key].slice(0,4),'未就绪 / Offline','N/A'];
  for(const key of Object.keys(vlStage)){
   const s=vlService(key);
-  if(s!==undefined)profile[key]=s?[s.model,s.precision,'N/A','N/A',s.framework,s.device]:[...profile[key].slice(0,4),'未就绪 / Offline','N/A'];
+  if(s!==undefined)profile[key]=s?[s.model,s.precision,'N/A','N/A',s.framework,deviceName(s.device)]:[...profile[key].slice(0,4),'未就绪 / Offline','N/A'];
  }
  profile.ttft=profile.answer;
  return profile;
@@ -217,7 +220,7 @@ function openNode(k){
   const fill=()=>{
    s.replaceChildren();
    for(const {id,option:v} of entries.filter(e=>modelName(e.option.profile)===m.value))
-    s.add(new Option(`${v.profile[4]} · ${v.device==='UHD770'?'iGPU '+site.igpu:v.device}`,id));
+    s.add(new Option(`${v.profile[4]} · ${deviceName(v.device)}`,id));
   };
   const apply=()=>{
    if(!ready(k,s.value)){
@@ -370,11 +373,11 @@ function endpointView(){
  const s=selectedService();
  $('#endpoint').hidden=!s;
  if(!s)return;
- text($('#endpointName'),s.name);
+ text($('#endpointName'),deviceName(s.name));
  text($('#endpointState'),`${serviceStates[s.state]} / ${s.state}${s.warming?' · 预热中':s.warmed?' · 已预热':' · 未预热'}${s.busy?' · 占用中 / Busy':''}`);
  $('#endpointState').dataset.state=s.state;
  text($('#endpointUrl'),s.url||'暂无地址 / No URL');
- text($('#endpointInfo'),[s.node,s.model,s.precision,s.framework,s.device,s.reason].filter(Boolean).join(' · '));
+ text($('#endpointInfo'),[s.node,s.model,s.precision,s.framework,deviceName(s.device),s.reason].filter(Boolean).join(' · '));
  text($('#timings'),`启动 ${val(s.start_ms)} · 加载 ${val(s.load_ms)} · 预热客户端 ${val(s.warm_ms)} / 内部 ${val(s.internal_ms)} ms`);
  text($('#endpointError'),s.error||'');
  text($('#serviceMessage'),messages.get(s.id)||'');
@@ -594,7 +597,7 @@ function fillRow(row,s){
  text(held,[memoryText(s),allocation(s)].filter(Boolean).join(' · '));
  pick.dataset.endpoint=s.id;pick.dataset.state=s.state;
  pick.setAttribute('aria-pressed',s.id===endpointId);
- pick.setAttribute('aria-label',`${s.model} ${s.device} ${serviceStates[s.state]}`);
+ pick.setAttribute('aria-label',`${s.model} ${deviceName(s.device)} ${serviceStates[s.state]}`);
  text(pick,`${serviceStates[s.state]}${s.busy?' · 占用':''}`);
  act.dataset.action=actionOf(s);
  act.style.visibility=s.managed?'':'hidden';
@@ -698,7 +701,7 @@ function say(id,text,bad=false){
 async function serviceAction(action){
  const s=selectedService();
  const restart=s.device==='B70'&&s.roles.includes('plan')?(site.llm_local?'大模型重新加载需要一些时间。':'B70 大模型重新加载需要数分钟。'):'';
- if(action==='stop'&&!window.confirm(`确认停止 ${s.model} · ${s.device}？\n所有正在使用它的人都会受影响。${restart}`))return;
+ if(action==='stop'&&!window.confirm(`确认停止 ${s.model} · ${deviceName(s.device)}？\n所有正在使用它的人都会受影响。${restart}`))return;
  say(s.id,{start:'启动中 / Starting…',warm:'预热中 / Warming…',stop:'停止中 / Stopping…'}[action]);
  busy(true);$('#stop').disabled=true;serviceView();
  try{
@@ -783,7 +786,7 @@ async function prepare(side,action){
  try{
   const check=await post('preview',plan);
   step.preview=check;
-  list.replaceChildren(...check.services.map(s=>el('li',`${s.name} · ${serviceStates[s.state]}`)));
+  list.replaceChildren(...check.services.map(s=>el('li',`${deviceName(s.name)} · ${serviceStates[s.state]}`)));
   if(check.problem)throw Error(check.problem);
   if(check.unsupported?.length)throw Error('不支持 / Unsupported · '+check.unsupported.map(k=>labels[k]).join(' · '));
   if(check.services.some(s=>s.state!=='online')){
@@ -791,7 +794,7 @@ async function prepare(side,action){
   }
   if(preview){status.textContent='已预览 / Preview · '+check.services.length;return}
   const result=await post(action,{...plan,services:check.services.map(s=>s.id)});
-  list.replaceChildren(...(result.services||step.preview.services).map(s=>el('li',`${s.name} · ${serviceStates[s.state]}`)));
+  list.replaceChildren(...(result.services||step.preview.services).map(s=>el('li',`${deviceName(s.name)} · ${serviceStates[s.state]}`)));
   if(result.problem)throw Error(result.problem);
   const {ms,counts,internal_ms}=result.chain;
   report=chainReport(ms,counts,internal_ms,warm);
@@ -847,8 +850,8 @@ function stageMeta(k,profile,nodes,reuse,probe){
   }
   if(isModel(key)){
    const id=(current?.route||draftRoute)[key];
-   const badge=el('span',`${k==='ocr'?key+' · ':''}${id}`,'binding');
-   badge.title=endpointFor(key,id)?.name||id;
+   const badge=el('span',`${k==='ocr'?key+' · ':''}${deviceName(id)}`,'binding');
+   badge.title=deviceName(endpointFor(key,id)?.name||id);
    meta.append(badge);
    meta.append(specLine({specRole:key,specChoice:id}));
   }
@@ -909,7 +912,7 @@ function faultWatch(){
   if(!s||s.state!=='fault'||faulty.has(s.id))continue;
   const id=`service|${s.id}|${Date.now()}`;
   faulty.set(s.id,id);
-  noteError(id,Date.now(),`${s.model} · ${s.device}`,s.error||'健康检查未通过（服务繁忙时可能超时）');
+  noteError(id,Date.now(),`${s.model} · ${deviceName(s.device)}`,s.error||'健康检查未通过（服务繁忙时可能超时）');
  }
  for(const [service,id] of faulty){
   if(services.find(s=>s.id===service)?.state==='fault')continue;
@@ -961,7 +964,7 @@ function stageCard(stage,cn,en,lines,service,target){
  for(const text of lines)meta.append(el('span',text));
  if(service)meta.append(specLine({spec:service.id}));
  if(service!==undefined){
-  if(service)meta.append(el('b',service.device));
+  if(service)meta.append(el('b',deviceName(service.device)));
   if(service?.state!=='online')meta.append(el('span',service?`${serviceStates[service.state]} / Not ready`:'未部署',notStarted(service)?'issue idle':'issue'));
  }else meta.append(el('b','CPU'));
  node.dataset.stage=stage;node.tabIndex=0;node.setAttribute('role','button');
@@ -988,7 +991,7 @@ function officialCards(){
 function imageCard(){
  const s=buildState.image,node=el('article','','waiting');
  const meta=el('div','','stageMeta');
- if(s)meta.append(el('span',s.model),el('span',s.precision),el('b',s.device),specLine({spec:s.id}));
+ if(s)meta.append(el('span',s.model),el('span',s.precision),el('b',deviceName(s.device)),specLine({spec:s.id}));
  else meta.append(el('span','无图像模型','issue'));
  if(s&&s.state!=='online')meta.append(el('span',`${serviceStates[s.state]} / Not ready`,notStarted(s)?'issue idle':'issue'));
  node.dataset.stage='image';node.tabIndex=0;node.setAttribute('role','button');
@@ -1496,7 +1499,7 @@ function resultTable(){
   if(r.rtf!=null)extra.push(`RTF ${num(r.rtf)}`);
   if(r.status!=='done')extra.push(`${states[r.status]||r.status}${r.problem?' · '+r.problem:''}`);
   for(const cell of [new Date(r.time+resultSkew).toLocaleString('zh-CN',{hour12:false}),
-   `${r.model.replace('BAAI/','')} · ${r.precision.replace(' mixed IR','')}`,`${r.engine} · ${r.device}`,
+   `${r.model.replace('BAAI/','')} · ${r.precision.replace(' mixed IR','')}`,`${r.engine} · ${deviceName(r.device)}`,
    settingText(r.settings)||'—',
    `${testNames[r.test]||r.test} ×${r.parallel}${r.duration_s?` · ${r.duration_s} s`:''}`,
    `${count(r.ok)} / ${count(r.failed)}`,value(r.p50_ms),value(r.p95_ms),value(r.rps),
@@ -1851,11 +1854,15 @@ function plots(){
   const clock=unit==='MHz'?(core?known.cpu_mhz?.[core]:known[hw+'_mhz']):null;
   const band=unit==='GB/s'?(hw==='mem'?known.dram_gbs:known.dgpu_gbs):null;
   const max=group?rows.at(-1)?.[group]?.capacity:unit==='%'?100:clock?Math.max(clock,peak()):size||(unit==='GB'?8:unit==='MHz'?1000:5)*Math.ceil(peak()/(unit==='GB'?8:unit==='MHz'?1000:5));
+  // One line each: capacities and limits are those of all cards, like the figure beside them.
+  const all=hw==='dgpu'&&many?cards.length:1;
   legend.textContent=group?`${name} Σ · ${max?'0–'+num(max)+'%':'N/A'}`:unit==='%'?name+' · 0–100%':
-   `${name} · ${size?'共 '+fmt(size*(hw==='dgpu'&&many?cards.length:1))+' GB'+(hw==='dgpu'&&many?`（每卡 ${fmt(size)} GB）`:''):unit}`+
-   (clock?` · 上限 ${fmt(clock)}`:'')+(band?` · ${hw==='mem'?'理论上限':many?'每卡规格上限':'规格上限'} ${fmt(band)}`:'');
+   size?`${name} · 共 ${fmt(size*all)} GB`:clock?`${name} · 上限 ${fmt(clock)}`:
+   band?`${name} ${unit} · 上限 ${fmt(band*all)}`:`${name} · ${unit}`;
+  // A bandwidth caption is too long for half a column, so its chart takes the whole row.
+  fig.classList.toggle('band',!!band);
   fig.title=clock?(core?'这类核心的最高睿频（单核能达到的值，多核满载时通常低于它）':'驱动给出的最高频率'):
-   band?(hw==='mem'?'按内存位宽 × 速率算出的理论值，读和写合计不超过它':'产品规格值（系统不提供），读和写合计不超过它'):'';
+   band?(hw==='mem'?'按内存位宽 × 速率算出的理论值，读和写合计不超过它':'产品规格值（系统不提供），每卡读和写合计不超过它'+(many?'；这里是两张卡合计':'')):'';
   if(!max){reading.textContent=rows.length?'N/A':'断流';continue}
   ctx.font='10px system-ui';ctx.fillStyle='#c1d7e9';
   for(const v of [0,max/2,max]){
@@ -1896,7 +1903,7 @@ function plots(){
   };
   const show=read=>combine(read)==null?'N/A':fmt(combine(read));
   // Next to a capacity, say that the figure is what is in use.
-  const prefix=size?'已用 ':lines.length>1?(mean?'均 ':'合计 '):'';
+  const prefix=size?'已用 ':lines.length>1&&!band?(mean?'均 ':'合计 '):'';
   // Bandwidth counters that the host does not expose are unavailable, not zero.
   reading.textContent=silent?(second?'N/A':'断流'):second?`${prefix}${show(value)} / ${show(second)}`:
    combine(value)==null?'N/A':prefix+show(value)+(unit==='%'?'%':' '+unit);

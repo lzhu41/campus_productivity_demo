@@ -55,7 +55,7 @@ function hideLoad(){loadShown=loadData=null;$('#loadPanel').hidden=true;loadHome
 function loadName(name,record){
  const port=/-(\d{5})$/.exec(name)?.[1];
  const found=port&&Object.values(record?.deployment||{}).find(d=>String(d.url||'').includes(':'+port));
- return found?`${found.model} · ${found.device}`
+ return found?`${found.model} · ${deviceName(found.device)}`
   :{'ir_worker.py':'推理子进程','std_ocr.py':'OCR 子进程'}[name]||name.replace(/^case1-/,'');
 }
 async function showLoad(kind,id,title,reveal=false,host=null){
@@ -85,7 +85,7 @@ const LOAD_LANES=16;  // more in flight than this are counted but not drawn
 // The capacity or theoretical bandwidth of this machine, for the curves that have one.
 function limitNote(title){
  const known=detected.limits||{};
- if(/内存带宽/.test(title))return known.dram_gbs?` · 理论上限 ${num(known.dram_gbs)}（读+写）`:'';
+ if(/内存带宽/.test(title))return known.dram_gbs?` · 上限 ${num(known.dram_gbs)}（读+写）`:'';
  if(/^内存占用/.test(title))return detected.memory_gb?` · 共 ${num(detected.memory_gb)} GB`:'';
  if(/^独显.*显存/.test(title)){const card=detected.gpus?.find(g=>!g.integrated);return card?` · 每卡共 ${num(card.memory_gb)} GB`:''}
  return '';

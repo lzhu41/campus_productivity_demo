@@ -70,8 +70,9 @@ def accelerators(core=None):
     return sorted(rows, key=lambda row: not row["integrated"]), npu
 
 
-# The system does not tell a card's memory bandwidth: the published figure, by PCI device id.
-CARD_GBS = {"0xe223": 608, "0xe211": 456}  # Arc Pro B70, B60
+# Published figures by PCI device id: memory in GB and its bandwidth in GB/s. The system does not
+# tell the bandwidth, and OpenVINO reports less than the memory that is fitted.
+CARDS = {"0xe223": (32, 608), "0xe211": (24, 456)}  # Arc Pro B70, B60
 
 
 def dram_gbs(udev):
@@ -114,8 +115,8 @@ def limits(sysfs=Path("/sys"), udev=None):
         clock = number(card/"gt_max_freq_mhz") or number(device/"tile0/gt0/freq0/max_freq")  # i915, xe
         if clock:
             result[hw+"_mhz"] = max(result.get(hw+"_mhz", 0), clock)
-        if hw == "dgpu" and read(device/"device").strip() in CARD_GBS:
-            result["dgpu_gbs"] = CARD_GBS[read(device/"device").strip()]
+        if hw == "dgpu" and read(device/"device").strip() in CARDS:
+            result["dgpu_gb"], result["dgpu_gbs"] = CARDS[read(device/"device").strip()]
     for npu in (sysfs/"class"/"accel").glob("accel*/device/npu_max_frequency_mhz"):
         result["npu_mhz"] = number(npu)
     return {key: value for key, value in result.items() if value}
@@ -125,9 +126,12 @@ def limits(sysfs=Path("/sys"), udev=None):
 def hardware():
     total = field(read("/proc/meminfo"), "MemTotal").split()
     gpus, npu = accelerators()
+    known = limits()
+    gpus = [dict(gpu, memory_gb=known["dgpu_gb"]) if not gpu["integrated"] and "dgpu_gb" in known else gpu
+            for gpu in gpus]
     return dict(cpu=clean(field(read("/proc/cpuinfo"), "model name")), **cores(),
                 memory_gb=round(int(total[0])/2**20, 1) if total else None, gpus=gpus, npu=npu,
-                os=field(read("/etc/os-release"), "PRETTY_NAME", "="), kernel=platform.release(), limits=limits())
+                os=field(read("/etc/os-release"), "PRETTY_NAME", "="), kernel=platform.release(), limits=known)
 
 
 def release():

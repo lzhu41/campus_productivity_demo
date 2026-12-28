@@ -61,7 +61,7 @@ class LimitsTest(unittest.TestCase):
                 clock.write_text("1600\n" if ident == "0xa780" else "2800\n")
             with patch.object(resources.monitor, "topology", return_value=[]):
                 found = resources.limits(sys, "")
-        self.assertEqual(found, dict(igpu_mhz=1600, dgpu_mhz=2800, dgpu_gbs=608))
+        self.assertEqual(found, dict(igpu_mhz=1600, dgpu_mhz=2800, dgpu_gb=32, dgpu_gbs=608))
 
 
 if __name__ == "__main__":
