@@ -232,7 +232,7 @@ function pipelineView(picture){
  buildState.std=Object.fromEntries(stdKinds.map(([kind])=>[kind,stdService(kind,device)]));
  buildState.deploy=running?job.deploy||'split':deploy();
  buildState.service=buildState.deploy==='whole'?stdService(wholeRoles[buildState.impl],device)||null:undefined;
- const signature=JSON.stringify([buildState.impl,buildState.deploy,buildState.service?.choice,buildState.service?.state,Object.values(buildState.std).map(s=>[s?.choice,s?.state]),buildState.cut,buildState.chunk,buildState.pdf,light,picture?.id,picture?.state,shown,buildState.vl?.state]);
+ const signature=JSON.stringify([buildState.impl,buildState.deploy,buildState.service?.choice,buildState.service?.state,Object.values(buildState.std).map(s=>[s?.choice,s?.state]),buildState.cut,buildState.chunk,buildState.pdf,light,picture?.id,picture?.state,shown,buildState.vl?.id,buildState.vl?.state]);
  if(signature!==shown02){
   shown02=signature;
   const build=current&&(current.kind==='build'||offline.includes(current.options.role));
@@ -499,8 +499,8 @@ function applyPreset(p){
  $('#libMode').value=p.workers?'parallel':'serial';$('#libWorkers').hidden=!p.workers;
  if(p.workers)for(const s of document.querySelectorAll('[data-stage-workers]'))s.value=p.workers[s.dataset.stageWorkers];
  modelView();chipView();
- if(configKey(p)!==configKey(currentConfig()))
-  fail(Error('提示：此配置保存时用的模型或 OCR 与 01 当前选择不同；建库按 01 当前选择执行，要完全复现请先在 01 改选。'));
+ // a note beside the chips, not an error in 03
+ text($('#libPresetNote'),configKey(p)!==configKey(currentConfig())?'提示：此配置保存时用的模型或 OCR 与 01 当前选择不同；建库按 01 当前选择执行，要完全复现请先在 01 改选。':'');
 }
 async function storePreset(name,config,rename){
  fail();

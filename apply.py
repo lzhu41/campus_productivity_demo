@@ -108,7 +108,7 @@ def restore(page, ids):
     for ident, card in ids:
         try:  # back on the B70 card it ran on
             page.call("service", dict(id=ident, action="start", confirm=True,
-                                      **({"settings": {"card": card}} if card else {})), timeout=400)
+                                      **({"settings": {"card": card}} if card is not None else {})), timeout=400)
             print("恢复", ident)
         except OSError as exc:
             print("未能恢复", ident, exc)

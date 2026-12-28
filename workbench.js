@@ -355,6 +355,7 @@ function endpointView(){
  for(const id of ['Throughput','Latency'])gate('service'+id,unavailable||duration);
  testDocView(role.value);
  text($('#serviceHint'),[blocked,unavailable===blocked?'':unavailable,duration||'计时范围 1–300 s'].filter(Boolean).join(' · '));
+ const risk=$('#serviceRisk');text(risk,npuPictureRisk(s)?npuPictureNote:'');risk.hidden=!npuPictureRisk(s);
  window.renderDeployment?.(s,working||!fresh||s.busy);
 }
 // What each test sends and reports, per role. Keep in step with probe.py and extra_models.py.
@@ -541,7 +542,8 @@ function fillRow(row,s){
  const [name,precision,engine,params,weight,held,pick,act,tools,note]=row.children,blocked=actionBlock(s);
  const outside=!!board.active&&!board.list.includes(s.id);
  text(name.firstChild,shortModel(s));
- text(name.lastChild,groupName(s).split(' ')[0]+(outside?' · 组合外':''));
+ text(name.lastChild,groupName(s).split(' ')[0]+(outside?' · 组合外':'')+(npuPictureRisk(s)?' · ⚠ 图文未验证':''));
+ name.title=npuPictureRisk(s)?npuPictureNote:'';
  name.style.setProperty('--model',modelColor(s.model));
  row.dataset.run=s.state;row.toggleAttribute('data-selected',s.id===endpointId);
  text(precision,shortPrecision(s));text(engine,shortEngine(s));text(params,paramText(s));text(weight,weightText(s));
@@ -549,7 +551,7 @@ function fillRow(row,s){
  pick.dataset.endpoint=s.id;pick.dataset.state=s.state;
  pick.setAttribute('aria-pressed',s.id===endpointId);
  pick.setAttribute('aria-label',`${s.model} ${deviceName(s.device)} ${serviceStates[s.state]}`);
- text(pick,`${serviceStates[s.state]}${s.busy?' · 占用':''}`);
+ text(pick,`${serviceStates[s.state]}${s.card!=null?` · 卡 ${s.card}`:''}${s.busy?' · 占用':''}`);
  act.dataset.action=actionOf(s);
  act.style.visibility=s.managed?'':'hidden';
  act.disabled=!!blocked;act.title=blocked;
@@ -661,7 +663,9 @@ function chainView(){
  if(alignChain()){if(!current)describe();afterServices()}
  const rows=chainRoles(),root=$('#chainRows');
  $('#chainConfig').hidden=!rows.length;
- const needed=rows.map(([role])=>chainService(role)).filter(s=>s&&inBoard(s)&&s.state==='stopped'&&s.managed);
+ // one start per service, the large model last as in startCombo
+ const needed=[...new Map(rows.map(([role])=>chainService(role)).filter(s=>s&&inBoard(s)&&s.state==='stopped'&&s.managed)
+  .map(s=>[s.id,s])).values()].sort((a,b)=>a.roles.includes('plan')-b.roles.includes('plan'));
  $('#chainStartAll').disabled=!fresh||working||!!startingCombo||!needed.length;
  $('#chainStartAll').onclick=()=>startAll(needed);
  if(root.contains(document.activeElement)&&document.activeElement.tagName==='SELECT')return;
@@ -684,13 +688,16 @@ function chainView(){
   select.replaceChildren(...s?[]:[new Option('选择 / Pick','')],...listed.length?[group('01 清单 / Listed',listed)]:[],
    ...others.length?[group('选中后加入 01 清单 / Adds to the list',others)]:[]);
   select.value=s?.id||'';
-  select.onchange=()=>{
+  select.onchange=async()=>{
    const next=pool.find(x=>x.id===select.value);select.blur();
    if(!next)return;
+   // held as listed while the list is saved, so the redraw below keeps the pick
+   const adding=!inBoard(next);
+   if(adding)kept.add(next.id);
    setChain(role,next);
-   if(!inBoard(next))changeBoard({action:'add',id:next.id});
    if(!current||current.status!=='running')describe();
    serviceView();
+   if(adding&&!await changeBoard({action:'add',id:next.id})){kept.delete(next.id);serviceView()}
   };
   row.append(title,select);
   if(!s){row.append(el('span',pool.length?'未选择':'本机没有'),el('span',''));return row}
@@ -701,6 +708,7 @@ function chainView(){
   act.onclick=()=>{endpointId=s.id;if(!inBoard(s))changeBoard({action:'add',id:s.id});else{serviceView();serviceAction(actionOf(s))}};
   row.append(state,act);
   if(s.state==='stopped'&&failures.get(s.id))row.append(el('small',failures.get(s.id)));
+  if(npuPictureRisk(s))row.append(el('small',npuPictureNote,'riskNote'));
   row.onclick=e=>{if(!e.target.closest('button,select')){endpointId=s.id;serviceView()}};
   return row;
  }));
@@ -708,6 +716,9 @@ function chainView(){
 // library.js keeps the OCR rows of 01 in step with the services.
 let afterServices=()=>{};
 const isOcr=s=>s.roles.some(r=>r==='det'||r==='rec'||r==='vllm_ocrvl'||r.startsWith('std_')||r.startsWith('ocr_'));
+// Qwen3-VL with pictures on an NPU is offered but unproven: 358H lost SSH after such a test.
+const npuPictureRisk=s=>!!s&&s.device==='NPU'&&!!s.pictures&&s.roles.some(r=>r==='vl_embedding'||r==='vl_rerank');
+const npuPictureNote='⚠ NPU 图文未验证：358H 曾在 NPU 图文测试后失去 SSH，测试或多模态建库前请确认可现场重启 / Unverified on NPU';
 function serviceView(){
  const n=k=>services.filter(s=>s.state===k).length;
  $('#serviceCounts').textContent=fresh?`${n('online')}/${services.length} 在线 · ${n('loading')} 加载中 · ${n('fault')} 故障 · ${clock(serviceTime)}`+(paused?' · 监控已暂停':''):'状态不可用 / Stale';
@@ -789,7 +800,8 @@ function syncSteps(){
   if(plan.modality==='ocr')required.push(...ocrRoles);
   if(plan.modality==='audio')required.push('asr');
   const standIn=k=>side==='online'&&vlStage[k]&&vlIndex(plan.index);
-  const missing=required.filter(k=>standIn(k)?services.find(s=>s.roles.includes(vlStage[k]))?.state!=='online':!ready(k,plan.route[k])||
+  // the multimodal model picked in 01 stands in, whichever engine it runs on
+  const missing=required.filter(k=>standIn(k)?chainService(vlStage[k].slice(5))?.state!=='online':!ready(k,plan.route[k])||
    (ocrRoles.includes(k)||k==='asr')&&!isModel(k));
   const blocked=missing.length?'未就绪，请在模型编排中启动或更换节点 / Not ready · '+missing.map(k=>labels[k]).join(' · '):
    side==='online'&&!plan.index?'请选择资料库 / Select a library':'';
@@ -800,7 +812,7 @@ function syncSteps(){
   }
   const expired=step.prepared&&step.until<=Date.now();
   if(expired){step.prepared=null;$('#'+side+'Prep').textContent='准备已过期 / Warm-up expired'}
-  const lock=working?pending:current?'先返回草稿 / Resume draft':blocked;
+  const lock=working?pending:current?'先返回当前配置 / Back to current':blocked;
   const invalid=plan.modality==='audio'&&!$('#wav').files.length?'选择录音 / Select WAV':
    side==='online'&&plan.modality==='text'&&!$('#q').value.trim()?'输入问题 / Enter question':'';
   const next=lock||(!step.prepared?'执行前请点击链路预热 · 自动只读预检 / Warm up before running':invalid);
@@ -1614,7 +1626,7 @@ function encoded(file){
 }
 async function start(kind,role,timed=false,probe){
  if(kind==='probe'&&!probe&&current&&Object.keys(current.route).some(k=>current.route[k]!==draftRoute[k])){
-  error(Error('请先返回草稿或复制历史配置 / Select a draft first'));return;
+  error(Error('请先返回当前配置或复制历史配置 / Back to current first'));return;
  }
  if(probe){probeResults.delete(probe.s.id);say(probe.s.id,'测试中 / Testing…')}
  busy(true);$('#stop').disabled=true;$('#error').textContent='';

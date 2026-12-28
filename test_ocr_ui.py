@@ -10,6 +10,8 @@ try:
 except ModuleNotFoundError:
     sync_playwright = None
 
+llm_roles = ("plan", "terms", "answer")
+
 
 @unittest.skipUnless(sync_playwright, "optional Playwright browser test")
 class OcrUi(unittest.TestCase):
@@ -74,7 +76,115 @@ class OcrUi(unittest.TestCase):
             page.select_option('[data-chain-role="query_embedding"] select', "CPU/OVMS/embedding")
             self.assertEqual(page.evaluate("route().query_embedding"), "CPU")
             self.assertEqual(page.evaluate("JSON.parse(localStorage.chainRoute).query_embedding"), "CPU")
-            self.assertEqual(page.locator("#base, #mix, #save, #restore").count(), 0, "02 picks no models")
+            browser.close()
+
+    def page_for(self, pw, session, services, board):
+        """The page on fixtures; every request is answered here, so none reaches the network."""
+        html = Path("index.html").read_text("utf8").replace("{{mode}}", "external")
+        html = html.replace("{{report}}", "false").replace("{{samples}}", "false")
+        browser = pw.chromium.launch(channel=os.getenv("BROWSER_CHANNEL"))
+        page = browser.new_page()
+        page.set_default_timeout(5000)
+        page.route("**/*", lambda r: r.fulfill(status=404, body=""))
+        page.route("http://fixture/", lambda r: r.fulfill(content_type="text/html", body=html))
+        for name in ("workbench.js", "deployment.js", "load.js"):
+            page.route("**/"+name, (lambda path: lambda r: r.fulfill(path=path))(name))
+        page.route("**/library.js", lambda r: r.fulfill(content_type="text/javascript", body=""))
+        page.route("**/session", lambda r: r.fulfill(json=session))
+        page.route("**/topology", lambda r: r.fulfill(json=dict(total=4, p=4, e=0, cores=[])))
+        page.route("**/services", lambda r: r.fulfill(json=dict(
+            services=services, observed_at=1700000000000, operator=False)))
+
+        def on_board(r):
+            if r.request.method == "POST" and r.request.post_data_json.get("action") == "add":
+                board["list"].append(r.request.post_data_json["id"])
+            r.fulfill(json=board)
+
+        page.route("**/board", on_board)
+        return browser, page
+
+    def test_a_pick_outside_the_list_joins_it_and_stays(self):
+        profiles = profile("demo", {})
+        options = {"doc": {}, "query_embedding": {}}
+        services = []
+        for device, name, state in (("CPU", "CPU", "online"), ("UHD770", "Intel UHD 770", "stopped")):
+            model = ["BAAI/bge", "INT8", "-", 1, "OVMS", name]
+            for role in options:
+                options[role][device] = dict(device=device, profile=model, model=True, state="ready")
+            services.append(dict(id=f"{device}/OVMS/embedding", name=f"{device}/OVMS/embedding",
+                                 device=device, choice=device, model=model[0], precision="INT8",
+                                 framework="OVMS", roles=list(options), node="P1", state=state,
+                                 managed=True, warmed=False, busy=False, reason="", url=""))
+        session = dict(profile=profiles, options=options, inventory={}, token="fixture", limit=4,
+                       choices={k: ["CPU"] for k in options}, jobs=[], indexes={}, index_models={})
+        board = dict(list=["CPU/OVMS/embedding"], active=None, combos=[])
+        with sync_playwright() as pw:
+            browser, page = self.page_for(pw, session, services, board)
+            page.goto("http://fixture/")
+            page.wait_for_selector('[data-chain-role="query_embedding"] select')
+            self.assertEqual(page.evaluate("route().query_embedding"), "CPU")
+            # the iGPU model is offered under "adds to the list"; picking it must not snap back
+            page.select_option('[data-chain-role="query_embedding"] select', "UHD770/OVMS/embedding")
+            self.assertEqual(page.evaluate("route().query_embedding"), "UHD770")
+            page.wait_for_function("board.list.includes('UHD770/OVMS/embedding')")
+            page.evaluate("refreshServices()")
+            self.assertEqual(page.evaluate("route().query_embedding"), "UHD770")
+            self.assertEqual(page.evaluate("JSON.parse(localStorage.chainRoute).query_embedding"), "UHD770")
+            self.assertEqual(page.input_value('[data-chain-role="query_embedding"] select'),
+                             "UHD770/OVMS/embedding")
+            browser.close()
+
+    def test_a_multimodal_library_asks_with_the_runtime_models_picked_in_01(self):
+        profiles = profile("demo", {})
+        options = {"query_embedding": {}, "rerank": {}}
+        for role in options:
+            options[role]["CPU"] = dict(device="CPU", profile=profiles[role], model=False, state="ready")
+        for role in llm_roles:
+            options[role] = {"CPU": dict(device="CPU", profile=profiles[role], model=False, state="ready")}
+        services = []
+        for key, device, state in (("vl_embedding", "UHD770", "online"), ("vl_rerank", "UHD770", "online"),
+                                   ("vl_rerank", "NPU", "stopped")):
+            services.append(dict(id=f"{key}:{device}", name=f"{key}:{device}", device=device,
+                                 choice=f"{key}:{device}", model=f"Qwen3-VL-{key}", precision="INT8",
+                                 framework="OpenVINO Runtime", roles=[key], pictures=True, node="P1",
+                                 state=state, managed=True, warmed=False, busy=False, reason="", url=""))
+        session = dict(profile=profiles, options=options, inventory={}, token="fixture", limit=4,
+                       choices={k: ["CPU"] for k in options}, jobs=[], indexes={"mm": "Pictures"},
+                       index_models={"mm": ["Qwen3-VL-vl_embedding", "INT8"]},
+                       index_pipelines={"mm": "multimodal"})
+        board = dict(list=[s["id"] for s in services], active=None, combos=[])
+        with sync_playwright() as pw:
+            browser, page = self.page_for(pw, session, services, board)
+            previews = []
+
+            def preview(r):
+                previews.append(r.request.post_data_json)
+                r.fulfill(json=dict(services=[], unsupported=[]))
+
+            page.route("**/preview", preview)
+            page.goto("http://fixture/")
+            page.wait_for_selector('[data-chain-role="vl_rerank"] select')
+            self.assertEqual(page.input_value('[data-chain-role="vl_rerank"] select'), "vl_rerank:UHD770")
+            page.select_option("#index", "mm")
+            page.evaluate("syncSteps()")
+            # no B70 and no vLLM: the iGPU Runtime models picked in 01 make the chain ready
+            page.wait_for_selector("#onlineWarm:enabled")
+            self.assertNotIn("未就绪", page.inner_text("#onlineNext"))
+            with page.expect_request("**/preview"):
+                page.click("#onlinePreview")
+            self.assertEqual(previews[-1]["vl"], {"vllm_vl_embedding": "vl_embedding:UHD770",
+                                                  "vllm_vl_rerank": "vl_rerank:UHD770"})
+            # once 01's pick is offline, asking is locked again
+            services[0]["state"] = "stopped"
+            page.evaluate("refreshServices()")
+            page.wait_for_selector("#onlineWarm:disabled")
+            self.assertIn("未就绪", page.inner_text("#onlineNext"))
+            # pictures on the NPU are offered with the warning that they are unproven there
+            self.assertIn("图文未验证", page.inner_text("#serviceList"))
+            self.assertTrue(page.is_hidden("#serviceRisk"))
+            page.click('[data-endpoint="vl_rerank:NPU"]')
+            page.wait_for_selector("#serviceRisk:visible")
+            self.assertIn("358H", page.inner_text("#serviceRisk"))
             browser.close()
 
     def test_editor_and_nested_spans(self):

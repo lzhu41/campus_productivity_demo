@@ -908,7 +908,7 @@ class Handler(BaseHTTPRequestHandler):
                 usable[key] = ident
         if not set(usable) - {"rerank", library.VL_RERANK}:
             raise InputError("；".join(notes))
-        # The integrated GPU's graph holds one picture, so it cannot compare a picture with a picture.
+        # Every Runtime version's graph holds one picture, so only the vLLM reranker compares a picture with a picture.
         if picture is not None and not usable.get(library.VL_RERANK, "B70/").startswith("B70/"):
             del usable[library.VL_RERANK]
         for ident in usable.values():

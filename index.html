@@ -159,6 +159,7 @@ h2 i{display:inline-block;font:600 13px/28px system-ui;text-align:center;backgro
 .resultConfig span{min-width:0;overflow-wrap:anywhere}
 #summary,#nodeResult,#serviceResult{white-space:normal;overflow-wrap:anywhere}
 #serviceHint,.next,#nodeHint{display:block;margin:6px 0;color:var(--muted);font-size:13px}
+#serviceRisk{display:block;margin:6px 0;color:#b45309;font-size:13px;font-weight:600}#serviceRisk[hidden]{display:none}#libPresetNote{color:var(--muted)}
 #deployment:not(:empty),#serviceResult:not(:empty){border-top:1px solid var(--line);padding-top:10px;margin-top:10px}
 #deployment{min-width:0;overflow-wrap:anywhere}
 #deployment pre{white-space:pre-wrap}
@@ -344,7 +345,7 @@ main section[id]>.foldHead{min-height:49px}
 <input type="file" id="inputFile" hidden>
 <audio id="inputAudio" controls preload="none" hidden></audio>
 <div class="toolbar"><button id="serviceQuick">快测 / Quick</button><button id="serviceLatency">延迟 / Latency ×1</button><button id="serviceThroughput">吞吐 / Throughput ×N</button></div>
-<small id="serviceHint"></small>
+<small id="serviceHint"></small><small id="serviceRisk" role="note" hidden></small>
 <details id="testDoc"><summary>测试说明 / How the tests work</summary><div id="testDocBody"></div></details>
 <small>合成输入 / Synthetic · 单服务预热不替代链路预热</small>
 <div id="deployment"></div>
@@ -358,7 +359,7 @@ main section[id]>.foldHead{min-height:49px}
 <h2><i>02</i>链路编排 / Pipeline <small>模型在 01「链路模型」选择 · 规划、检索词与回答共享 LLM</small></h2>
 <div class="presets">
 <div class="toolbar"><button class="run" id="refresh">刷新模型 / Discover</button></div>
-<div class="toolbar" id="libPresets"><b>已存建库配置 / Saved</b><span id="libChips"></span><button id="libSavePreset" type="button" title="保存流水线、PDF 读法、分块和并发；模型和 OCR 以 01 为准，不随配置切换；所有访问者共用">＋ 保存当前配置</button></div>
+<div class="toolbar" id="libPresets"><b>已存建库配置 / Saved</b><span id="libChips"></span><button id="libSavePreset" type="button" title="保存流水线、PDF 读法、分块和并发；模型和 OCR 以 01 为准，不随配置切换；所有访问者共用">＋ 保存当前配置</button><small id="libPresetNote" role="status"></small></div>
 <small id="policy"></small>
 <details><summary id="preset"></summary><div id="inventory"></div></details></div>
 <div class="toolbar"><span id="flowMode"></span><button id="draft" hidden>返回当前配置 / Current</button>
@@ -431,7 +432,7 @@ main section[id]>.foldHead{min-height:49px}
 </details>
 </section>
 <section id="onlinePanel"><h2><i>04</i>在线问答 / Online Q&amp;A</h2>
-<button id="resumeDraft" hidden>返回草稿以配置或执行 / Resume draft</button>
+<button id="resumeDraft" hidden>返回当前配置以配置或执行 / Current</button>
 <small>选择 03 建好的资料库 · 预览和试跑可选，执行前须预热 · 预热和试跑用合成问题</small>
 <div class="tasks single"><div>
 <label>任务 <select id="onlineKind"><option value="ask">问答 / Ask</option><option value="bench">并发基准 / Bench</option></select>

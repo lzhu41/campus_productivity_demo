@@ -56,6 +56,41 @@ class HubTests(unittest.TestCase):
         self.assertTrue(whole("/r/x", parts["qwen3vl_reranker"]).endswith(".npy"))
         self.assertEqual(whole("/r/x", {}), "/r/x")
 
+    def test_datasets_never_stop_an_update(self):
+        from unittest import mock
+        import provision
+        target = "intel@10.0.0.2"
+
+        def fake(p1_down=False, p1_has=("all",)):
+            calls = []
+
+            def run(host, script, timeout=900):
+                calls.append((host, script))
+                if host == provision.HAND_BUILT:
+                    if p1_down:
+                        raise provision.Failed("ssh: connect to host timed out")
+                    return " ".join(p1_has) if "ls -d" in script else "10\n"
+                return "base_txt\n" if script.startswith("mkdir") else "900000\n"
+            return calls, run
+
+        for kwargs in (dict(p1_down=True), dict(p1_has=())):
+            calls, run = fake(**kwargs)
+            with mock.patch.object(provision, "run", run), mock.patch.object(provision, "stream") as stream:
+                provision.copy_datasets(target, "/r")
+            stream.assert_not_called()
+        calls, run = fake()
+        with mock.patch.object(provision, "run", run), mock.patch.object(provision, "stream") as stream:
+            provision.copy_datasets(target, "/r")
+        self.assertIn("tar -C /r/datasets/.incoming -xf -", stream.call_args[0][1][-1])
+        self.assertIn("all", stream.call_args[0][0][-1])
+        self.assertNotIn("multi_modal", stream.call_args[0][0][-1])  # P1 lacks it
+        self.assertTrue(any("df -BM --output=avail /r " in s for h, s in calls if h == target))
+        calls, run = fake()
+        with mock.patch.object(provision, "run", run), \
+                mock.patch.object(provision, "stream", side_effect=provision.Failed("broken")):
+            provision.copy_datasets(target, "/r")
+        self.assertIn("rm -rf /r/datasets/.incoming", calls[-1][1])
+
     def test_generated_config_and_units(self):
         import tomllib
         config = tomllib.loads(CONFIG)

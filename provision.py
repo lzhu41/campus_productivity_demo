@@ -335,23 +335,44 @@ DATASETS = ("all", "base_txt", "multi_modal")  # the library sets of P1; the onl
 
 
 def copy_datasets(host, root):
-    """P1's library sets for 03, each only when the target has no folder of that name."""
+    """P1's library sets for 03, each only when the target has no folder of that name.
+
+    Never stops an update: when P1 cannot be reached or lacks a set, it says so and goes on."""
     if host == HAND_BUILT:
         return
     have = run(host, f"mkdir -p {root}/datasets; ls {root}/datasets").split()
     missing = [n for n in DATASETS if n not in have]
     if not missing:
         return
-    need = int(run(HAND_BUILT, f"du -sm {' '.join(f'{HAND_ROOT}/datasets/{n}' for n in missing)} | "
-                               "awk '{s+=$1} END {print s}'").strip() or 0)
-    free = int(run(host, "df -BM --output=avail $HOME | tail -1 | tr -dc 0-9").strip())
-    if need+5000 > free:
-        print(f"磁盘剩余 {free} MB，数据集要 {need} MB，跳过", flush=True)
-        return
-    step("复制建库数据集 "+" ".join(missing))
-    stream([*SSH, HAND_BUILT, f"tar -C {HAND_ROOT}/datasets -cf - {' '.join(missing)}"],
-           [*SSH, host, f"tar -C {root}/datasets --skip-old-files -xf -"])
-    run(host, "sync")
+    incoming = f"{root}/datasets/.incoming"
+    try:
+        held = run(HAND_BUILT, f"cd {HAND_ROOT}/datasets 2>/dev/null && ls -d {' '.join(missing)} 2>/dev/null || true",
+                   timeout=60).split()
+        absent = [n for n in missing if n not in held]
+        if absent:
+            print("P1 没有数据集 "+" ".join(absent)+"，跳过", flush=True)
+        missing = [n for n in missing if n in held]
+        if not missing:
+            return
+        need = int(run(HAND_BUILT, f"du -sm {' '.join(f'{HAND_ROOT}/datasets/{n}' for n in missing)} | "
+                                   "awk '{s+=$1} END {print s}'").strip() or 0)
+        free = int(run(host, f"df -BM --output=avail {root} | tail -1 | tr -dc 0-9").strip())
+        if need+5000 > free:
+            print(f"磁盘剩余 {free} MB，数据集要 {need} MB，跳过", flush=True)
+            return
+        step("复制建库数据集 "+" ".join(missing))
+        # unpacked aside and moved in whole, so a broken transfer leaves no half folder behind
+        run(host, f"rm -rf {incoming}; mkdir -p {incoming}")
+        stream([*SSH, HAND_BUILT, f"tar -C {HAND_ROOT}/datasets -cf - {' '.join(missing)}"],
+               [*SSH, host, f"tar -C {incoming} -xf -"])
+        run(host, f"cd {incoming} && for n in {' '.join(missing)}; do [[ -e ../$n ]] || mv $n ../; done; "
+                  f"cd .. && rm -rf {incoming}; sync")
+    except (Failed, subprocess.SubprocessError, OSError, ValueError) as exc:
+        print(f"未能从 P1 复制数据集，跳过：{exc}", flush=True)
+        try:
+            run(host, f"rm -rf {incoming}", timeout=120)
+        except (Failed, subprocess.SubprocessError, OSError):
+            pass
 
 
 def prepare_ovms(host, root, folder):

@@ -1,4 +1,4 @@
-"""One resident IR per Linux process. Only the main thread touches OpenVINO."""
+"""One resident IR per Linux process. The main thread loads it; one worker thread runs every inference."""
 import json
 import os
 import secrets
