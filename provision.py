@@ -146,6 +146,7 @@ def copy_code(host, root):
     run(host, f"mkdir -p {folder} {root}/app {root}/private; chmod 700 {root}/private")
     stream(["tar", "-C", str(HERE), "--exclude=__pycache__", "--exclude=p1.local.toml", "--exclude=hub_data",
             "-cf", "-", "."], [*SSH, host, f"tar -C {folder} -xf -"])
+    run(host, "sync")  # a hard reboot right after a release would otherwise leave empty files
     return folder
 
 
@@ -175,6 +176,7 @@ def copy_models(host, root):
     run(host, f"cd {base}; for n in embedding query rerank whisper det rec; do [[ -e uhd/$n ]] || cp -al $n uhd/$n; done")
     stream([*SSH, SOURCE, f"cd {SOURCE_ROOT}/models && find uhd -name graph.pbtxt -o -name '*.json' | tar -cf - -T -"],
            [*SSH, host, f"tar -C {base} --unlink-first -xf -"])
+    run(host, "sync")
 
 
 def prepare_ovms(host, root, folder):
