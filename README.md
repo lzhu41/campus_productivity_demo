@@ -230,7 +230,7 @@ OCR 的部署、实现和设备在 01 模型编排顶部的“OCR 配置”里�
 
 ## 独立模型服务
 
-`web.py --extra-root DIR` 在服务表中增加 PP-OCRv5 server（可用于 OCR 链路）以及只做启停和测速的 SigLIP2、Qwen3-VL-Embedding-2B、Qwen3-VL-Reranker-2B（文本 256 token；核显上另可接收图片）。目录结构：`ppocrv5_server/{det,rec}/1`、`siglip2/{vision,text}/1`、`qwen3vl_embedding/text/1`、`qwen3vl_reranker/text/1`，后三者还需各自的 `tokenizer.json`。Qwen3-VL 两个目录里再放 `vision/1` 和 `image/1`（640×480 静态图，重排另需 `embed_tokens_fp16.npy`）后，核显服务可处理图片并用于多模态建库（`qwen_vl.py`）；现成文件在 cifa `~/lingyun/model_share/campus_qwen3vl_vision/`。
+`web.py --extra-root DIR` 在服务表中增加 PP-OCRv5 server（可用于 OCR 链路）以及只做启停和测速的 SigLIP2、Qwen3-VL-Embedding-2B、Qwen3-VL-Reranker-2B（文本 256 token；核显上另可接收图片）。目录结构：`ppocrv5_server/{det,rec}/1`、`siglip2/{vision,text}/1`、`qwen3vl_embedding/text/1`、`qwen3vl_reranker/text/1`，后三者还需各自的 `tokenizer.json`。Qwen3-VL 两个目录里再放 `vision/1` 和 `image/1`（640×480 静态图，重排另需 `embed_tokens_fp16.npy`）后，核显服务可处理图片并用于多模态建库（`qwen_vl.py`）；现成文件已放进 cifa `model_barn` 里对应的两个 Qwen3-VL 目录，一键部署会一起复制。
 
 ## 多平台与一键部署
 
