@@ -3,3 +3,4 @@
 *.jpg binary
 *.png binary
 *.wav binary
+qwen3_vl_reranker.jinja text eol=lf
