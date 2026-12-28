@@ -1,6 +1,7 @@
 """What this machine is made of, read from the system itself for the platform strip."""
 import platform
 import re
+import subprocess
 import shutil
 import socket
 from functools import lru_cache
@@ -69,13 +70,64 @@ def accelerators(core=None):
     return sorted(rows, key=lambda row: not row["integrated"]), npu
 
 
+# The system does not tell a card's memory bandwidth: the published figure, by PCI device id.
+CARD_GBS = {"0xe223": 608, "0xe211": 456}  # Arc Pro B70, B60
+
+
+def dram_gbs(udev):
+    """Theoretical bandwidth of the installed memory, read and write together: the sum of each
+    module's (or package's) data width times its configured speed. udev publishes the firmware
+    tables to every user."""
+    found = {}
+    for slot, key, value in re.findall(r"MEMORY_DEVICE_(\d+)_(DATA_WIDTH|CONFIGURED_SPEED_MTS)=(\d+)", udev):
+        found.setdefault(slot, {})[key] = int(value)
+    total = sum(d.get("DATA_WIDTH", 0)/8*d.get("CONFIGURED_SPEED_MTS", 0) for d in found.values())
+    return round(total/1000, 1) or None
+
+
+def limits(sysfs=Path("/sys"), udev=None):
+    """What the figures of the load charts can reach at most, where the machine says."""
+    number = lambda path: int(read(path).strip() or 0) or None
+    result, clocks = {}, {}
+    try:
+        for kind, ids in monitor.topology():  # the highest clock any core of the kind can reach
+            for i in ids:
+                khz = number(sysfs/f"devices/system/cpu/cpu{i}/cpufreq/cpuinfo_max_freq")
+                if khz:
+                    clocks[kind] = max(clocks.get(kind, 0), khz//1000)
+    except (OSError, ValueError):
+        pass
+    if clocks:
+        result["cpu_mhz"] = clocks
+    if udev is None:
+        try:
+            udev = subprocess.run(["udevadm", "info", "-p", "/sys/class/dmi/id"], capture_output=True,
+                                  text=True, timeout=10).stdout
+        except (OSError, subprocess.SubprocessError):
+            udev = ""
+    result["dram_gbs"] = dram_gbs(udev)
+    for card in sorted((sysfs/"class"/"drm").glob("card*")):
+        device = card/"device"
+        if not re.fullmatch(r"card\d+", card.name) or not device.exists():
+            continue
+        hw = "igpu" if device.resolve().name.startswith("0000:00:") else "dgpu"
+        clock = number(card/"gt_max_freq_mhz") or number(device/"tile0/gt0/freq0/max_freq")  # i915, xe
+        if clock:
+            result[hw+"_mhz"] = max(result.get(hw+"_mhz", 0), clock)
+        if hw == "dgpu" and read(device/"device").strip() in CARD_GBS:
+            result["dgpu_gbs"] = CARD_GBS[read(device/"device").strip()]
+    for npu in (sysfs/"class"/"accel").glob("accel*/device/npu_max_frequency_mhz"):
+        result["npu_mhz"] = number(npu)
+    return {key: value for key, value in result.items() if value}
+
+
 @lru_cache(maxsize=1)
 def hardware():
     total = field(read("/proc/meminfo"), "MemTotal").split()
     gpus, npu = accelerators()
     return dict(cpu=clean(field(read("/proc/cpuinfo"), "model name")), **cores(),
                 memory_gb=round(int(total[0])/2**20, 1) if total else None, gpus=gpus, npu=npu,
-                os=field(read("/etc/os-release"), "PRETTY_NAME", "="), kernel=platform.release())
+                os=field(read("/etc/os-release"), "PRETTY_NAME", "="), kernel=platform.release(), limits=limits())
 
 
 def release():

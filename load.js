@@ -82,6 +82,14 @@ const stageLabel=key=>(labels[key]||(typeof stageNames!=='undefined'&&stageNames
 // A single-model test is that model at work, not a step of the answer chain.
 const loadStage=key=>loadData.probe&&loadData.lanes.every(l=>l.bars.every(b=>b[2]===key))?loadData.probe:stageLabel(key);
 const LOAD_LANES=16;  // more in flight than this are counted but not drawn
+// The capacity or theoretical bandwidth of this machine, for the curves that have one.
+function limitNote(title){
+ const known=detected.limits||{};
+ if(/内存带宽/.test(title))return known.dram_gbs?` · 理论上限 ${num(known.dram_gbs)}（读+写）`:'';
+ if(/^内存占用/.test(title))return detected.memory_gb?` · 共 ${num(detected.memory_gb)} GB`:'';
+ if(/^独显.*显存/.test(title)){const card=detected.gpus?.find(g=>!g.integrated);return card?` · 每卡共 ${num(card.memory_gb)} GB`:''}
+ return '';
+}
 function buildLoad(){
  const record=loadData.deployment?loadData:current||retained;
  const rows=[{title:'任务时间轴',lanes:loadData.lanes},...loadRows(record)];
@@ -92,7 +100,7 @@ function buildLoad(){
  }));
  $('#loadCharts').replaceChildren(...rows.map(row=>{
   const node=el('div','','loadRow'),head=el('div',''),canvas=el('canvas','');
-  head.append(el('b',row.unit?`${row.title} · ${row.unit}`:row.title));
+  head.append(el('b',(row.unit?`${row.title} · ${row.unit}`:row.title)+limitNote(row.title)));
   row.values=[];
   if(row.stacked)head.firstChild.textContent+='（堆叠）';
   for(const line of row.lines||[]){

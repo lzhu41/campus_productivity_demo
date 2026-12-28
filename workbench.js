@@ -1846,9 +1846,16 @@ function plots(){
   const peak=()=>Math.max(1,...rows.map(p=>Math.max(value(p)||0,second?.(p)||0)));
   // Capacity where it is known, otherwise the peak rounded up.
   const size=unit==='GB'?(shared?ramTotal:rows.map(total).findLast(v=>v)):null;
-  const max=group?rows.at(-1)?.[group]?.capacity:unit==='%'?100:size||(unit==='GB'?8:unit==='MHz'?1000:5)*Math.ceil(peak()/(unit==='GB'?8:unit==='MHz'?1000:5));
+  // The most the figure can reach, where the machine or the product sheet says.
+  const known=detected.limits||{};
+  const clock=unit==='MHz'?(core?known.cpu_mhz?.[core]:known[hw+'_mhz']):null;
+  const band=unit==='GB/s'?(hw==='mem'?known.dram_gbs:known.dgpu_gbs):null;
+  const max=group?rows.at(-1)?.[group]?.capacity:unit==='%'?100:clock?Math.max(clock,peak()):size||(unit==='GB'?8:unit==='MHz'?1000:5)*Math.ceil(peak()/(unit==='GB'?8:unit==='MHz'?1000:5));
   legend.textContent=group?`${name} Σ · ${max?'0–'+num(max)+'%':'N/A'}`:unit==='%'?name+' · 0–100%':
-   `${name} · ${size?'共 '+fmt(size*(hw==='dgpu'&&many?cards.length:1))+' GB'+(hw==='dgpu'&&many?`（每卡 ${fmt(size)} GB）`:''):unit}`;
+   `${name} · ${size?'共 '+fmt(size*(hw==='dgpu'&&many?cards.length:1))+' GB'+(hw==='dgpu'&&many?`（每卡 ${fmt(size)} GB）`:''):unit}`+
+   (clock?` · 上限 ${fmt(clock)}`:'')+(band?` · ${hw==='mem'?'理论上限':many?'每卡规格上限':'规格上限'} ${fmt(band)}`:'');
+  fig.title=clock?(core?'这类核心的最高睿频（单核能达到的值，多核满载时通常低于它）':'驱动给出的最高频率'):
+   band?(hw==='mem'?'按内存位宽 × 速率算出的理论值，读和写合计不超过它':'产品规格值（系统不提供），读和写合计不超过它'):'';
   if(!max){reading.textContent=rows.length?'N/A':'断流';continue}
   ctx.font='10px system-ui';ctx.fillStyle='#c1d7e9';
   for(const v of [0,max/2,max]){
@@ -1856,6 +1863,8 @@ function plots(){
    ctx.fillText(num(v),1,y+3);ctx.fillRect(29,y,w-34,.25);
   }
   ctx.fillText('−30s',29,66);ctx.fillText('−15s',x(now-15000)-10,66);ctx.fillText('0s',w-16,66);
+  // A bandwidth limit is drawn once the axis reaches it; far below it, the caption has to do.
+  if(band&&band<=max){ctx.save();ctx.strokeStyle='#ff6b6b';ctx.setLineDash([5,4]);ctx.beginPath();ctx.moveTo(29,49-42*band/max);ctx.lineTo(w-5,49-42*band/max);ctx.stroke();ctx.restore()}
   ctx.lineWidth=1.2;
   const lines=hw==='dgpu'&&many?cards.map(c=>rows.filter(p=>p.pci===c)):[rows];
   const nearest=lines.map((line,i)=>{

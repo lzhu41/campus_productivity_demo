@@ -1,3 +1,5 @@
+from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -35,6 +37,31 @@ class ResourceTest(unittest.TestCase):
         self.assertEqual(npu, "AI Boost")
         self.assertEqual(gpus, [dict(name="UHD Graphics 770", integrated=True, memory_gb=None, count=1),
                                 dict(name="Arc Pro B70", integrated=False, memory_gb=31.9, count=2)])
+
+
+class LimitsTest(unittest.TestCase):
+    def test_memory_bandwidth_is_width_times_speed_of_every_module(self):
+        udev = "".join(f"E: MEMORY_DEVICE_{n}_DATA_WIDTH=64\nE: MEMORY_DEVICE_{n}_CONFIGURED_SPEED_MTS=3200\n"
+                       for n in (0, 1))
+        self.assertEqual(resources.dram_gbs(udev), 51.2)
+        self.assertIsNone(resources.dram_gbs(""))
+
+    def test_clocks_and_bandwidth_of_cards_and_npu(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sys = Path(tmp)
+            for card, pci, ident, name in (("card0", "0000:00:02.0", "0xa780", "gt_max_freq_mhz"),
+                                           ("card1", "0000:03:00.0", "0xe223", "device/tile0/gt0/freq0/max_freq")):
+                device = sys/"devices"/pci
+                device.mkdir(parents=True)
+                (device/"device").write_text(ident+"\n")
+                (sys/"class"/"drm"/card).mkdir(parents=True)
+                (sys/"class"/"drm"/card/"device").symlink_to(device)
+                clock = sys/"class"/"drm"/card/name
+                clock.parent.mkdir(parents=True, exist_ok=True)
+                clock.write_text("1600\n" if ident == "0xa780" else "2800\n")
+            with patch.object(resources.monitor, "topology", return_value=[]):
+                found = resources.limits(sys, "")
+        self.assertEqual(found, dict(igpu_mhz=1600, dgpu_mhz=2800, dgpu_gbs=608))
 
 
 if __name__ == "__main__":
