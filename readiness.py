@@ -196,6 +196,8 @@ class Services:
         state, instance = observation
         item = self.items[ident]
         result = item.public(state)
+        if self.catalog.extra.get(ident, {}).get("pictures"):
+            result["pictures"] = True
         weight = item.profile[3]
         result["size_gb"] = weight if isinstance(weight, (int, float)) and weight > 0 else None
         result["memory"] = None

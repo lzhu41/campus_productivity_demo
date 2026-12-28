@@ -83,7 +83,7 @@ const vlStage={query_embedding:'vllm_vl_embedding',rerank:'vllm_vl_rerank'};
 const vlIndex=id=>info.index_pipelines?.[id]==='multimodal';
 const multimodalNow=()=>current?['ask','bench'].includes(current.kind)&&!!current.profile?.query_embedding?.[0]?.startsWith('Qwen3-VL'):vlIndex($('#index').value);
 // The service that stands in for a stage; undefined where the route decides, null where the machine has none.
-const vlService=k=>vlStage[k]&&multimodalNow()?services.find(s=>s.roles.includes(vlStage[k]))||null:undefined;
+const vlService=k=>vlStage[k]&&multimodalNow()?services.find(s=>s.roles.includes(vlStage[k]))||services.find(s=>s.pictures&&s.roles.includes(vlStage[k].slice(5)))||null:undefined;
 const peripheral=['det','rec','doc','asr','query_embedding','rerank'];
 const isModel=k=>Object.values(info.options[k]||{}).some(v=>v.model);
 // Speech uses the INT8 service on whichever device is picked, where the platform has it.

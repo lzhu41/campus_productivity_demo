@@ -264,7 +264,9 @@ class Pool:
             if not self._online(child):
                 raise RuntimeError("Native model unavailable")
             kind = child.spec[2]
-            if key not in (("doc", "query") if kind == "embedding" else (kind,)):
+            # the integrated GPU's VL services also stand in for the multimodal pipeline's two roles
+            roles = ("doc", "query") if kind == "embedding" else (kind, "vllm_"+kind) if kind.startswith("vl_") else (kind,)
+            if key not in roles:
                 raise ValueError("Native role mismatch")
             if kind in ("det", "rec"):
                 ocr = dict(api.config["ocr"])

@@ -189,7 +189,7 @@ Linux `/proc/stat` 差分计算逻辑线程占用，SMT 兄弟平均为物理核
 
 页面“资料库 / Dataset library”把测试机上的目录建成可检索的库。目录只能是 `<根目录>/datasets/` 下的子目录（用 scp/rsync 复制进去）或仓库自带的 `samples/library/`。一条流水线按内容分流：TXT/MD 和 PDF 文字页分块后做文本向量；图片、PDF 扫描页和插图同时做 OCR（进文本索引）和 SigLIP2 图像向量（进图像索引）。文字可同时检索两个索引，图片可检索图像索引。检测、识别、文档编码和查询编码沿用链路编排中选中的模型，需先启动。
 
-页面上只有这一处建库。流水线有三种：“文本型”（OCR → 分块 → 文本向量；检索召回 10 条后用文本重排模型排序，不索引图像）和“轻量多模态”（在文本向量之外用 SigLIP2 给图片建索引），以及“多模态”（文字和图片都用 Qwen3-VL-Embedding-2B 进同一个向量空间，图片另用 SigLIP2 建索引；文字查询召回文本和图片后由 Qwen3-VL-Reranker-2B 重排成一个列表；以图搜图走 Qwen3-VL 和 SigLIP2 两路召回、合并后重排。两个 Qwen3-VL 模型由 B70 上的 vLLM 服务，目录 `<weights>/vllm/Qwen3-VL-{Embedding,Reranker}-2B`，实测两者合计约 16 GB 显存；没有模型的机器上该选项置灰。OCR 选 PaddleOCR-VL 时，版面分析出的图和图表区域会裁出来进图像索引；其他 OCR 只能取 PDF 内嵌位图。在线问答选多模态资料库时，查询向量和重排换成这两个 Qwen3-VL 模型，大模型只拿文字证据、不看图片；在此之前建的多模态资料库需重建才会出现。单张 B70 上两个 Qwen3-VL 模型占约 16 GB，Qwen3.6-35B（权重 23 GB）放不下，在线问答用 B-Line Qwen4，实测三者共约 32.5 GB）。资料库记住自己的流水线，检索按它执行。“＋ 保存当前配置”把模型、设备和流水线设置存成 chip（`private/library-presets.json`，所有访问者共用），点击即恢复，chip 上显示该配置最近一次完整建库的耗时。流水线可选串行（一个文件做完再做下一个）或并行（多个文件同时处理，解析+OCR、文本编码、图像编码各自限并发，同一文件的文本和图片同时编码）。建好的资料库可在“在线问答”的“兼容索引”中选择（用文本索引，模型跟随资料库的流水线）。默认每个文件都走完整流水线，勾选“沿用缓存”才只处理新增和改动的文件；各阶段耗时显示在卡片中，并追加到 `private/library-runs.jsonl`。“清库”删除全部资料库，原始文件和建库记录保留。当前为串行处理；不支持的格式（docx、pptx、xlsx 等）会跳过并列出。
+页面上只有这一处建库。流水线有三种：“文本型”（OCR → 分块 → 文本向量；检索召回 10 条后用文本重排模型排序，不索引图像）和“轻量多模态”（在文本向量之外用 SigLIP2 给图片建索引），以及“多模态”（文字和图片都用 Qwen3-VL-Embedding-2B 进同一个向量空间，图片另用 SigLIP2 建索引；文字查询召回文本和图片后由 Qwen3-VL-Reranker-2B 重排成一个列表；以图搜图走 Qwen3-VL 和 SigLIP2 两路召回、合并后重排。两个 Qwen3-VL 模型优先用 B70 上的 vLLM 服务（目录 `<weights>/vllm/Qwen3-VL-{Embedding,Reranker}-2B`，实测两者合计约 16 GB 显存）；没有时用核显上的 OpenVINO Runtime 服务 `vl_embedding` / `vl_rerank`（INT8，需要图像部分，见下文“其他模型”）。核显版的图片固定缩放并补白到 640×480，重排一次只能看一张图，所以以图搜图不做重排。两者都没有的机器上该选项置灰。OCR 选 PaddleOCR-VL 时，版面分析出的图和图表区域会裁出来进图像索引；其他 OCR 只能取 PDF 内嵌位图。在线问答选多模态资料库时，查询向量和重排换成这两个 Qwen3-VL 模型，大模型只拿文字证据、不看图片；在此之前建的多模态资料库需重建才会出现。单张 B70 上两个 Qwen3-VL 模型占约 16 GB，Qwen3.6-35B（权重 23 GB）放不下，在线问答用 B-Line Qwen4，实测三者共约 32.5 GB）。资料库记住自己的流水线，检索按它执行。“＋ 保存当前配置”把模型、设备和流水线设置存成 chip（`private/library-presets.json`，所有访问者共用），点击即恢复，chip 上显示该配置最近一次完整建库的耗时。流水线可选串行（一个文件做完再做下一个）或并行（多个文件同时处理，解析+OCR、文本编码、图像编码各自限并发，同一文件的文本和图片同时编码）。建好的资料库可在“在线问答”的“兼容索引”中选择（用文本索引，模型跟随资料库的流水线）。默认每个文件都走完整流水线，勾选“沿用缓存”才只处理新增和改动的文件；各阶段耗时显示在卡片中，并追加到 `private/library-runs.jsonl`。“清库”删除全部资料库，原始文件和建库记录保留。当前为串行处理；不支持的格式（docx、pptx、xlsx 等）会跳过并列出。
 
 分块默认按空行分段、不合并，每块最多 400 字、相邻重叠 40 字（可改，100–500 字，重叠不超过一半；页面按所选模型标明输入上限：向量模型单块 512 token，重排模型问题与文本块合计 512 token），可选“同页短段落合并到 400 字”。PDF 有两种读法可选（默认全部 OCR）：“优先读文字层”（有文字层的页直接抽取，扫描页和插图做 OCR）和“全部页面做 OCR”（不读文字层，每页渲染成图后整页识别；用于评测 OCR 链路）。整页识别时检测保持页面比例，长行在空白处切段后逐段识别。在 P1 上对 40 页样本与文字层对照，字符召回 99% 以上。
 
@@ -230,7 +230,7 @@ OCR 的部署、实现和设备在 01 模型编排顶部的“OCR 配置”里�
 
 ## 独立模型服务
 
-`web.py --extra-root DIR` 在服务表中增加 PP-OCRv5 server（可用于 OCR 链路）以及只做启停和测速的 SigLIP2、Qwen3-VL-Embedding-2B、Qwen3-VL-Reranker-2B（目前仅文本，256 token）。目录结构：`ppocrv5_server/{det,rec}/1`、`siglip2/{vision,text}/1`、`qwen3vl_embedding/text/1`、`qwen3vl_reranker/text/1`，后三者还需各自的 `tokenizer.json`。
+`web.py --extra-root DIR` 在服务表中增加 PP-OCRv5 server（可用于 OCR 链路）以及只做启停和测速的 SigLIP2、Qwen3-VL-Embedding-2B、Qwen3-VL-Reranker-2B（文本 256 token；核显上另可接收图片）。目录结构：`ppocrv5_server/{det,rec}/1`、`siglip2/{vision,text}/1`、`qwen3vl_embedding/text/1`、`qwen3vl_reranker/text/1`，后三者还需各自的 `tokenizer.json`。Qwen3-VL 两个目录里再放 `vision/1` 和 `image/1`（640×480 静态图，重排另需 `embed_tokens_fp16.npy`）后，核显服务可处理图片并用于多模态建库（`qwen_vl.py`）；现成文件在 cifa `~/lingyun/model_share/campus_qwen3vl_vision/`。
 
 ## 多平台与一键部署
 

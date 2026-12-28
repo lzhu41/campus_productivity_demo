@@ -8,6 +8,7 @@ from pathlib import Path
 
 from ingest import InputError
 import npu
+import qwen_vl
 import testdata
 
 
@@ -166,10 +167,29 @@ def load(folder, target, kind):
     def unit(vector):
         return (vector / np.linalg.norm(vector)).astype("float32").tolist()
 
+    table = None
+    if kind.startswith("vl_") and target != "NPU" and qwen_vl.takes_pictures(folder, kind):
+        models.update({g: core.compile_model(str(folder/g/"1"/"model.xml"), target) for g in ("vision", "image")})
+        if kind == "vl_rerank":
+            table = np.load(folder/"embed_tokens_fp16.npy", mmap_mode="r")
+
+    def seen(data):
+        if "vision" not in models:
+            raise ValueError("This service takes words only")
+        return models["vision"]([qwen_vl.pixels(data)])[0]
+
     if kind == "vl_embedding":
         def embed(texts):
             rows = []
             for text in texts:
+                if isinstance(text, dict):
+                    picture = seen(text["image"])
+                    ids = tokenizer.encode(chat("Represent the user's input.", qwen_vl.PLACE),
+                                           add_special_tokens=False).ids + [END]
+                    tokens, where, last = qwen_vl.embed_inputs(ids)
+                    rows.append(unit(models["image"]({"input_ids": tokens, "position_ids.1": where,
+                                                      "vis_embeds": picture, "last_idx": last})[0][0]))
+                    continue
                 prompt = chat("Represent the user's input.", text)
                 ids = tokenizer.encode(prompt, add_special_tokens=False).ids + [END]
                 rows.append(unit(models["text"](fit(ids, 6))[0][0]))
@@ -180,9 +200,17 @@ def load(folder, target, kind):
         def rank(query, docs):
             scores = []
             for i, doc in enumerate(docs):
-                prompt = chat(SYSTEM, f"<Instruct>: {INSTRUCT}<Query>:{query}\n<Document>:{doc}")
+                picture = seen(doc["image"]) if isinstance(doc, dict) else None
+                body = qwen_vl.PLACE if isinstance(doc, dict) else doc
+                prompt = chat(SYSTEM, f"<Instruct>: {INSTRUCT}<Query>:{query}\n<Document>:{body}")
                 ids = tokenizer.encode(prompt, add_special_tokens=False).ids
-                logit = float(models["text"](fit(ids, 5))[0].ravel()[0])
+                if picture is None:
+                    logit = float(models["text"](fit(ids, 5))[0].ravel()[0])
+                else:
+                    embeds, where, deep, last = qwen_vl.rerank_inputs(
+                        qwen_vl.shorten(ids, qwen_vl.RERANK_LENGTH), picture, table)
+                    logit = float(models["image"]({"inputs_embeds": embeds, "position_ids": where,
+                                                   "ds": deep, "last_idx": last})[0].ravel()[0])
                 scores.append((i, float(1 / (1 + np.exp(-logit)))))
             return sorted(scores, key=lambda item: -item[1])
         return rank
@@ -220,10 +248,15 @@ def valid(kind, args):
         return len(args) == 1 and isinstance(args[0], dict) and args[0].get("op") in ("ocr", "render")
     if kind == "whisper":
         return len(args) == 1 and isinstance(args[0], str)
+    def inputs(value, limit):  # words, or dict(image=<base64 file>) for a picture
+        return (isinstance(value, list) and len(value) <= limit
+                and all(texts([v], 1) or isinstance(v, dict) and set(v) == {"image"}
+                        and isinstance(v["image"], str) for v in value))
+
     if kind == "vl_embedding":
-        return len(args) == 1 and texts(args[0], 32)
+        return len(args) == 1 and inputs(args[0], 32)
     if kind == "vl_rerank":
-        return len(args) == 2 and isinstance(args[0], str) and texts(args[1], 32)
+        return len(args) == 2 and isinstance(args[0], str) and inputs(args[1], 32)
     return (len(args) == 2 and texts(args[0], 32) and isinstance(args[1], list) and len(args[1]) <= 8
             and all(isinstance(i, str) for i in args[1]))
 

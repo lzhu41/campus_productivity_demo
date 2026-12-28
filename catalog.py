@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 
 import bline
 import extra_models
+import qwen_vl
 import igpu_llm
 import npu
 import ovms_extra
@@ -284,6 +285,8 @@ class Catalog:
                            "OpenVINO GenAI "+genai if kind in extra_models.GENAI else "OpenVINO Runtime "+runtime,
                            device_label(device)]
                 self.extra[ident] = dict(key=kind, device=device, profile=profile)
+                if kind.startswith("vl_") and device == "UHD770" and qwen_vl.takes_pictures(folder, kind):
+                    self.extra[ident]["pictures"] = True  # the multimodal pipeline can use it
             self.inventory[f"{name} · {precision}"] = "可启动 / On demand"
 
     def discover_ovms(self, weights):

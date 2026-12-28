@@ -10,6 +10,8 @@
 !/test_bline.py
 !/test_tts.py
 !/load.js
+!/qwen_vl.py
+!/test_qwen_vl.py
 !/test_load.py
 !/.gitattributes
 !/README.md

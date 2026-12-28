@@ -85,14 +85,24 @@ def check_index(session, kind, index, metadata):
         raise InputError("请选择和当前文本向量一致的资料库 / Select a matching library")
 
 
+def multimodal_idents(catalog):
+    """{role: service} of the two models a multimodal library needs: the B70's vLLM services,
+    else the integrated GPU's Runtime services where their picture graphs are present."""
+    card = {key: "B70/vLLM/"+key.removeprefix("vllm_") for key in vllm_pooling.VL}
+    if all(ident in catalog.extra for ident in card.values()):
+        return card
+    own = {key: key.removeprefix("vllm_")+":UHD770" for key in vllm_pooling.VL}
+    if all(catalog.extra.get(ident, {}).get("pictures") for ident in own.values()):
+        return own
+    raise InputError("这台机器没有多模态向量/重排模型 / Qwen3-VL models not prepared")
+
+
 def follow_library(catalog, session, kind, index, metadata):
     """A question against a multimodal library is embedded and reranked by the multimodal
     models, whatever the route says. Returns {key: service} of those; metadata follows."""
     if kind == "build" or not isinstance(index, str) or session.index_pipelines.get(index) != "multimodal":
         return {}
-    fixed = {key: "B70/vLLM/"+key.removeprefix("vllm_") for key in vllm_pooling.VL}
-    if any(ident not in catalog.extra for ident in fixed.values()):
-        raise InputError("这台机器没有多模态向量/重排模型 / Qwen3-VL models not prepared")
+    fixed = multimodal_idents(catalog)
     metadata["query_embedding"] = catalog.extra[fixed[vllm_pooling.VL_EMBED]]["profile"]
     metadata["rerank"] = catalog.extra[fixed[vllm_pooling.VL_RERANK]]["profile"]
     return fixed
@@ -677,9 +687,7 @@ class Handler(BaseHTTPRequestHandler):
         ids = {key: image if key == "image" else services.resolve(key, route[key])
                for key in keys if key not in fixed}
         for key in fixed:
-            ids[key] = "B70/vLLM/"+key.removeprefix("vllm_")
-            if ids[key] not in catalog.extra:
-                raise InputError("这台机器没有多模态向量/重排模型 / Qwen3-VL models not prepared")
+            ids[key] = multimodal_idents(catalog)[key]
             metadata[key] = catalog.extra[ids[key]]["profile"]
         if swap:  # services that take the place of det and rec, all on the chosen device
             device = data.get("std", "CPU")
@@ -879,6 +887,9 @@ class Handler(BaseHTTPRequestHandler):
                 usable[key] = ident
         if not set(usable) - {"rerank", library.VL_RERANK}:
             raise InputError("；".join(notes))
+        # The integrated GPU's graph holds one picture, so it cannot compare a picture with a picture.
+        if picture is not None and not usable.get(library.VL_RERANK, "B70/").startswith("B70/"):
+            del usable[library.VL_RERANK]
         for ident in usable.values():
             if ident in srv.catalog.native:
                 services.last_use[ident] = time.monotonic()

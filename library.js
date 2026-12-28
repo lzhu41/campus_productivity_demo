@@ -6,7 +6,9 @@ const imageRoles=['siglip','siglip_int8'],buildRoles=['det','rec','doc'];
 const pipelineNames={text:'文本型',light:'轻量多模态',multimodal:'多模态'};
 const pipeline=()=>$('#libPipeline').value;
 // The two Qwen3-VL services of the multimodal pipeline; a machine without them cannot run it.
-const vlEmbed=()=>stdService('vllm_vl_embedding','B70'),vlRank=()=>stdService('vllm_vl_rerank','B70');
+// The B70's vLLM services, else the integrated GPU's that take pictures.
+const vlFor=kind=>stdService('vllm_vl_'+kind,'B70')||services.find(s=>s.pictures&&s.roles.includes('vl_'+kind));
+const vlEmbed=()=>vlFor('embedding'),vlRank=()=>vlFor('rerank');
 let multimodalLabel='';
 const pdfMode=()=>$('#libPdf').value;
 const pdfName=r=>r.pdf==='ocr'?'全部 OCR':'优先文字层';
@@ -93,7 +95,7 @@ function searchRole(name,role){
 let searchShown='';
 function searchModels(rows){
  const pictures=rows.some(r=>r.name==='图像向量'),multimodal=rows.some(r=>r.name==='多模态重排');
- text($('#libSearchNote'),multimodal?'文字查询：多模态向量召回文本和图片，再重排成一个列表。以图搜图：多模态向量和 SigLIP2 两路召回图片，合并后重排。':(pictures?'查询向量和 02 在线问答链路是同步的，在哪边改都一样；图像向量和 03 建库是同一份设置。'
+ text($('#libSearchNote'),multimodal?'文字查询：多模态向量召回文本和图片，再重排成一个列表。以图搜图：多模态向量和 SigLIP2 两路召回图片，合并后'+(vlRank()&&vlRank().device!=='B70'?'按两路名次排列（核显上的重排模型一次只能看一张图）。':'重排。'):(pictures?'查询向量和 02 在线问答链路是同步的，在哪边改都一样；图像向量和 03 建库是同一份设置。'
   :'查询向量、重排和 02 在线问答链路是同步的，在哪边改都一样。')+'查询向量要和建库时的文本向量一致。');
  const root=$('#libSearchModels');
  if(root.contains(document.activeElement)&&document.activeElement.tagName==='SELECT')return;
