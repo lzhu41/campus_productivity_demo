@@ -351,6 +351,14 @@ class Build(Folders):
         self.assertEqual(session.index_specs[ident], ("e", "INT8"))
         hit = load(session.root/ident, api)(vector("图书馆"))[0]
         self.assertEqual((hit["source"], bool(hit["date"])), ("datasets/a/deep/two.txt", True))
+        # a multimodal library built with the Runtime models recorded BGE's name; it reads as the VL model's
+        built = self.root/"libraries"/"demo"/"manifest.json"
+        built.write_text(json.dumps(dict(json.loads(built.read_text("utf-8")), pipeline="multimodal")), "utf-8")
+        other = SimpleNamespace(root=self.root/"other", indexes={}, index_specs={}, index_pipelines={})
+        other.root.mkdir()
+        library.publish(self.root/"libraries", other)
+        api.model = library.vllm_pooling.MODELS[library.VL_EMBED][0]
+        self.assertTrue(load(other.root/ident, api)(vector("图书馆")))
         library.clear(self.root/"libraries")
         library.publish(self.root/"libraries", session)
         self.assertEqual(session.indexes, {"own": "kept"})

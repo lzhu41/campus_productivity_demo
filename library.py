@@ -29,6 +29,7 @@ from contextlib import contextmanager, nullcontext
 from datetime import date
 from pathlib import Path
 
+import vllm_pooling
 from campus import Trace, matrix, split_text
 from ingest import InputError, poppler
 
@@ -1076,6 +1077,13 @@ def publish(base, session):
     for ident, (path, manifest) in wanted.items():
         if ident not in session.indexes:
             shutil.copytree(path/"index", session.root/ident, dirs_exist_ok=True)
+            if manifest.get("pipeline") == "multimodal":
+                # its words were embedded by the multimodal model; a Runtime build used to record BGE's name
+                copied = session.root/ident/"manifest.json"
+                state = json.loads(copied.read_text("utf-8"))
+                if state["model"] != vllm_pooling.MODELS[VL_EMBED][0]:
+                    state["model"] = vllm_pooling.MODELS[VL_EMBED][0]
+                    copied.write_text(json.dumps(state, ensure_ascii=False), "utf-8")
             session.index_specs[ident] = tuple(manifest["doc_model"])
             session.index_pipelines[ident] = manifest.get("pipeline", "light")
             session.indexes[ident] = path.name
