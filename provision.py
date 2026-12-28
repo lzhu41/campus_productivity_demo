@@ -6,16 +6,20 @@ Safe to run again: code is replaced, models already present are kept.
 """
 import argparse
 import json
+import os
+import igpu_llm
+import bline
+import model_catalog
 import shlex
 import subprocess
 import sys
 import time
 from pathlib import Path
 
+from model_catalog import SOURCE_ROOT
+
 HERE = Path(__file__).resolve().parent
 SOURCE = "intel@10.239.89.51"
-SOURCE_ROOT = "/home/intel/lingyun/e2e_demo_for_solution/campus_productivity"
-SOURCE_IR = "/home/intel/lingyun/corecl/models_genai"
 BIND = "10.112.106.87"  # where the hub host publishes platform pages
 DEST = "campus_demo"    # under the target user's home
 OVMS = "openvino/model_server:2026.5.0-gpu"
@@ -23,8 +27,6 @@ OVMS_ID = "sha256:9b750a5cc0cf23190830bdfb6b5ad07997b6cb69a42bf8d2e774cbaaa1d158
 LLM_PORT = 39127
 PACKAGES = ("openvino==2026.5.1 openvino-genai==2026.5.1.0 openvino-tokenizers==2026.5.1.0 "
             "numpy faiss-cpu httpx opencv-python-headless pyyaml tokenizers==0.23.3")
-NEEDED_GB = 9
-CARD_NEEDED_GB = 75  # plus the vLLM image, the large model and the small vLLM models
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=15"]
 CONFIG = """# 由 provision.py 生成。回答模型在本机运行：有 B70 用 B70，否则见 README。
 [doc]
@@ -88,51 +90,181 @@ def stream(source, sink, timeout=3600):
         raise Failed("Transfer failed: "+second.stderr.decode(errors="replace")[-600:])
 
 
-def prerequisites(facts):
-    """Everything missing that needs sudo, and the one command that supplies it; "" when ready."""
-    user = facts.get("USER", "$USER")
-    missing, packages, steps = [], [], []
-    if "VENV" not in facts:
-        missing.append("缺少 python3-venv")
-        packages.append("python3-venv")
-    if "DOCKER" not in facts:
-        missing.append("用户不能使用 docker" if "HASDOCKER" in facts else "没有安装 docker")
-        if "HASDOCKER" not in facts:
-            packages.append("docker.io")
-        # a running user manager keeps the old groups until it restarts
-        steps += [f"sudo usermod -aG docker {user}", f"sudo loginctl enable-linger {user}",
-                  f"sudo systemctl restart user@$(id -u {user})"]
-    if not missing:
-        return ""
-    if packages:
-        steps.insert(0, "sudo apt-get update && sudo apt-get install -y "+" ".join(packages))
-    return "；".join(missing)+"。在目标机器上执行后重新部署:\n"+" && ".join(steps)
+# What build_bundle.sh and collect_models.sh made on this host.
+BUNDLE = Path(os.environ.get("CAMPUS_BUNDLE") or HERE.parent/"deploy"/"bundle")
+
+
+def missing(host):
+    """What setup_host.sh would install or change on the target; empty when it is ready."""
+    script = (HERE/"deploy"/"setup_host.sh").read_text("utf-8")
+    return run(host, "set -- check $(id -un)\n"+script).split()
+
+
+def as_root(host, command, password, timeout=3600):
+    """sudo on the target. The password goes to sudo's stdin only and is never written down."""
+    result = subprocess.run([*SSH, host, "sudo -S -p '' "+command], input=(password or "")+"\n",
+                            capture_output=True, text=True, timeout=timeout)
+    if result.returncode:
+        raise Failed("sudo 执行失败: "+(result.stderr or result.stdout).strip()[-600:])
+    return result.stdout
+
+
+def reboot(host, password, wait=900):
+    boot = "cat /proc/sys/kernel/random/boot_id"
+    before = run(host, boot).strip()
+    step("重启目标机器以启用新内核")
+    as_root(host, "systemd-run --on-active=3 systemctl reboot", password, 60)
+    end = time.monotonic()+wait
+    while time.monotonic() < end:
+        time.sleep(15)
+        try:
+            if run(host, boot, timeout=30).strip() != before:
+                return
+        except (Failed, subprocess.SubprocessError):
+            pass
+    raise Failed("重启后一直连不上目标机器")
+
+
+def prepare_host(host, password):
+    """Install whatever the machine lacks, from the bundle, rebooting when a new kernel needs it."""
+    step("检查系统与驱动")
+    need = missing(host)
+    if not need:
+        return
+    if "unsupported-os" in need:
+        raise Failed("只支持 Ubuntu 24.04")
+    step("需要安装或配置: "+" ".join(need))
+    if password is None and run(host, "sudo -n true 2>/dev/null && echo yes || true").strip() != "yes":
+        raise Failed("需要 sudo 权限：请在添加平台时填写密码")
+    folder = run(host, "echo $HOME").strip()+"/"+DEST+"/setup"
+    run(host, f"mkdir -p {folder}")
+    stream(["tar", "-C", str(HERE/"deploy"), "-cf", "-", "setup_host.sh"], [*SSH, host, f"tar -C {folder} -xf -"])
+    debs = ""
+    if (BUNDLE/"built").is_file():  # written last by build_bundle.sh
+        step("复制离线安装包")
+        stream(["tar", "-C", str(BUNDLE), "-cf", "-", "debs"], [*SSH, host, f"tar -C {folder} -xf -"])
+        debs = f"{folder}/debs"
+    user = run(host, "id -un").strip()
+    step("安装驱动和依赖")
+    output = as_root(host, f"bash {folder}/setup_host.sh apply {user} {debs}", password)
+    print(output.strip(), flush=True)
+    if "REBOOT" in output.split():
+        reboot(host, password)
+        if missing(host):  # perf and the like belong to the kernel that is running now
+            print(as_root(host, f"bash {folder}/setup_host.sh apply {user} {debs}", password).strip(), flush=True)
+    left = missing(host)
+    hard = [item for item in left if item not in ("perf", "linger", "perf-access")]
+    if hard:
+        raise Failed("安装后仍缺少: "+" ".join(hard))
+    if left:
+        print("警告: 未能配置 "+" ".join(left), flush=True)
+    run(host, f"rm -rf {folder}/debs")
+
+
+def install_python(host, root):
+    step("安装 Python 依赖")
+    source = ""
+    if (BUNDLE/"built").is_file():
+        run(host, f"mkdir -p {root}/setup")
+        stream(["tar", "-C", str(BUNDLE), "-cf", "-", "wheels"], [*SSH, host, f"tar -C {root}/setup -xf -"])
+        source = f"--no-index --find-links {root}/setup/wheels"
+    run(host, f"""
+set -a; . /etc/environment; set +a
+[[ -x {root}/.venv/bin/python ]] || python3 -m venv {root}/.venv
+{root}/.venv/bin/pip install -q --no-cache-dir --timeout 90 {source} {PACKAGES}
+rm -rf {root}/setup/wheels
+""", timeout=1800)
+
+
+def exists(host, path):
+    return run(host, f"test -e {path} && echo yes || true").strip() == "yes"
+
+
+def fetch(host, source, path, target, label):
+    """Copy a folder from the source (None: this host) unless the target already has it."""
+    if exists(host, target):
+        return
+    step("复制 "+label)
+    run(host, f"rm -rf {target}.partial && mkdir -p {target}.partial")
+    pack = f'tar -C "$(readlink -f {shlex.quote(str(path))})" -cf - .'
+    stream([*SSH, source, pack] if source else ["bash", "-c", pack], [*SSH, host, f"tar -C {target}.partial -xf -"])
+    run(host, f"mv {target}.partial {target}; sync")
+
+
+def load_image(host, image, source=None, archive=None):
+    if run(host, f"docker image inspect --format ok {image} 2>/dev/null || true").strip():
+        return
+    step("复制运行镜像 "+image.split("@")[0][:40])
+    stream([*SSH, source, f"docker save {image}"] if source else ["cat", str(archive)], [*SSH, host, "docker load"])
+
+
+def has_b70(host):
+    return run(host, "grep -qs 0xe223 /sys/class/drm/renderD*/device/device && echo yes || true").strip() == "yes"
+
+
+def present(host, root, items):
+    """The ids of the items whose folders the target all has."""
+    script = "".join(f"{' && '.join(['true']+[f'test -e {root}/'+p['target'] for p in e['parts'] if p['kind'] == 'dir'])}"
+                     f" && echo {e['id']} || true\n" for e in items)
+    return run(host, script).split()
+
+
+def install_models(host, root, config, name, card):
+    """Copy what the model table gives this platform and it does not have yet. Nothing is removed."""
+    kind = "b70" if card else "igpu"
+    wanted = model_catalog.selected(model_catalog.load(config) if config else {}, name, kind)
+    memory = int(run(host, "awk '/MemTotal/ {print int($2/1e6)}' /proc/meminfo").strip())
+    for entry in [e for e in wanted if e["memory"] >= memory]:
+        print(f"内存 {memory} GB 装不下 {entry['title']}，跳过", flush=True)
+    wanted = [e for e in wanted if e["memory"] < memory]
+    have = set(present(host, root, wanted))
+    need = sum(e["size"] for e in wanted if e["id"] not in have and e["parts"])
+    free = int(run(host, "df -BG --output=avail $HOME | tail -1 | tr -dc 0-9").strip())
+    if need+5 > free:
+        raise Failed(f"磁盘剩余 {free} GB，这次要复制约 {need:.0f} GB")
+    run(host, f"mkdir -p {root}/private {root}/models/uhd {root}/models/llm {root}/models/vllm "
+              f"{root}/models_extra {root}/models_genai; chmod 700 {root}/private")
+    done = []
+    for entry in wanted:
+        dirs = [p for p in entry["parts"] if p["kind"] == "dir"]
+        if any(p["source"] == "bundle" and not (BUNDLE/p["path"]/"graph.pbtxt").is_file() for p in dirs):
+            print("安装包里没有 "+entry["title"]+"，跳过", flush=True)
+            continue
+        for part in dirs:
+            source = SOURCE if part["source"] == "p1" else None
+            path = part["path"] if source else BUNDLE/part["path"]
+            fetch(host, source, path, f"{root}/{part['target']}", f"{entry['title']} {entry['precision']}")
+        for part in entry["parts"]:
+            if part["kind"] != "image":
+                continue
+            if part["archive"]:
+                load_image(host, part["ref"], archive=BUNDLE/"images"/part["archive"])
+            else:
+                load_image(host, part["ref"], source=SOURCE)
+        done.append(entry["id"])
+    return done
+
+
+def answer_variant(installed):
+    """The iGPU model that answers on a machine that has no 35B of its own on the iGPU."""
+    for role in ("llm_9b_int4", "llm_9b_int8", "llm_qwen4"):
+        if role in installed:
+            return role
+    return None
 
 
 def check(host):
     out = run(host, f"""
 echo HOME=$HOME
-python3 -c 'import venv, ensurepip' && echo VENV=1
-docker ps >/dev/null && echo DOCKER=1
-command -v docker >/dev/null && echo HASDOCKER=1
-echo USER=$(id -un)
 for d in /sys/class/drm/renderD*/device; do
   [[ $(cat $d/vendor) == 0x8086 && $(basename $(readlink -f $d)) == 0000:00:* ]] && echo IGPU=1 && break
 done
 grep -qs 0xe223 /sys/class/drm/renderD*/device/device && echo B70=1
-echo FREE=$(df -BG --output=avail $HOME | tail -1 | tr -dc 0-9)
-test -d $HOME/{DEST}/models_extra/qwen3vl_reranker && echo HAVE=1
 echo IMAGE=$(docker image inspect --format '{{{{.Id}}}}' {OVMS} 2>/dev/null || true)
 """)
     facts = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
-    lacking = prerequisites(facts)
-    if lacking:
-        raise Failed(lacking)
     if "IGPU" not in facts:
         raise Failed("没有找到 Intel 核显")
-    needed = CARD_NEEDED_GB if "B70" in facts else NEEDED_GB
-    if "HAVE" not in facts and int(facts.get("FREE") or 0) < needed:
-        raise Failed(f"磁盘剩余 {facts.get('FREE')} GB，至少需要 {needed} GB")
     return facts
 
 
@@ -163,17 +295,6 @@ def copy_models(host, root):
             step("复制模型 "+name)
             stream([*SSH, SOURCE, f"tar -C {SOURCE_ROOT}/models -cf - {name}"],
                    [*SSH, host, f"tar -C {base} -xf -"])
-    for name in ("ppocrv5_server", "siglip2", "qwen3vl_embedding", "qwen3vl_reranker",
-                 "ppocrv5_mobile_int8", "ppocrv5_server_int8", "siglip2_int8", "whisper_int8"):
-        if name not in have:
-            step("复制模型 "+name)
-            stream([*SSH, SOURCE, f"tar -C {SOURCE_ROOT}/models_extra -cf - {name}"],
-                   [*SSH, host, f"tar -C {root}/models_extra -xf -"])
-    if "ready" not in run(host, f"test -f {root}/models_genai/bge-reranker-base/int8/openvino_model.bin && echo ready || true"):
-        step("复制模型 bge-reranker-base INT8")
-        run(host, f"mkdir -p {root}/models_genai")
-        stream([*SSH, SOURCE, f"tar -C {SOURCE_IR} -cf - bge-reranker-base/int8"],
-               [*SSH, host, f"tar -C {root}/models_genai -xf -"])
     step("生成核显模型目录")
     # Weights are hard links; the few GPU graph files are unlinked and replaced by P1's.
     run(host, f"cd {base}; for n in embedding query rerank whisper det rec; do [[ -e uhd/$n ]] || cp -al $n uhd/$n; done")
@@ -205,28 +326,7 @@ gid=$(stat -c %g /dev/dri/renderD128)
     return run(host, f"test -f {folder}/graph.pbtxt && echo yes || true").strip() == "yes"
 
 
-def card_llm(host, root):
-    """Give a machine with its own B70 the source's vLLM image and large-model weights."""
-    from container_broker import LLM, VLLM, VLLM_ID
-    if VLLM_ID not in run(host, f"docker image inspect --format '{{{{.Id}}}}' {VLLM_ID} 2>/dev/null || true"):
-        step("从 P1 复制 vLLM 镜像")
-        stream([*SSH, SOURCE, f"docker save {VLLM.split('@')[0]}"], [*SSH, host, "docker load"])
-    if "ready" not in run(host, f"test -f {root}/models/{LLM}/model.safetensors.index.json && echo ready || true"):
-        step("复制大模型权重")
-        run(host, f"mkdir -p {root}/models")
-        stream([*SSH, SOURCE, f"tar -C {SOURCE_ROOT}/models -cf - {LLM}"], [*SSH, host, f"tar -C {root}/models -xf -"])
-    # The small models the card can also serve with vLLM; without the weights they cannot start.
-    have = run(host, f"ls {root}/models/vllm 2>/dev/null || true").split()
-    for name in run(SOURCE, f"ls {SOURCE_ROOT}/models/vllm").split():
-        if name not in have:
-            step("复制 B70 模型 "+name)
-            run(host, f"mkdir -p {root}/models/vllm")
-            stream([*SSH, SOURCE, f"tar -C {SOURCE_ROOT}/models/vllm -cf - {name}"],
-                   [*SSH, host, f"tar -C {root}/models/vllm -xf -"])
-    run(host, "sync")
-
-
-def site_script(root, name, hub_port, local=False, card=False):
+def site_script(root, name, hub_port, local=False, card=False, variant=None):
     none = not (local or card)  # no large model: nothing here can serve one
     third, dgpu = (("B70", "Arc Pro B70") if card else ("LLM", ""))
     return f"""
@@ -246,6 +346,7 @@ try:  # a local answer model chosen for this machine survives a redeploy
     kept = json.load(open("site.json")).get("llm_variant")
 except (OSError, ValueError):
     kept = None
+kept = kept or {variant!r}
 json.dump(dict(name={name!r}, cpu=cpu, cpu_short=cpu.replace("Intel Core ", ""), igpu=igpu, third={third!r},
                dgpu={dgpu!r} or igpu, llm_remote=False, llm_local={local}, llm_none={none}, llm_variant=kept if {none} else None, hub_port={hub_port}),
           open("site.json", "w"), ensure_ascii=False)
@@ -265,7 +366,7 @@ def units(root, lan=False, card=False):
     web = (f"{python} web.py --mode external --config {root}/app/p1.local.toml --site {root}/private/site.json "
            f"--host {'0.0.0.0' if lan else '127.0.0.1'} --port 48860 --access-file {root}/private/access-token --weights {root}/models --uhd-port-offset 100 --max-concurrency 4 "
            f"--workspaces {root}/private/workspaces --samples {root}/private/host.jsonl "
-           f"--extra-root {root}/models_extra --operator-socket {root}/private/operator.sock "
+           f"--extra-root {root}/models_extra --ir-root {root}/models_genai --operator-socket {root}/private/operator.sock "
            f"--broker-socket {root}/private/broker.sock")
     broker = f"{python} container_broker.py --socket {root}/private/broker.sock --weights {root}/models"+(" --allow-b70" if card else "")
     monitor = (f"/bin/sh -c 'exec {python} monitor.py --interval 200 --output {root}/private/host.jsonl "
@@ -321,7 +422,8 @@ PY
 """
 
 
-def provision(host, ident, name, port, hub_port, llm_dir=None, own_card=False):
+def provision(host, ident, name, port, hub_port, llm_dir=None, own_card=False, password=None, models=None):
+    prepare_host(host, password)
     step("检查目标机器")
     facts = check(host)
     root = f"{facts['HOME']}/{DEST}"
@@ -332,19 +434,15 @@ def provision(host, ident, name, port, hub_port, llm_dir=None, own_card=False):
     step("复制代码")
     folder = copy_code(host, root)
     run(host, f"cat > {root}/app/p1.local.toml <<'TOML'\n{CONFIG}TOML\n")
-    step("安装 Python 依赖")
-    run(host, f"""
-set -a; . /etc/environment; set +a
-[[ -x {root}/.venv/bin/python ]] || python3 -m venv {root}/.venv
-{root}/.venv/bin/pip install -q --no-cache-dir --timeout 90 {PACKAGES}
-""", timeout=1800)
+    install_python(host, root)
+    card = own_card or ("B70" in facts and not llm_dir)
+    installed = install_models(host, root, models, name, card)
+    variant = None if card or llm_dir else answer_variant(installed)
     prepare_ovms(host, root, folder)
     local_model = local_llm(host, root, llm_dir)
-    own_card = own_card or ("B70" in facts and not local_model)
-    if own_card:
-        card_llm(host, root)
+    own_card = card
     step("识别硬件")
-    print(run(host, site_script(root, name, hub_port, local_model, own_card)).strip(), flush=True)
+    print(run(host, site_script(root, name, hub_port, local_model, own_card, variant)).strip(), flush=True)
     step("启动工作台服务")
     run(host, f"loginctl enable-linger\nln -sfn {folder} {root}/running\n" + install(units(root, card=own_card), root+"/running"))
     step("建立访问隧道")
@@ -367,10 +465,12 @@ if __name__ == "__main__":
     parser.add_argument("--port", required=True, type=int)
     parser.add_argument("--hub-port", type=int, default=8850)
     parser.add_argument("--llm-dir", help="OpenVINO LLM IR on the target; serve it there instead of using P1")
+    parser.add_argument("--models", help="the hub's model table (JSON)")
     parser.add_argument("--own-card", action="store_true", help="serve the large model on the target's own B70(s)")
     args = parser.parse_args()
+    password = os.environ.pop("CAMPUS_SUDO_PASSWORD", None)
     try:
-        provision(args.host, args.id, args.name, args.port, args.hub_port, args.llm_dir, args.own_card)
+        provision(args.host, args.id, args.name, args.port, args.hub_port, args.llm_dir, args.own_card, password, args.models)
     except (Failed, subprocess.SubprocessError, OSError) as exc:
         print("失败: "+str(exc), flush=True)
         sys.exit(1)

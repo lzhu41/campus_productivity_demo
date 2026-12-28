@@ -20,6 +20,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import config_page
+import model_catalog
 import provision
 
 HERE = Path(__file__).resolve().parent
@@ -34,14 +36,14 @@ PAGE = """<!doctype html><html lang="zh-CN"><meta charset="utf-8">
 table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:6px 8px;border-bottom:1px solid #dde7ee}
 form{display:grid;grid-template-columns:9em 1fr;gap:8px;max-width:460px}input,button{font:inherit;padding:6px}
 button{grid-column:2}pre{background:#0f2940;color:#dce8f2;padding:10px;max-height:320px;overflow:auto;white-space:pre-wrap}</style>
-<h1>平台 / Platforms</h1><table><thead><tr><th>名称<th>地址<th>状态<th>版本<th><th><th></tr></thead><tbody id="rows"></tbody></table>
+<h1>平台 / Platforms</h1><p><a href="/config">模型配置 / Models →</a></p><table><thead><tr><th>名称<th>地址<th>状态<th>版本<th><th><th></tr></thead><tbody id="rows"></tbody></table>
 <p><button id="all">全部更新到 <span id="latest"></span></button></p>
 <h2>添加平台 / Add</h2>
 <form id="add"><label>名称</label><input name="name" required maxlength="24" placeholder="358H">
 <label>IP</label><input name="host" required placeholder="10.x.x.x"><label>用户名</label><input name="user" required value="intel">
 <label>密码</label><input name="password" type="password" autocomplete="off" placeholder="已装过密钥可留空重新部署">
 <button>一键部署 / Deploy</button></form><p id="msg" role="status"></p>
-<p><small>密码只用一次来安装本机的 SSH 密钥，不保存。目标机器需要：Intel 核显、docker 权限、python3-venv、约 9 GB 磁盘（带 B70 约 75 GB）。有 B70 时回答模型在本机 B70 上运行，不借用其他机器的模型。</small></p>
+<p><small>目标机器装好 Ubuntu 24.04、能用密码 SSH 登录且该用户有 sudo 权限即可：内核、核显/独显/NPU 驱动、docker、Python 会自动安装（缺内核时会自动重启一次）。密码只用于安装本机的 SSH 密钥和本次部署的 sudo，不保存。部署哪些模型按“模型配置”页的表执行，磁盘需求随所选模型变化（全选时 B70 平台约 140 GB，其他约 100 GB）。</small></p>
 <pre id="log" hidden></pre>
 <script>
 const $=s=>document.querySelector(s);let picked=null;
@@ -87,6 +89,12 @@ class Hub:
         self.logs = {}
         self.jobs = {}  # name -> "等待更新" / "更新中" / last result
         self.seen = {}  # name -> (when, version the page reports)
+        self.models = data/"models.json"  # the model table edited on /config
+        self.probing = False
+        try:
+            self.installed = json.loads((data/"installed.json").read_text("utf-8"))
+        except (OSError, ValueError):
+            self.installed = {}  # name -> dict(kind=..., ids=[...]), as last looked at
         try:
             self.items = json.loads(self.path.read_text("utf-8"))
         except FileNotFoundError:
@@ -99,6 +107,55 @@ class Hub:
         temporary = self.path.with_suffix(".tmp")
         temporary.write_text(json.dumps(self.items, ensure_ascii=False, indent=1), "utf-8")
         temporary.replace(self.path)
+
+    def table(self):
+        """What the model page shows."""
+        with self.lock:
+            platforms = []
+            for p in self.items:
+                seen = self.installed.get(p["name"], {})
+                platforms.append(dict(name=p["name"], source=p["host"] == SOURCE_IP, kind=seen.get("kind"),
+                                      ids=seen.get("ids"), job=self.jobs.get(p["name"]) in ("等待更新", "更新中")
+                                      and self.jobs[p["name"]] or ""))
+        items = [{k: v for k, v in e.items() if k != "parts"} for e in model_catalog.ITEMS]
+        return dict(items=items, platforms=platforms, config=model_catalog.load(self.models), probing=self.probing)
+
+    def save_table(self, config):
+        config = model_catalog.clean(config)
+        temporary = self.models.with_suffix(".tmp")
+        temporary.write_text(json.dumps(config, ensure_ascii=False, indent=1), "utf-8")
+        temporary.replace(self.models)
+
+    def look(self, entry):
+        """Record which of the table's models a platform has."""
+        target = f"{entry['user']}@{entry['host']}"
+        try:
+            if entry["host"] == SOURCE_IP:  # everything is copied from here
+                seen = dict(kind="b70", ids=[e["id"] for e in model_catalog.ITEMS if "b70" in e["kinds"]])
+            else:
+                root = provision.run(target, "echo $HOME", timeout=40).strip()+"/"+provision.DEST
+                seen = dict(kind="b70" if provision.has_b70(target) else "igpu",
+                            ids=provision.present(target, root, model_catalog.ITEMS))
+        except (provision.Failed, subprocess.SubprocessError, OSError):
+            return  # unreachable now; keep what was seen before
+        with self.lock:
+            self.installed[entry["name"]] = seen
+            (self.path.parent/"installed.json").write_text(json.dumps(self.installed, ensure_ascii=False), "utf-8")
+
+    def probe(self):
+        with self.lock:
+            if self.probing:
+                return
+            self.probing = True
+            entries = [dict(p) for p in self.items if p["state"] == "就绪"]
+
+        def work():
+            try:
+                for entry in entries:
+                    self.look(entry)
+            finally:
+                self.probing = False
+        threading.Thread(target=work, daemon=True).start()
 
     def platforms(self):
         with self.lock:
@@ -217,7 +274,8 @@ def update(hub, entries):
         result = "更新失败，看日志"
         try:
             process = subprocess.Popen(
-                [sys.executable, "-u", str(HERE/"update.py"), "--host", f"{entry['user']}@{entry['host']}"],
+                [sys.executable, "-u", str(HERE/"update.py"), "--host", f"{entry['user']}@{entry['host']}",
+                 "--name", name, "--models", str(hub.models)],
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             for line in process.stdout:
                 log.append(line.rstrip())
@@ -226,23 +284,26 @@ def update(hub, entries):
         finally:
             hub.jobs[name] = result
             hub.seen.pop(name, None)
+            hub.look(entry)
 
 
-def deploy(hub, entry, hub_port):
+def deploy(hub, entry, hub_port, password=""):
     log = hub.logs[entry["name"]] = deque(maxlen=200)
     state = "失败"
     try:
         process = subprocess.Popen(
             [sys.executable, "-u", str(HERE/"provision.py"), "--host", f"{entry['user']}@{entry['host']}",
              "--id", entry["id"], "--name", entry["name"], "--port", str(entry["port"]),
-             "--hub-port", str(hub_port)],
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+             "--hub-port", str(hub_port), "--models", str(hub.models)],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            env=dict(os.environ, CAMPUS_SUDO_PASSWORD=password) if password else None)
         for line in process.stdout:
             log.append(line.rstrip())
         if process.wait() == 0:
             state = "就绪"
     finally:
         hub.finish(entry, state)
+        hub.look(entry)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -268,6 +329,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/":
             return self.send(200, PAGE.encode(), "text/html")
+        if self.path == "/config":
+            return self.send(200, config_page.PAGE.encode(), "text/html")
+        if self.path == "/models":
+            return self.reply(200, self.server.hub.table())
         if self.path == "/platforms":
             return self.reply(200, self.server.hub.platforms(), cors=True)
         if self.path == "/status":
@@ -316,11 +381,27 @@ class Handler(BaseHTTPRequestHandler):
         threading.Thread(target=update, args=(self.server.hub, entries), daemon=True).start()
         self.reply(202, dict(ok=True))
 
+    def edit_table(self):
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+            if not 0 < size <= 65536:
+                raise ValueError("请求过大")
+            data = json.loads(self.rfile.read(size))
+            if self.path == "/probe":
+                self.server.hub.probe()
+            else:
+                self.server.hub.save_table(data)
+        except (ValueError, OSError) as exc:
+            return self.reply(400, dict(error=str(exc)))
+        self.reply(200, dict(ok=True))
+
     def do_POST(self):
         if self.path == "/order":
             return self.order()
         if self.path == "/update" and self.headers.get("X-Campus-UI") == "1":
             return self.start_update()
+        if self.path in ("/models", "/probe") and self.headers.get("X-Campus-UI") == "1":
+            return self.edit_table()
         # The custom header cannot be sent cross-site without a preflight, which /add never grants.
         if self.path != "/add" or self.headers.get("X-Campus-UI") != "1":
             return self.reply(403, dict(error="Forbidden"))
@@ -350,7 +431,7 @@ class Handler(BaseHTTPRequestHandler):
                         hub.items.remove(entry)
                         hub.save()
             return self.reply(400, dict(error=str(exc)))
-        threading.Thread(target=deploy, args=(hub, entry, self.server.server_port), daemon=True).start()
+        threading.Thread(target=deploy, args=(hub, entry, self.server.server_port, password), daemon=True).start()
         self.reply(202, dict(ok=True))
 
 

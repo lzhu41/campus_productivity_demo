@@ -31,6 +31,22 @@ class HubTests(unittest.TestCase):
             self.assertNotIn("password", json.dumps(saved))
             self.assertEqual(Hub(Path(tmp)).items[1]["state"], "中断，请重新部署")
 
+    def test_the_model_table_decides_what_a_platform_gets(self):
+        import model_catalog
+        ids = lambda kind, config={}, name="x": [e["id"] for e in model_catalog.selected(config, name, kind)]
+        self.assertIn("bline", ids("b70"))
+        self.assertNotIn("bline", ids("igpu"))
+        self.assertNotIn("llm_9b_int4", ids("b70"))
+        with tempfile.TemporaryDirectory() as tmp:
+            hub = Hub(Path(tmp))
+            hub.save_table(dict(defaults=dict(igpu=["tts"]), platforms={"A": []}))
+            config = model_catalog.load(hub.models)
+            self.assertEqual(ids("igpu", config), ["base", "tts"])
+            self.assertEqual(ids("igpu", config, "A"), ["base"])
+            self.assertEqual(ids("b70", config, "A"), ["base", "llm_vllm"])  # required ones stay
+            with self.assertRaises(ValueError):
+                hub.save_table(dict(platforms={"A": ["no-such-model"]}))
+
     def test_generated_config_and_units(self):
         import tomllib
         config = tomllib.loads(CONFIG)

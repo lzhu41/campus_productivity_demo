@@ -7,7 +7,7 @@ import provision
 from provision import Failed, run, step
 
 
-def update(host):
+def update(host, name="", models=None):
     source = host == provision.SOURCE
     step("检查目标机器")
     if source:
@@ -18,6 +18,7 @@ def update(host):
     folder = provision.copy_code(host, root)
     if not source:
         provision.copy_models(host, root)
+        provision.install_models(host, root, models, name, provision.has_b70(host))
         provision.prepare_ovms(host, root, folder)
     step("切换版本并重启页面服务")
     units = "" if source else " --write-units"
@@ -29,8 +30,10 @@ def update(host):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", required=True, help="user@ip")
+    parser.add_argument("--name", default="", help="the platform's name in the model table")
+    parser.add_argument("--models", help="the hub's model table (JSON)")
     args = parser.parse_args()
     try:
-        update(args.host)
+        update(args.host, args.name, args.models)
     except (Failed, subprocess.SubprocessError, OSError) as exc:
         sys.exit(f"更新失败: {exc}")

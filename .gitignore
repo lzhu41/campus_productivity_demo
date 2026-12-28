@@ -93,3 +93,10 @@
 !/samples/library/**
 !/paddle_vl.py
 !/test_paddle_vl.py
+!/deploy/
+!/deploy/build_bundle.sh
+!/deploy/collect_models.sh
+!/deploy/setup_host.sh
+!/deploy/README.md
+!/model_catalog.py
+!/config_page.py
