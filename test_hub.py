@@ -1,4 +1,7 @@
 import json
+import os
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -90,6 +93,31 @@ class HubTests(unittest.TestCase):
                 mock.patch.object(provision, "stream", side_effect=provision.Failed("broken")):
             provision.copy_datasets(target, "/r")
         self.assertIn("rm -rf /r/datasets/.incoming", calls[-1][1])
+
+    @unittest.skipUnless(shutil.which("bash") and os.name == "posix", "bash required")
+    def test_read_only_datasets_from_p1_move_in(self):
+        from unittest import mock
+        import provision
+        with tempfile.TemporaryDirectory() as root:
+            def run(host, script, timeout=900):
+                if host == provision.HAND_BUILT:
+                    return "all" if "ls -d" in script else "10\n"
+                return subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=True).stdout
+
+            def unpack(*_):
+                folder = Path(root)/"datasets"/".incoming"/"all"
+                (folder/"sub").mkdir(parents=True)
+                (folder/"sub"/"a.txt").write_text("x")
+                (folder/"sub").chmod(0o555)
+                folder.chmod(0o555)
+            with mock.patch.object(provision, "run", run), mock.patch.object(provision, "stream", unpack):
+                provision.copy_datasets("intel@10.0.0.2", root)
+            moved = Path(root)/"datasets"/"all"
+            self.assertEqual((moved/"sub"/"a.txt").read_text(), "x")
+            self.assertEqual(moved.stat().st_mode & 0o777, 0o555, "kept as P1 has it")
+            self.assertFalse((Path(root)/"datasets"/".incoming").exists())
+            moved.chmod(0o755)
+            (moved/"sub").chmod(0o755)
 
     def test_generated_config_and_units(self):
         import tomllib

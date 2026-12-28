@@ -362,15 +362,17 @@ def copy_datasets(host, root):
             return
         step("复制建库数据集 "+" ".join(missing))
         # unpacked aside and moved in whole, so a broken transfer leaves no half folder behind
-        run(host, f"rm -rf {incoming}; mkdir -p {incoming}")
+        run(host, f"chmod -R u+w {incoming} 2>/dev/null; rm -rf {incoming}; mkdir -p {incoming}")
         stream([*SSH, HAND_BUILT, f"tar -C {HAND_ROOT}/datasets -cf - {' '.join(missing)}"],
                [*SSH, host, f"tar -C {incoming} -xf -"])
-        run(host, f"cd {incoming} && for n in {' '.join(missing)}; do [[ -e ../$n ]] || mv $n ../; done; "
-                  f"cd .. && rm -rf {incoming}; sync")
+        # P1 keeps some sets read-only; moving a folder needs it writable, so lift that for the move only
+        run(host, f"cd {incoming} && for n in {' '.join(missing)}; do [[ -e ../$n ]] && continue; "
+                  f"m=$(stat -c %a $n) && chmod u+w $n && mv $n ../ && chmod $m ../$n; done; "
+                  f"cd .. && chmod -R u+w {incoming} 2>/dev/null; rm -rf {incoming}; sync")
     except (Failed, subprocess.SubprocessError, OSError, ValueError) as exc:
         print(f"未能从 P1 复制数据集，跳过：{exc}", flush=True)
         try:
-            run(host, f"rm -rf {incoming}", timeout=120)
+            run(host, f"chmod -R u+w {incoming} 2>/dev/null; rm -rf {incoming}", timeout=120)
         except (Failed, subprocess.SubprocessError, OSError):
             pass
 
