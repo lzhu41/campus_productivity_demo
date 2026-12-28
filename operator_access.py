@@ -6,6 +6,7 @@ import os
 import re
 import socket
 import socketserver
+import stat
 import struct
 import threading
 from contextlib import contextmanager
@@ -37,12 +38,31 @@ def local_request(headers, post):
                         and headers.get("X-Campus-UI") == "1")
 
 
+def drop_stale(path):
+    """Remove our own socket file when nothing listens on it, as after a hard reboot.
+
+    Anything else at that path (a live socket, a file, a link) is left for the caller to refuse.
+    """
+    try:
+        info = path.lstat()
+        if not stat.S_ISSOCK(info.st_mode) or info.st_uid != os.getuid():
+            return
+        with socket.socket(socket.AF_UNIX) as probe:
+            probe.settimeout(2)
+            probe.connect(str(path))
+    except ConnectionRefusedError:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 @contextmanager
 def operator_socket(path, server, handler):
     if not path:
         yield
         return
     parent = path.parent.stat()
+    drop_stale(path)
     if (not path.is_absolute() or path.resolve() != path or parent.st_uid != os.getuid()
             or parent.st_mode & 0o077 or path.exists()):
         raise ValueError("Operator socket requires an unused path in a private owner-only directory")

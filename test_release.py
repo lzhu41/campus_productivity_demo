@@ -1,11 +1,12 @@
 import base64
+import socket
 import tempfile
 import unittest
 from pathlib import Path
 
 import apply
 import hub
-from operator_access import allowed
+from operator_access import allowed, drop_stale
 
 
 def basic(token):
@@ -17,6 +18,19 @@ class ReleaseTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
+
+    @unittest.skipUnless(hasattr(socket, "AF_UNIX") and hasattr(__import__("os"), "getuid"), "Linux only")
+    def test_only_a_socket_nobody_listens_on_is_removed(self):
+        stale, live, plain = self.root/"stale", self.root/"live", self.root/"plain"
+        with socket.socket(socket.AF_UNIX) as gone:
+            gone.bind(str(stale))
+        plain.write_text("keep")
+        with socket.socket(socket.AF_UNIX) as server:
+            server.bind(str(live))
+            server.listen(1)
+            for path in (stale, live, plain, self.root/"missing"):
+                drop_stale(path)
+            self.assertEqual([stale.exists(), live.exists(), plain.exists()], [False, True, True])
 
     def test_access_is_open_until_a_token_file_exists(self):
         path = self.root/"access-token"

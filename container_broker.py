@@ -26,6 +26,7 @@ import affinity
 import bline
 import igpu_llm as llms
 import monitor
+from operator_access import drop_stale
 import ovms_extra
 import vllm_pooling
 from deployment_config import defaults, validate_settings
@@ -708,10 +709,11 @@ def serve(path, broker):
     require(parent.resolve() == parent and stat.S_ISDIR(st.st_mode)
             and st.st_uid == os.getuid() and stat.S_IMODE(st.st_mode) == 0o700,
             "Expected private operator-owned 0700 directory")
+    drop_stale(path)
     with socket.socket(socket.AF_UNIX) as server, ThreadPoolExecutor(max_workers=4) as pool:
         mask = os.umask(0o177)
         try:
-            server.bind(str(path))  # Never unlink an existing socket.
+            server.bind(str(path))  # Never takes a socket something still listens on.
         finally:
             os.umask(mask)
         bound = path.lstat()
