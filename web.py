@@ -1063,6 +1063,7 @@ if __name__ == "__main__":
         server.access = args.access_file
         server.profile = profile(args.mode, server.config, args.weights)
         server.catalog = Catalog(args, server.config, server.profile)
+        server.config = server.catalog.config  # a site may name another answer model
         from native_pool import Pool
         server.pool = Pool()
         server.services = Services(server.catalog, server.pool)

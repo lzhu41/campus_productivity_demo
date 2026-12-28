@@ -167,6 +167,7 @@ class Catalog:
             self.discover_bline(args.weights.resolve())
             self.discover_igpu_llm(args.weights.resolve())
             self.discover_npu(args.weights.resolve(), args.ir_root.resolve() if args.ir_root else None)
+        self.use_variant(SITE.get("llm_variant"))
         if args.vl_root:
             for role in ("Embedding", "Reranker"):
                 name = f"Qwen3-VL-{role}-2B"
@@ -181,6 +182,16 @@ class Catalog:
                         self.inventory[name+" IR "+precision] = "不兼容 / VL subgraph"
         self.inventory.setdefault("Qwen3.6-27B-AWQ", "未部署 / No service")
         self.inventory.setdefault("BAAI/bge-reranker-v2-m3", "未部署 / No service")
+
+    def use_variant(self, role):
+        """A machine with no large-model card may name one of its iGPU models as the answer model."""
+        ident = igpu_llm.ident(role) if role else None
+        if ident not in self.options.get("answer", {}):
+            return
+        for key in LLM:
+            self.options[key].pop(self.baseline[key], None)
+            self.remote[key], self.baseline[key] = [ident], ident
+        self.config = dict(self.config, llm=igpu_llm.config(role))
 
     def combine_embeddings(self, root):
         key = "query_embedding"

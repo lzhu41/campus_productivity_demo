@@ -11,7 +11,7 @@ const stageKey=k=>ocrRoles.includes(k)?'ocr':k;
 // Stand-alone services: added after the stage lists so they never appear in the flow.
 Object.assign(labels,{vllm_embedding:'向量编码 Embedding',vllm_rerank:labels.rerank,siglip:'图文编码 SigLIP',siglip_int8:'图文编码 SigLIP',whisper:labels.asr,vl_embedding:'多模态向量 VL-Embedding',vl_rerank:'多模态重排 VL-Reranker',vllm_vl_embedding:'多模态向量 VL-Embedding',vllm_vl_rerank:'多模态重排 VL-Reranker',ocr_std:'OCR 服务（官方整条） OCR pipeline',ocr_own:'OCR 服务（本项目整条） OCR pipeline',ocr_vl:'PaddleOCR-VL 官方流水线 OCR pipeline',ocr_vlov:'PaddleOCR-VL 优化版 OCR pipeline',vllm_ocrvl:'PaddleOCR-VL 识别模型 OCR VLM',std_doc_ori:'文档方向分类 Doc orientation',std_unwarp:'扭曲矫正 Unwarping',std_det:'文字检测（官方）',std_line_ori:'行方向分类 Line orientation',std_rec:'文字识别（官方）'});
 const site=(()=>{
- const base={name:'P1',cpu:'Intel Core i7-13700',cpu_short:'i7-13700',igpu:'UHD 770',third:'B70',dgpu:'Arc Pro B70',llm_remote:false,llm_local:false,llm_none:false,hub_port:null};
+ const base={name:'P1',cpu:'Intel Core i7-13700',cpu_short:'i7-13700',igpu:'UHD 770',third:'B70',dgpu:'Arc Pro B70',llm_remote:false,llm_local:false,llm_none:false,llm_variant:null,hub_port:null};
  try{return {...base,...JSON.parse($('#site').textContent)}}catch{return base}
 })();
 // Every displayed number: below 1 two decimals, one integer digit one decimal, else none; thousands separated.
@@ -145,7 +145,7 @@ const firstRoute=()=>Object.fromEntries(Object.entries(defaults(false)).map(([k,
 function routes(saved){
  $('#inventory').replaceChildren(...Object.entries(info.inventory).map(([name,state])=>el('div',`${name} · ${state}`)));
  $('#preset').textContent=`模型清单 / Inventory · ${Object.keys(info.inventory).length} · 展开查看状态与原因`;
- $('#policy').textContent=mode==='external'?'预设：外围模型 OVMS · 规划 / 检索词 / 回答共用 '+(site.llm_local?site.igpu:'B70')+' 大模型 · 工具 CPU':
+ $('#policy').textContent=mode==='external'?'预设：外围模型 OVMS · 规划 / 检索词 / 回答共用 '+(site.llm_local||site.llm_variant?site.igpu:'B70')+' 大模型 · 工具 CPU':
   '规则规划与回答 / Rules · 工具 CPU';
  $('#base').onclick=()=>preset();$('#mix').onclick=()=>preset(null,true);
  $('#save').onclick=()=>{

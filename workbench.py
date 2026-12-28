@@ -22,6 +22,7 @@ from ingest import InputError, decode_files, ingest
 import extra_models
 import testdata
 from probe import SPECS, measure
+import igpu_llm
 from site_info import SITE
 
 
@@ -195,6 +196,11 @@ def profile(mode, config, weights=None):
                "vLLM XPU (远程)", "Core 13700+1xB70 · Intel Arc Pro B70"]
     if SITE["llm_none"]:
         llm = ["未配置", "—", "—", "—", "—", "—"]
+    if SITE["llm_variant"]:
+        item = igpu_llm.VARIANTS[SITE["llm_variant"]]
+        llm = [item.served, item.precision, item.parameters,
+               round(igpu_llm.size(weights, SITE["llm_variant"]), 3) if weights else "N/A",
+               item.framework, "Intel "+SITE["igpu"]]
     if SITE["llm_local"]:
         files = list(weights.glob("uhd/llm/*.bin")) if weights else []
         llm = [config.get("llm", {}).get("model", "N/A"), "AWQ INT4", "35B · A3B (nominal)",

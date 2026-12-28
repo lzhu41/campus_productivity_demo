@@ -242,8 +242,12 @@ igpu = next(clean(core.get_property(d, "FULL_DEVICE_NAME")) for d in core.availa
 igpu = igpu.replace("Intel ", "")
 if igpu == "Intel":  # the driver reports no model name
     igpu = "核显"
+try:  # a local answer model chosen for this machine survives a redeploy
+    kept = json.load(open("site.json")).get("llm_variant")
+except (OSError, ValueError):
+    kept = None
 json.dump(dict(name={name!r}, cpu=cpu, cpu_short=cpu.replace("Intel Core ", ""), igpu=igpu, third={third!r},
-               dgpu={dgpu!r} or igpu, llm_remote=False, llm_local={local}, llm_none={none}, hub_port={hub_port}),
+               dgpu={dgpu!r} or igpu, llm_remote=False, llm_local={local}, llm_none={none}, llm_variant=kept if {none} else None, hub_port={hub_port}),
           open("site.json", "w"), ensure_ascii=False)
 print(cpu, "/", igpu)
 PY

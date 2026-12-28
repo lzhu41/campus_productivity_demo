@@ -123,7 +123,7 @@ class Services:
         if catalog.args.mode == "demo":
             return
         variants = [(key, device) for key in ROLES for device in catalog.remote[key]]
-        if catalog.args.mode == "external":
+        if catalog.args.mode == "external" and "B70" in catalog.remote.get("answer", ("B70",)):
             variants.append(("answer", "B70"))
         for key, device in variants:
             # A combined query shares the document endpoint and has no service of its own.
