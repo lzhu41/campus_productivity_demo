@@ -96,7 +96,9 @@
 !/deploy/
 !/deploy/build_bundle.sh
 !/deploy/collect_models.sh
+!/deploy/fill_barn.py
 !/deploy/setup_host.sh
 !/deploy/README.md
 !/model_catalog.py
 !/config_page.py
+!/barn.json

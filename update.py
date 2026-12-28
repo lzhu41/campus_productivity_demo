@@ -8,21 +8,22 @@ from provision import Failed, run, step
 
 
 def update(host, name="", models=None):
-    source = host == provision.SOURCE
+    by_hand = host == provision.HAND_BUILT
     step("检查目标机器")
-    if source:
-        root = provision.SOURCE_ROOT
+    if by_hand:
+        root = provision.HAND_ROOT
     else:
         root = run(host, "echo $HOME").strip()+"/"+provision.DEST
     step(f"复制代码（版本 {provision.version()}）")
     folder = provision.copy_code(host, root)
-    if not source:
+    if not by_hand:
         provision.copy_models(host, root)
-        if models:  # asked for on the hub's model page
-            provision.install_models(host, root, models, name, provision.has_b70(host))
+    if models:  # asked for on the hub's model page
+        provision.install_models(host, root, models, name, provision.has_b70(host))
+    if models or not by_hand:
         provision.prepare_ovms(host, root, folder)
     step("切换版本并重启页面服务")
-    units = "" if source else " --write-units"
+    units = "" if by_hand else " --write-units"
     print(run(host, f"cd {folder} && {root}/.venv/bin/python apply.py --root {root}{units}",
               timeout=1500).strip(), flush=True)
     step("完成")

@@ -14,7 +14,7 @@ td.pick{text-align:center}td.pick small{display:block;color:#8296a8}small.have{c
 th small{display:block;font-weight:400;color:#5b7083}th button{margin-top:4px;padding:2px 8px;font-size:13px}
 #msg{color:#b25e09}</style>
 <h1>模型配置 / Models</h1>
-<p><a href="/">← 平台</a> · 勾选即表示该平台应部署这个模型。新平台部署按这张表执行；已有平台点“按配置更新”补齐缺少的模型。取消勾选不会删除已装的模型。</p>
+<p><a href="/">← 平台</a> · 勾选即表示该平台应部署这个模型。模型统一从 cifa 的模型仓库 model_barn 拷贝。新平台部署按这张表执行；已有平台点“按配置更新”补齐缺少的模型。取消勾选不会删除已装的模型。</p>
 <div class="bar"><button id="save">保存 / Save</button><button id="probe">检查已安装状态</button><span id="msg" role="status"></span></div>
 <div class="wrap"><table id="table"></table></div>
 <script>
@@ -24,7 +24,7 @@ const headers={'Content-Type':'application/json','X-Campus-UI':'1'};
 const kindName={b70:'B70 平台',igpu:'无 B70 平台'};
 function columns(){
  return [...['b70','igpu'].map(k=>({section:'defaults',key:k,kind:k,title:'新平台默认',sub:kindName[k]})),
-  ...data.platforms.map(p=>({section:'platforms',key:p.name,kind:p.kind,title:p.name,sub:p.source?'模型来源':p.kind?kindName[p.kind]:'未检查',platform:p}))];
+  ...data.platforms.map(p=>({section:'platforms',key:p.name,kind:p.kind,title:p.name,sub:p.kind?kindName[p.kind]:'未检查',platform:p}))];
 }
 function chosen(c){
  const own=data.config[c.section][c.key];
@@ -40,7 +40,7 @@ function render(){
  const cols=columns(),head=el('thead'),top=el('tr');top.append(el('th','模型 / 框架 / 精度 / 设备','name'));
  for(const c of cols){
   const th=el('th',c.title);th.append(el('small',c.sub));
-  if(c.platform&&!c.platform.source){const b=el('button','按配置更新');b.disabled=!!c.platform.job;b.onclick=()=>apply(c.key);th.append(b);
+  if(c.platform){const b=el('button','按配置更新');b.disabled=!!c.platform.job;b.onclick=()=>apply(c.key);th.append(b);
    if(c.platform.job)th.append(el('small',c.platform.job))}
   top.append(th);
  }
@@ -51,8 +51,7 @@ function render(){
   tr.append(name);
   for(const c of cols){
    const td=el('td',null,'pick');
-   if(c.platform?.source){td.append(el('small',c.platform.ids.includes(i.id)?'已装':'—',c.platform.ids.includes(i.id)?'have':''))}
-   else if(c.kind&&!i.kinds.includes(c.kind))td.textContent='—';
+   if(c.kind&&!i.kinds.includes(c.kind))td.textContent='—';
    else if(!c.kind)td.append(el('small','请先检查'));
    else{
     const box=el('input');box.type='checkbox';box.checked=i.required||chosen(c).includes(i.id);box.disabled=i.required;

@@ -19,22 +19,26 @@
 
 已有平台在“模型配置”页点“按配置更新”即可补齐新勾选的模型；取消勾选不会删除。平台页的“更新”只更新代码，不复制配置表里的模型。
 
+## 模型来源
+
+模型只从 cifa 的模型仓库 `~/lingyun/model_barn`（以及同机的 `~/zy/LLM`）拷贝，部署和“按配置更新”都不依赖其他平台。仓库根目录的 `barn.json` 记录平台上的每个模型目录对应仓库里的哪个文件夹。
+
+加新模型：按 `model_barn` 的命名规范放入仓库，在 `barn.json` 和 `model_catalog.py` 里各加一条。
+
 ## cifa 上需要准备的内容（做一次）
 
 在 `campus_productivity/deploy/` 下：
 
 ```bash
 bash ../app/deploy/build_bundle.sh bundle     # deb 与 Python wheel（约 11 GB，需能访问软件源）
-bash ../app/deploy/collect_models.sh bundle   # 核显大模型及其镜像（从 325、358H 收集）
+bash ../app/deploy/collect_models.sh bundle   # 运行镜像；缺的模型补进 model_barn 并生成 barn.json
 ```
-
-其余模型和 B70 镜像部署时从 P1（10.239.89.51）复制，所以部署时 P1 要在线。
 
 ## 现有 5 个平台
 
 | 平台 | 类型 | 内核 | 回答模型 | 部署方式 |
 |---|---|---|---|---|
-| Core 13700+1xB70（P1，.51） | B70，模型来源 | 6.17-intel | B70 vLLM 35B | 手工搭建，是其他平台的模型来源，不能用一键部署重装 |
+| Core 13700+1xB70（P1，.51） | B70 | 6.17-intel | B70 vLLM 35B | 手工搭建（目录位置不同），可按配置更新，不能用一键部署重装 |
 | Core 13700+2xB70（.53） | B70 ×2 | 6.17-intel | B70 vLLM 35B（TP/DP 可配） | 一键部署 + `--own-card` |
 | 270K_Plus_B70（.13） | B70 | 6.17-intel | B70 vLLM 35B | 网页一键部署 |
 | 358H（.47） | 核显 Arc B390 | 6.18-intel | 核显 35B（OVMS） | 一键部署 + `--llm-dir` |

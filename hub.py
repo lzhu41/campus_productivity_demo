@@ -26,7 +26,7 @@ import provision
 
 HERE = Path(__file__).resolve().parent
 FIRST_PORT = 8847
-SOURCE_IP = "10.239.89.51"
+HAND_IP = provision.HAND_BUILT.split("@")[1]  # keeps its own folders and service units
 USER = re.compile(r"[a-z_][a-z0-9_-]{0,31}")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,23}")
 
@@ -114,7 +114,7 @@ class Hub:
             platforms = []
             for p in self.items:
                 seen = self.installed.get(p["name"], {})
-                platforms.append(dict(name=p["name"], source=p["host"] == SOURCE_IP, kind=seen.get("kind"),
+                platforms.append(dict(name=p["name"], kind=seen.get("kind"),
                                       ids=seen.get("ids"), job=self.jobs.get(p["name"]) in ("等待更新", "更新中")
                                       and self.jobs[p["name"]] or ""))
         items = [{k: v for k, v in e.items() if k != "parts"} for e in model_catalog.ITEMS]
@@ -130,12 +130,10 @@ class Hub:
         """Record which of the table's models a platform has."""
         target = f"{entry['user']}@{entry['host']}"
         try:
-            if entry["host"] == SOURCE_IP:  # everything is copied from here
-                seen = dict(kind="b70", ids=[e["id"] for e in model_catalog.ITEMS if "b70" in e["kinds"]])
-            else:
-                root = provision.run(target, "echo $HOME", timeout=40).strip()+"/"+provision.DEST
-                seen = dict(kind="b70" if provision.has_b70(target) else "igpu",
-                            ids=provision.present(target, root, model_catalog.ITEMS))
+            root = provision.HAND_ROOT if entry["host"] == HAND_IP else (
+                provision.run(target, "echo $HOME", timeout=40).strip()+"/"+provision.DEST)
+            seen = dict(kind="b70" if provision.has_b70(target) else "igpu",
+                        ids=provision.present(target, root, model_catalog.ITEMS))
         except (provision.Failed, subprocess.SubprocessError, OSError):
             return  # unreachable now; keep what was seen before
         with self.lock:
@@ -208,8 +206,8 @@ class Hub:
             address = str(ipaddress.IPv4Address(host))
         except ValueError:
             raise ValueError("请填写 IPv4 地址") from None
-        if address == SOURCE_IP or name == "P1":
-            raise ValueError("Core 13700+1xB70 是模型来源，不能重复部署")
+        if address == HAND_IP or name == "P1":
+            raise ValueError("Core 13700+1xB70 是手工搭建的，不能用一键部署重装")
         with self.lock:
             if any(p["state"] == "部署中" for p in self.items):
                 raise ValueError("另一个平台正在部署")

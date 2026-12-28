@@ -1,28 +1,27 @@
 #!/usr/bin/env bash
-# The iGPU large models and their OVMS images exist only on the machines they were set up on.
-# Collect them into the bundle once, on the hub host, so later deployments need only cifa and P1.
+# Prepare on the hub host what deployments copy: the models into model_barn (fill_barn.py, which also
+# writes barn.json) and the container images into <bundle>/images. The machines named here only supply
+# what the hub host lacks. Safe to run again: what is already there is kept.
 #   bash collect_models.sh <bundle folder>
 set -euo pipefail
-out=$(mkdir -p "$1/models" "$1/images" && cd "$1" && pwd)
-SSH="ssh -o BatchMode=yes"
-model() {  # model <host> <folder on it> <name in the bundle>
-  [[ -d $out/models/$3 ]] && return 0
-  rm -rf "$out/models/$3.partial" && mkdir -p "$out/models/$3.partial"
-  $SSH "$1" "tar -C \"\$(readlink -f $2)\" -cf - ." | tar -C "$out/models/$3.partial" -xf -
-  mv "$out/models/$3.partial" "$out/models/$3"
-  echo "model $3 $(du -sh "$out/models/$3" | cut -f1)"
-}
-image() {  # image <host> <image id> <file name>
+out=$(mkdir -p "$1/images" && cd "$1" && pwd)
+SSH="ssh -n -o BatchMode=yes"
+P1=intel@10.239.89.51 MID=intel@10.239.89.33
+
+save() {  # save <host, or - for this one> <image> <file name>
   [[ -f $out/images/$3 ]] && return 0
-  $SSH "$1" "docker save $2" > "$out/images/$3.partial"
+  if [[ $1 == - ]]; then docker save "$2"; else $SSH "$1" "docker save $2"; fi > "$out/images/$3.partial"
+  # An archive of a few KB lists an image but holds none of its layers.
+  (( $(stat -c %s "$out/images/$3.partial") > 100000000 )) || { echo "image $3 is empty" >&2; return 1; }
   mv "$out/images/$3.partial" "$out/images/$3"
   echo "image $3 $(du -sh "$out/images/$3" | cut -f1)"
 }
-MID=intel@10.239.89.33 BIG=intel@10.239.89.47
-model $MID campus_demo/models/llm/qwen3.5-9b-int4 qwen3.5-9b-int4
-model $MID campus_demo/models/llm/qwen3.5-9b-int8 qwen3.5-9b-int8
-image $MID sha256:aff9d040e3e5157a514763661cb03824a07f77e04b097720bb16391b696dd0a3 ovms-2026.5.1.tar
-model $BIG campus_demo/models/llm/qwen4-35b-a3b-int4 qwen4-35b-a3b-int4
-model $BIG campus_demo/models/uhd/llm qwen3.6-35b-igpu
-image $BIG sha256:c2ef0467b8267fcc779d07502c0e35952fffaa0a93f6ef69b48178a106fb97a8 ovms-weekly.tar
+
+save - openvino/model_server:2026.5.0-gpu ovms-2026.5.0.tar
+save - bline:ad1405d-neo26.44 bline.tar
+save $P1 vllm/vllm-openai-xpu:v0.35.0 vllm-xpu-0.35.0.tar
+save $MID sha256:aff9d040e3e5157a514763661cb03824a07f77e04b097720bb16391b696dd0a3 ovms-2026.5.1.tar
+# saved by name: by id the weekly build came out without its layers
+save - autobench/model_server:2027.0.0-24452-weekly1221 ovms-weekly.tar
+python3 "$(dirname "$0")/fill_barn.py"
 echo collected

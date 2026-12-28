@@ -1,7 +1,7 @@
 """Deploy the workbench to another Intel machine. Runs on the hub host (cifa).
 
-The hub reaches both the model source (P1) and the target with its own SSH key.
-Models are streamed through the hub; the answer step uses P1's LLM over a tunnel.
+Models come from the model repository on this host (model_barn; barn.json says which folder
+is which), images from deploy/bundle/images; the target is reached with the hub's SSH key. No other platform is involved.
 Safe to run again: code is replaced, models already present are kept.
 """
 import argparse
@@ -16,10 +16,13 @@ import sys
 import time
 from pathlib import Path
 
-from model_catalog import SOURCE_ROOT
 
 HERE = Path(__file__).resolve().parent
-SOURCE = "intel@10.239.89.51"
+# The one platform that was set up by hand: its folders are in other places.
+HAND_BUILT = "intel@10.239.89.51"
+HAND_ROOT = "/home/intel/lingyun/e2e_demo_for_solution/campus_productivity"
+HAND_ELSEWHERE = {"official": "/home/intel/lingyun/official_ocr",
+                  "models_genai": "/home/intel/lingyun/corecl/models_genai"}
 BIND = "10.112.106.87"  # where the hub host publishes platform pages
 DEST = "campus_demo"    # under the target user's home
 OVMS = "openvino/model_server:2026.5.0-gpu"
@@ -90,8 +93,11 @@ def stream(source, sink, timeout=3600):
         raise Failed("Transfer failed: "+second.stderr.decode(errors="replace")[-600:])
 
 
-# What build_bundle.sh and collect_models.sh made on this host.
+# What build_bundle.sh (packages) and collect_models.sh (images) made on this host.
 BUNDLE = Path(os.environ.get("CAMPUS_BUNDLE") or HERE.parent/"deploy"/"bundle")
+# platform folder -> its folder in model_barn (or zy/LLM), written by deploy/fill_barn.py
+BARN = json.loads((HERE/"barn.json").read_text("utf-8")) if (HERE/"barn.json").is_file() else {}
+NOTES = ("MODEL_INFO.md", "SHA256SUMS")  # the repository's own records, not part of a model
 
 
 def missing(host):
@@ -180,22 +186,41 @@ def exists(host, path):
     return run(host, f"test -e {path} && echo yes || true").strip() == "yes"
 
 
-def fetch(host, source, path, target, label):
-    """Copy a folder from the source (None: this host) unless the target already has it."""
+def send(command, host, target):
+    """Stream what `command` writes on this host into the folder `target` of the platform."""
+    stream(command, [*SSH, host, f"tar -C {target} -xf -"])
+
+
+def place(root, target):
+    """Where a repository folder belongs on the platform whose application folder is `root`."""
+    head, _, rest = target.partition("/")
+    if root == HAND_ROOT and head in HAND_ELSEWHERE:
+        return HAND_ELSEWHERE[head]+("/"+rest if rest else "")
+    return f"{root}/{target}"
+
+
+def pack(name, *what):
+    """tar of the repository folder that serves the platform folder `name`."""
+    if name not in BARN or not Path(BARN[name]).is_dir():
+        raise Failed("模型仓库里缺少 "+name)
+    return ["tar", "-C", BARN[name], *[f"--exclude={n}" for n in NOTES], "-cf", "-", *(what or ["."])]
+
+
+def fetch(host, path, target, label):
+    """Copy a folder from the repository unless the platform already has it."""
     if exists(host, target):
         return
     step("复制 "+label)
     run(host, f"rm -rf {target}.partial && mkdir -p {target}.partial")
-    pack = f'tar -C "$(readlink -f {shlex.quote(str(path))})" -cf - .'
-    stream([*SSH, source, pack] if source else ["bash", "-c", pack], [*SSH, host, f"tar -C {target}.partial -xf -"])
+    send(pack(path), host, target+".partial")
     run(host, f"mv {target}.partial {target}; sync")
 
 
-def load_image(host, image, source=None, archive=None):
+def load_image(host, image, archive):
     if run(host, f"docker image inspect --format ok {image} 2>/dev/null || true").strip():
         return
     step("复制运行镜像 "+image.split("@")[0][:40])
-    stream([*SSH, source, f"docker save {image}"] if source else ["cat", str(archive)], [*SSH, host, "docker load"])
+    stream(["cat", str(BUNDLE/"images"/archive)], [*SSH, host, "docker load"])
 
 
 def has_b70(host):
@@ -204,7 +229,7 @@ def has_b70(host):
 
 def present(host, root, items):
     """The ids of the items whose folders the target all has."""
-    script = "".join(f"{' && '.join(['true']+[f'test -e {root}/'+p['target'] for p in e['parts'] if p['kind'] == 'dir'])}"
+    script = "".join(f"{' && '.join(['true']+[f'test -e '+place(root, p['path']) for p in e['parts'] if p['kind'] == 'dir'])}"
                      f" && echo {e['id']} || true\n" for e in items)
     return run(host, script).split()
 
@@ -226,21 +251,16 @@ def install_models(host, root, config, name, card):
               f"{root}/models_extra {root}/models_genai; chmod 700 {root}/private")
     done = []
     for entry in wanted:
-        dirs = [p for p in entry["parts"] if p["kind"] == "dir"]
-        if any(p["source"] == "bundle" and not (BUNDLE/p["path"]/"graph.pbtxt").is_file() for p in dirs):
-            print("安装包里没有 "+entry["title"]+"，跳过", flush=True)
-            continue
-        for part in dirs:
-            source = SOURCE if part["source"] == "p1" else None
-            path = part["path"] if source else BUNDLE/part["path"]
-            fetch(host, source, path, f"{root}/{part['target']}", f"{entry['title']} {entry['precision']}")
-        for part in entry["parts"]:
-            if part["kind"] != "image":
+        if entry["id"] not in have:
+            if not all(Path(BARN.get(p["path"], "/nonexistent")).is_dir() if p["kind"] == "dir"
+                       else (BUNDLE/"images"/p["archive"]).is_file() for p in entry["parts"]):
+                print("cifa 模型仓库里没有 "+entry["title"]+"，跳过", flush=True)
                 continue
-            if part["archive"]:
-                load_image(host, part["ref"], archive=BUNDLE/"images"/part["archive"])
+        for part in entry["parts"]:
+            if part["kind"] == "dir":
+                fetch(host, part["path"], place(root, part["path"]), f"{entry['title']} {entry['precision']}")
             else:
-                load_image(host, part["ref"], source=SOURCE)
+                load_image(host, part["ref"], part["archive"])
         done.append(entry["id"])
     return done
 
@@ -286,6 +306,7 @@ def copy_code(host, root):
 
 
 def copy_models(host, root):
+    """The basic models every platform gets."""
     base = f"{root}/models"
     have = run(host, f"mkdir -p {root}/app {root}/private {base}/uhd {root}/models_extra; chmod 700 {root}/private\n"
                      f"ls {base}; ls {root}/models_extra").split()
@@ -293,13 +314,13 @@ def copy_models(host, root):
                  "synthetic.wav", "synthetic.png"):
         if name not in have:
             step("复制模型 "+name)
-            stream([*SSH, SOURCE, f"tar -C {SOURCE_ROOT}/models -cf - {name}"],
-                   [*SSH, host, f"tar -C {base} -xf -"])
+            send(pack("models", name), host, base)
     step("生成核显模型目录")
-    # Weights are hard links; the few GPU graph files are unlinked and replaced by P1's.
+    # Weights are hard links; the few GPU graph files are unlinked and replaced by the repository's.
     run(host, f"cd {base}; for n in embedding query rerank whisper det rec; do [[ -e uhd/$n ]] || cp -al $n uhd/$n; done")
-    stream([*SSH, SOURCE, f"cd {SOURCE_ROOT}/models && find uhd -name graph.pbtxt -o -name '*.json' | tar -cf - -T -"],
-           [*SSH, host, f"tar -C {base} --unlink-first -xf -"])
+    stored = Path(BARN.get("models", ""))
+    graphs = sorted(str(p.relative_to(stored)) for p in (stored/"uhd").rglob("*") if p.suffix in (".pbtxt", ".json"))
+    stream(pack("models", *graphs), [*SSH, host, f"tar -C {base} --unlink-first -xf -"])
     run(host, "sync")
 
 
@@ -307,7 +328,7 @@ def prepare_ovms(host, root, folder):
     """The OVMS variants are hard links to weights already copied, plus one graph per device."""
     step("准备 OVMS INT8 模型")
     run(host, f"cd {folder} && {root}/.venv/bin/python ovms_extra.py --weights {root}/models "
-              f"--extra-root {root}/models_extra --ir-root {root}/models_genai")
+              f"--extra-root {root}/models_extra --ir-root {place(root, 'models_genai')}")
 
 
 def local_llm(host, root, source):
@@ -428,8 +449,8 @@ def provision(host, ident, name, port, hub_port, llm_dir=None, own_card=False, p
     facts = check(host)
     root = f"{facts['HOME']}/{DEST}"
     if facts.get("IMAGE") != OVMS_ID:
-        step("从 P1 复制 OVMS 镜像")
-        stream([*SSH, SOURCE, f"docker save {OVMS}"], [*SSH, host, "docker load"])
+        step("复制 OVMS 镜像")
+        stream(["cat", str(BUNDLE/"images"/model_catalog.OVMS_TAR)], [*SSH, host, "docker load"])
     copy_models(host, root)
     step("复制代码")
     folder = copy_code(host, root)
@@ -464,7 +485,7 @@ if __name__ == "__main__":
     parser.add_argument("--name", required=True)
     parser.add_argument("--port", required=True, type=int)
     parser.add_argument("--hub-port", type=int, default=8850)
-    parser.add_argument("--llm-dir", help="OpenVINO LLM IR on the target; serve it there instead of using P1")
+    parser.add_argument("--llm-dir", help="OpenVINO LLM IR already on the target; serve it there")
     parser.add_argument("--models", help="the hub's model table (JSON)")
     parser.add_argument("--own-card", action="store_true", help="serve the large model on the target's own B70(s)")
     args = parser.parse_args()
