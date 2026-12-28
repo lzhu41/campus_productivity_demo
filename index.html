@@ -2,6 +2,7 @@
 <html lang="zh-CN"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Campus Productivity Solution Demo</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2048%2048%22%3E%3Crect%20width%3D%2248%22%20height%3D%2248%22%20rx%3D%2211%22%20fill%3D%22%23103449%22/%3E%3Cpath%20d%3D%22M24%2027.5C19.5%2024.5%2014.5%2024%209%2025v12c5.5-1%2010.5-.5%2015%202.500%204.500-3%209.500-3.500%2015-2.500V25c-5.5-1-10.5-.5-15%202.500z%22%20fill%3D%22%23fff%22/%3E%3Cpath%20d%3D%22M24%2028v11%22%20stroke%3D%22%23103449%22%20stroke-width%3D%221.800%22/%3E%3Cpath%20d%3D%22M14%2015.500L24%209.500l10%206M24%209.500V20%22%20fill%3D%22none%22%20stroke%3D%22%2358f4c1%22%20stroke-width%3D%222.200%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22/%3E%3Cg%20fill%3D%22%2358f4c1%22%3E%3Ccircle%20cx%3D%2214%22%20cy%3D%2216%22%20r%3D%223.400%22/%3E%3Ccircle%20cx%3D%2224%22%20cy%3D%229.500%22%20r%3D%223.800%22/%3E%3Ccircle%20cx%3D%2234%22%20cy%3D%2216%22%20r%3D%223.400%22/%3E%3Ccircle%20cx%3D%2224%22%20cy%3D%2220.500%22%20r%3D%222.800%22/%3E%3C/g%3E%3C/svg%3E">
 <style>
 *{box-sizing:border-box}body{background:#f1f5f8;color:#17334a;font:14px/1.65 system-ui,sans-serif;margin:0}
 main{max-width:1600px;margin:auto;display:grid;grid-template-columns:minmax(0,1fr) 365px;gap:18px;padding:18px}
@@ -32,7 +33,7 @@ button:hover:enabled,.flow .done{background:var(--tint);color:var(--accent)}
 #q{flex:1;min-width:min(300px,100%)}
 .flow .running,#error:not(:empty),.flow .failed{background:var(--warn);color:var(--alert);border-color:var(--alert)}
 #inventory{columns:2;overflow-wrap:anywhere}#inventory div{break-inside:avoid;margin-bottom:5px}
-#live{font-weight:550;color:var(--accent)}#error:not(:empty){padding:9px}h1{font-size:21px}
+#live{font-weight:550;color:var(--accent)}#error:not(:empty){padding:9px}h1{font-size:21px}h1 .logo{width:1.700em;height:1.700em;margin-right:10px;vertical-align:-.55em}
 td:last-child,td:nth-last-child(2){text-align:right}td,th{border-color:var(--line)}
 @media(min-width:1900px){main>div{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-content:start}header,#overview{grid-column:1/-1}#config{grid-row:span 3}section{margin:0}#q{max-width:1100px}#cores{grid-template-columns:1fr 1fr}}
 @media(max-width:1150px){.task{grid-template-columns:1fr 1fr}.task small{grid-column:1/-1}.task button{grid-area:1/2;justify-self:end}#inventory{columns:1}}
@@ -305,7 +306,7 @@ main section[id]>.foldHead{min-height:49px}
 .loadRow canvas{display:block;width:100%;background:none;cursor:crosshair;touch-action:none}
 </style>
 <nav id="platforms" aria-label="平台 / Platform" hidden></nav>
-<header id="pageHead"><h1>Campus Productivity Solution Demo　<small>{{label}}</small></h1>
+<header id="pageHead"><h1><svg class="logo" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" rx="11" fill="#103449"/><path d="M24 27.5C19.5 24.5 14.5 24 9 25v12c5.5-1 10.5-.5 15 2.500 4.500-3 9.500-3.500 15-2.500V25c-5.5-1-10.5-.5-15 2.500z" fill="#fff"/><path d="M24 28v11" stroke="#103449" stroke-width="1.800"/><path d="M14 15.500L24 9.500l10 6M24 9.500V20" fill="none" stroke="#58f4c1" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round"/><g fill="#58f4c1"><circle cx="14" cy="16" r="3.400"/><circle cx="24" cy="9.500" r="3.800"/><circle cx="34" cy="16" r="3.400"/><circle cx="24" cy="20.500" r="2.800"/></g></svg>Campus Productivity Solution Demo　<small>{{label}}</small></h1>
 <nav id="reportLinks" hidden><a href="/report" target="_blank" rel="noopener">历史实测报告</a>　<a href="/download" download>下载报告 HTML</a></nav>
 <dl id="machine" aria-label="平台资源 / Platform resources" hidden></dl></header>
 <div id="overview" aria-label="任务状态 / Task status">
