@@ -13,7 +13,8 @@ NEED = dict(doc=1.0, query_embedding=1.0, rerank=1.5, asr=2.0, det=1.0, rec=.3,
             siglip=1.0, siglip_int8=1.0, whisper=2.0, vl_embedding=2.2, vl_rerank=2.2,
             vllm_embedding=1.7, vllm_rerank=1.7, vllm_vl_embedding=8.0, vllm_vl_rerank=8.0,
             std_doc_ori=.3, std_unwarp=1.5, std_det=1.5, std_line_ori=.3, std_rec=1.0, ocr_std=3.0, ocr_own=1.5,
-            vllm_ocrvl=9.5, ocr_vl=0.0, ocr_vlov=4.0)
+            vllm_ocrvl=9.5, ocr_vl=0.0, ocr_vlov=4.0,
+            ocrvl_ov=4.0)
 # A vLLM share is of the memory the driver offers, about 1.7 GB less than the total read here.
 RESERVE = .5  # Left free so that running models can still allocate work buffers.
 

@@ -27,7 +27,7 @@ ROLES = {
     **{role: ("asr", "zh_10s.wav") for role in ("asr", "whisper")},
     "det": ("det", "notice_page.png"),
     **{role: ("det", "notice_page.png") for role in ("std_doc_ori", "std_unwarp", "std_det", "ocr_std", "ocr_own", "ocr_vl", "ocr_vlov",
-                                   "vllm_ocrvl")},
+                                   "vllm_ocrvl", "ocrvl_ov")},
     **{role: ("rec", "line_zh.png") for role in ("std_line_ori", "std_rec")},
     "rec": ("rec", "line_zh.png"),
     **{role: ("match", "shapes.json") for role in ("siglip", "siglip_int8")},

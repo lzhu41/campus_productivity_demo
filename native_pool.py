@@ -21,10 +21,13 @@ class Client:
     client: object
     url: str
     auth: str = field(repr=False)
+    extra: dict = field(default_factory=dict)  # fields added to a pipeline request
 
     async def infer(self, *args):
         import httpx
         from services import active_stage
+        if self.extra:
+            args = [dict(args[0], **self.extra)]
         try:
             response = await asyncio.wait_for(self.client.post(
                 self.url, headers={"Authorization": self.auth}, json=args,
@@ -45,12 +48,12 @@ class Pipeline:
     """A whole-pipeline service for the build, which calls it from its file threads."""
 
     def __init__(self, client):
-        self.url, self.auth = client.url, client.auth
+        self.url, self.auth, self.extra = client.url, client.auth, client.extra
 
     def ask(self, request):
         import httpx
         try:
-            response = httpx.post(self.url, headers={"Authorization": self.auth}, json=[request],
+            response = httpx.post(self.url, headers={"Authorization": self.auth}, json=[dict(request, **self.extra)],
                                   timeout=120, trust_env=False)
             response.raise_for_status()
             return response.json()
@@ -78,6 +81,7 @@ class Child:
         self.auth = "Bearer " + secrets.token_urlsafe(32)
         self.control = self.proc = self.port = None
         self.url = ""
+        self.upstream = None  # a recogniser's own address; never part of a snapshot
         self.load_ms = self.start_ms = self.error = None
         self.status = "loading"
 
@@ -93,7 +97,8 @@ class Child:
         self.control.settimeout(300)
         self.control.sendall(json.dumps([str(folder), target, kind, self.auth, self.instance,
                                          self.settings]).encode())
-        self.port, path, self.load_ms = json.loads(self.control.recv(4096))
+        self.port, path, self.load_ms, *upstream = json.loads(self.control.recv(4096))
+        self.upstream = upstream[0] if upstream else None
         self.url = f"http://127.0.0.1:{self.port}{path}"
         if not self.healthy() or not self.matches_affinity():
             raise RuntimeError
@@ -164,6 +169,11 @@ class Pool:
                         cpus=child.cpus.copy() if online else [],
                         verified=bool(online and child.cpus),
                         error=child.error if child else None)
+
+    def upstream(self, id):
+        with self._lock:
+            child = self._children.get(id)
+            return child.upstream if self._online(child) else None
 
     def check(self, id):
         with self._lock:

@@ -29,6 +29,7 @@ from contextlib import contextmanager, nullcontext
 from datetime import date
 from pathlib import Path
 
+import std_ocr
 import vllm_pooling
 from campus import Trace, matrix, split_text
 from ingest import InputError, poppler
@@ -63,10 +64,74 @@ IMPLS = ("official", "own", "vl", "vlov")
 # the service that is a whole pipeline of each
 WHOLE = dict(official="ocr_std", own="ocr_own", vl="ocr_vl", vlov="ocr_vlov")
 DEPLOYS = ("whole", "split")  # the OCR pipeline as one service, or each model as its own
+OCR_DEVICES = ("CPU", "UHD770", "B70", "NPU")
+# the steps of an OCR deployment and what a message calls them
+STEP_NAMES = dict(whole="整条 OCR", std_doc_ori="文档方向分类", std_unwarp="扭曲矫正", std_det="文字检测",
+                  std_line_ori="行方向分类", std_rec="文字识别", layout="版面分析", vlrec="识别模型",
+                  det="检测", rec="识别")
 CHUNK_MODES = ("paragraph", "merge")
 CHUNK_SIZE, CHUNK_OVERLAP = 400, 40  # characters
 # bge-large-zh takes 512 tokens and a Chinese character is about one
 SIZES = range(100, 501)
+
+
+def ocr_steps(impl, deploy):
+    """The services of a deployment. This demo's own split has none of its own: the route names
+    its detector and recogniser."""
+    if deploy == "whole":
+        return ("whole",)
+    if impl == "vlov":
+        raise InputError("该实现只有整条部署 / This implementation is deployed whole only")
+    return dict(official=tuple(std_ocr.MODELS), own=(), vl=("layout", "vlrec"))[impl]
+
+
+def ocr_setup(config):
+    """The OCR deployment of a build or a saved configuration: dict(impl, deploy, steps), steps
+    mapping each step to dict(device[, card]). Configurations from before the steps had their own
+    devices name one, std, for all of them."""
+    ocr = config.get("ocr")
+    if ocr is None:
+        impl, deploy, std = config.get("impl", "official"), config.get("deploy", "split"), config.get("std", "CPU")
+    elif isinstance(ocr, dict) and set(ocr) == {"impl", "deploy", "steps"}:
+        impl, deploy, steps = ocr["impl"], ocr["deploy"], ocr["steps"]
+    else:
+        raise InputError("无效 OCR 配置 / Invalid OCR setup")
+    if impl not in IMPLS:
+        raise InputError("无效 OCR 实现 / Unknown OCR implementation")
+    if deploy not in DEPLOYS:
+        raise InputError("无效 OCR 部署方式 / Unknown OCR deployment")
+    if ocr is None:
+        # the official VL pipeline was called whole even where its recogniser was a service of its own
+        if impl == "vl":
+            deploy = "whole" if std == "UHD770" else "split"
+        elif impl == "vlov":
+            deploy = "whole"
+        steps = {step: dict(device="CPU" if step == "layout" else std) for step in ocr_steps(impl, deploy)}
+    if not (isinstance(steps, dict) and set(steps) == set(ocr_steps(impl, deploy))
+            and all(isinstance(row, dict) and {"device"} <= set(row) <= {"device", "card"}
+                    and row["device"] in OCR_DEVICES
+                    and (type(row.get("card", 0)) is int and 0 <= row.get("card", 0) < 16)
+                    for row in steps.values())):
+        raise InputError("无效 OCR 步骤设置 / Invalid OCR steps")
+    if impl == "vl":
+        if deploy == "whole" and steps["whole"]["device"] != "UHD770":
+            raise InputError("PaddleOCR-VL 官方流程只有核显支持整条部署 / Whole only on the integrated GPU")
+        if deploy == "split" and (steps["layout"]["device"] != "CPU" or steps["vlrec"]["device"] not in ("B70", "UHD770")):
+            raise InputError("版面分析固定在 CPU，识别模型用 B70 或核显 / Layout on CPU, recogniser on a GPU")
+    return dict(impl=impl, deploy=deploy, steps=steps)
+
+
+def ocr_services(setup):
+    """{step: (role, service id)} of a setup."""
+    found = {}
+    for step, row in setup["steps"].items():
+        device = row["device"]
+        if step == "vlrec" and device == "B70":
+            found[step] = ("vllm_ocrvl", "B70/vLLM/ocrvl")
+            continue
+        role = dict(whole=WHOLE[setup["impl"]], layout="ocr_vl", vlrec="ocrvl_ov").get(step, step)
+        found[step] = (role, f"{role}:{device}")
+    return found
 
 
 def valid_cut(size, overlap):
@@ -1025,7 +1090,7 @@ def save_preset(path, name, config, rename=None):
     if config is not None:
         route = config.get("route") if isinstance(config, dict) else None
         workers = config.get("workers") if isinstance(config, dict) else None
-        if (not isinstance(route, dict) or set(config)-{"pdf", "chunking", "size", "overlap", "impl", "std", "deploy"} != {"route", "image", "workers", "pipeline"}
+        if (not isinstance(route, dict) or set(config)-{"pdf", "chunking", "size", "overlap", "impl", "std", "deploy", "ocr"} != {"route", "image", "workers", "pipeline"}
                 or config.get("pdf", "text") not in PDF_MODES
                 or config.get("impl", "own") not in IMPLS
                 or config.get("std", "CPU") not in ("CPU", "UHD770", "B70")
@@ -1036,6 +1101,8 @@ def save_preset(path, name, config, rename=None):
                 or not all(isinstance(v, str) and len(v) <= 100 for v in [*route, *route.values(), config["image"]])
                 or workers is not None and not valid_workers(workers)):
             raise InputError("配置无效 / Invalid configuration")
+        if "ocr" in config:
+            ocr_setup(config)
     rows = presets(path)
     if rename is not None:
         row = next((row for row in rows if row["name"] == name), None)

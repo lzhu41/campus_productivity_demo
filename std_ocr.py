@@ -150,7 +150,7 @@ class Worker:
             self.process = subprocess.Popen([str(python), str(Path(script).resolve()), *map(str, local)], env=env, text=True,
                                             encoding="utf-8", stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                             stderr=log)
-        self.reply()
+        self.ready = self.reply()
 
     def reply(self):
         line = self.process.stdout.readline()

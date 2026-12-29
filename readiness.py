@@ -1,7 +1,7 @@
 """Read-only P1 service observations and session preparation contracts."""
 import asyncio
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
@@ -281,6 +281,8 @@ class Services:
         for key, ident in route.items():
             if ident in ids and ident in self.catalog.native:
                 self.pool.bind(api, "query" if key == "query_embedding" else key, ident)
+                if ident == "ocr_vl:CPU":  # every page it reads names its recogniser
+                    api.native[key] = replace(api.native[key], extra=self.recogniser(route))
             elif ident in ids and ident in self.catalog.ovms:
                 self.bind_ovms(api, key, ident)
             elif ident in ids and key in vllm_pooling.KINDS:
@@ -291,6 +293,15 @@ class Services:
                 api.config = dict(api.config, query=dict(api.config.get("query", {}), prefix=""))
             elif ident in ids and key == vllm_pooling.VL_RERANK and key in api.native:
                 api.native["rerank"] = api.native[key]
+
+    def recogniser(self, route):
+        """Where the VL layout process sends its recognition: the service this call names, else
+        whichever is there."""
+        vllm = "B70/vLLM/ocrvl"
+        url = self.pool.upstream("ocrvl_ov:UHD770")
+        if vllm in self.items and (route.get("vllm_ocrvl") or not url):
+            return dict(rec_url=self.items[vllm].url, concurrency=16)
+        return dict(rec_url=url, concurrency=1)
 
     def bind_ovms(self, api, key, ident):
         name, device = self.catalog.ovms[ident]

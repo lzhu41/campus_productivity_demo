@@ -61,10 +61,7 @@ class Client:
             data = await self.post(dict(model=model, query=side(args[0]), documents=[side(d) for d in args[1]]))
             return [(row["index"], row["relevance_score"]) for row in data["results"]]
         if self.kind == "vllm_ocrvl":  # one picture of text in, the text out
-            content = [dict(type="image_url", image_url=dict(url="data:image/png;base64,"+args[0])),
-                       dict(type="text", text="OCR:")]
-            body = dict(model=model, messages=[dict(role="user", content=content)], max_tokens=1024, temperature=0)
-            data = (await self.client.post(url(self.kind)+"/chat/completions", json=body,
+            data = (await self.client.post(url(self.kind)+"/chat/completions", json=ocr_body(args[0]),
                                            timeout=120)).raise_for_status().json()
             return data["choices"][0]["message"]["content"]
         body = (dict(model=model, input=args[0]) if self.kind == "vllm_embedding"
@@ -73,6 +70,14 @@ class Client:
         if self.kind == "vllm_embedding":
             return [row["embedding"] for row in data["data"]]
         return [(row["index"], row["relevance_score"]) for row in data["results"]]
+
+
+def ocr_body(png):
+    """The chat request that has PaddleOCR-VL read one picture (base64 PNG)."""
+    content = [dict(type="image_url", image_url=dict(url="data:image/png;base64,"+png)),
+               dict(type="text", text="OCR:")]
+    return dict(model=MODELS["vllm_ocrvl"][0], messages=[dict(role="user", content=content)],
+                max_tokens=1024, temperature=0)
 
 
 def parts(item):
