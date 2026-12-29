@@ -231,6 +231,7 @@ class Services:
         elif ident in self.managed:
             info = self.broker_state.get(self.managed[ident], {})
             managed = info.get("enabled", False)
+            result["exited"] = bool(info.get("exited"))
             if ident in self.catalog.extra or ident in self.catalog.ovms or ident == bline.IDENT or igpu_llm.role_of(ident):
                 choice = ident
             reason = info.get("reason") or ("" if info else "代理不可用，无法启停 / Broker unavailable")

@@ -84,6 +84,12 @@ class EmbeddingTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(services.managed["B70/vLLM"], "B70/llm")
             self.assertEqual(services.device("B70/OVMS/rerank"), "CARD")
             self.assertEqual(services.device("B70/vLLM"), "B70")
+            # an exited container: the broker's word reaches the page, which then offers a start
+            services.broker_state["B70/rerank"] = dict(state="fault", exited=True, enabled=True,
+                                                       reason="容器已退出", settings={"card": 0})
+            shown = services.public("B70/OVMS/rerank", ("fault", None))
+            self.assertEqual((shown["state"], shown["managed"], shown["exited"]), ("fault", True, True))
+            self.assertFalse(services.public("B70/vLLM", ("stopped", None))["exited"])
 
 
 class DeploymentTests(unittest.TestCase):

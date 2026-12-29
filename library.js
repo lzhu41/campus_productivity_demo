@@ -104,12 +104,12 @@ function ocrView(){
  moveOldCard();
  $('#libOcrSummary').textContent=`OCR：${deployName(deploy())} · ${implName(impl())} · `
   +(own?steps.map(([name,s])=>`${name} ${s?deviceName(s.device):'无'}`).join('、'):deviceName($('#libStd').value)||'无此服务');
- $('#ocrStartAll').disabled=!fresh||working||!!startingCombo||!ocrNeeded.some(s=>s.state==='stopped'&&s.managed);
+ $('#ocrStartAll').disabled=!fresh||working||!!startingCombo||!ocrNeeded.some(s=>startable(s)&&s.managed);
  $('#ocrStartAll').textContent=startingCombo||'全部启动';
  $('#ocrStopAll').disabled=!fresh||working||!!startingCombo||!ocrNeeded.some(s=>s.state!=='stopped'&&s.managed);
  const root=$('#ocrRows');
  if(root.contains(document.activeElement)&&document.activeElement.tagName==='SELECT')return;
- const signature=JSON.stringify([fresh,working,endpointId,steps.map(([name,s,pool])=>[name,s?.id,s?.state,s?.busy,s&&actionBlock(s),s&&failures.get(s.id),pool?.length,s?.card,s?.cards,s&&cardOf(s)])]);
+ const signature=JSON.stringify([fresh,working,endpointId,steps.map(([name,s,pool])=>[name,s?.id,s?.state,s?.exited,s?.busy,s&&actionBlock(s),s&&failures.get(s.id),pool?.length,s?.card,s?.cards,s&&cardOf(s)])]);
  if(signature===ocrShown)return;
  ocrShown=signature;
  const head=el('div','','ocrRow head');
@@ -136,7 +136,7 @@ function ocrView(){
   act.onclick=()=>{endpointId=s.id;serviceView();serviceAction(actionOf(s),ocrCard(s))};
   const state=el('span',serviceStates[s.state]+(s.card!=null?` · 卡 ${s.card}`:''),'ocrState');state.dataset.state=s.state;
   row.append(state,act);
-  if(s.state==='stopped'&&failures.get(s.id))row.append(el('small',failures.get(s.id)));
+  if(startable(s)&&failures.get(s.id))row.append(el('small',failures.get(s.id)));
   // the test panel below follows the row clicked
   row.onclick=e=>{if(!e.target.closest('button,select')){endpointId=s.id;serviceView()}};
   return row;
@@ -161,7 +161,7 @@ function moveOldCard(){
 }
 const ocrCard=s=>s.cards>1?{card:cardOf(s)}:null;
 function cardSelect(name,s){
- const select=el('select',''),running=s.state!=='stopped';
+ const select=el('select',''),running=!startable(s);
  select.setAttribute('aria-label',`${name} 卡`);select.dataset.card=s.id;
  select.replaceChildren(...Array.from({length:s.cards},(_,i)=>new Option(`卡 ${i}`,i)));
  select.value=running&&s.card!=null?s.card:cardOf(s);
@@ -603,7 +603,7 @@ $('#libImpl').value=implNames[localStorage.ocrImpl]?localStorage.ocrImpl:'offici
 $('#libDeploy').value=localStorage.ocrDeploy==='split'?'split':'whole';
 $('#libDeploy').onchange=()=>{localStorage.ocrDeploy=deploy();modelView();chipView()};
 $('#libImpl').onchange=()=>{localStorage.ocrImpl=impl();modelView();chipView()};
-$('#ocrStartAll').onclick=async()=>{await startAll(ocrNeeded.filter(s=>s.state==='stopped'&&s.managed),ocrCard);ocrView()};
+$('#ocrStartAll').onclick=async()=>{await startAll(ocrNeeded.filter(s=>startable(s)&&s.managed),ocrCard);ocrView()};
 $('#ocrStopAll').onclick=()=>stopAll();
 // The model chips of 03 (build and search) follow every service refresh, like the OCR rows of 01.
 afterServices=modelView;

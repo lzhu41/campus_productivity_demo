@@ -378,6 +378,10 @@ def launch_settings(unit, info):
     return validate_settings("CPU", json.loads(saved)) if saved else {"mode": "auto"}
 
 
+# Docker states of a container with no process left: a start may replace it.
+EXITED = ("exited", "dead", "created")
+
+
 def verify(info, cpus):
     state = info["State"]
     require(state["Status"] == "running" and state["Pid"] > 0, "Container not running")
@@ -448,31 +452,43 @@ class Broker:
     def folder(self, unit):
         return base_dir(self.root, unit)
 
-    def bline_matches(self, unit, info):
+    def bline_matches(self, unit, info, check_devices=True):
         host = info["HostConfig"]
         mounts = {m["Destination"]: (m["Source"], m["RW"]) for m in info["Mounts"]}
-        cards = [str(node) for node, _ in nodes(unit, {})]
         return (info["Image"] == bline.IMAGE_ID and info["Config"]["Cmd"] == bline.COMMAND
                 and host["PortBindings"] == {"8000/tcp": [{"HostIp": "127.0.0.1", "HostPort": str(unit.port)}]}
                 and mounts == {bline.MOUNT: (str(self.folder(unit)), False),
                                bline.KEY_MOUNT: (str(bline.key_file(self.root)), False)}
-                and [d["PathOnHost"] for d in host.get("Devices") or []] == cards)
+                and (not check_devices or [d["PathOnHost"] for d in host.get("Devices") or []]
+                     == [str(node) for node, _ in nodes(unit, {})]))
 
-    def matches(self, unit, info):
+    def matches(self, unit, info, check_devices=True):
         try:
             if is_bline(unit):
-                return self.bline_matches(unit, info)
+                return self.bline_matches(unit, info, check_devices)
             host = info["HostConfig"]
             mounts = [m for m in info["Mounts"] if m["Destination"] == "/model"]
-            devices = [d["PathOnHost"] for d in host.get("Devices") or []]
-            expected = [str(node) for node, _ in nodes(unit, launch_settings(unit, info))]
             return (info["Image"] == (VLLM_ID if is_vllm(unit) or is_pooling(unit) else image_of(unit)[1])
                     and info["Config"]["Cmd"] == command(unit, launch_settings(unit, info))
                     and host["PortBindings"] == {"8000/tcp": [{"HostIp": "127.0.0.1",
                                                               "HostPort": str(unit.port)}]}
                     and len(mounts) == 1 and mounts[0]["Source"] == str(self.folder(unit))
-                    and mounts[0]["RW"] is False and devices == expected)
+                    and mounts[0]["RW"] is False
+                    and (not check_devices or [d["PathOnHost"] for d in host.get("Devices") or []]
+                         == [str(node) for node, _ in nodes(unit, launch_settings(unit, info))]))
         except (Refused, *LOCAL_ERRORS):
+            return False
+
+    def stale(self, unit, info):
+        """An exited GPU container of this project that differs only in its device nodes, which a
+        reboot may number differently. It is not running, so a start can safely rebuild it."""
+        try:
+            return (info["State"]["Status"] in EXITED and unit.device != "CPU"
+                    and LABEL in (info["Config"].get("Labels") or {})
+                    and all(re.fullmatch(r"/dev/dri/renderD[0-9]+", d["PathOnHost"])
+                            for d in info["HostConfig"].get("Devices") or [])
+                    and self.matches(unit, info, check_devices=False))
+        except LOCAL_ERRORS:
             return False
 
     def one_large_model(self, unit):
@@ -538,7 +554,8 @@ class Broker:
 
     def current(self, unit):
         info = inspect(unit.name)
-        require(info is None or self.matches(unit, info), "Container differs from project definition")
+        require(info is None or self.matches(unit, info) or self.stale(unit, info),
+                "Container differs from project definition")
         return info
 
     def remove(self, unit):
@@ -594,8 +611,8 @@ class Broker:
 
     def status(self, unit, snapshot=None):
         """`snapshot` is (time taken, {name: info}) shared by a listing; see list_units."""
-        item = dict(state="loading", enabled=False, foreign=False, reason="", settings=None, cpus=[],
-                    verified=False, instance=None, start_ms=None, memory=None)
+        item = dict(state="loading", enabled=False, foreign=False, exited=False, reason="", settings=None,
+                    cpus=[], verified=False, instance=None, start_ms=None, memory=None)
         lock = self.locks[unit]
         if not lock.acquire(False):
             return item
@@ -619,11 +636,20 @@ class Broker:
                 item["enabled"] = True
                 return item
             if not self.matches(unit, info):
+                if self.stale(unit, info):
+                    try:
+                        settings = launch_settings(unit, info)
+                    except OPERATION_ERRORS:
+                        settings = defaults(kind(unit))
+                    item.update(state="fault", enabled=True, exited=True, settings=settings,
+                                reason="设备编号已变化，启动时按当前设备重建 / Device renumbered")
+                    return item
                 item.update(state="fault", foreign=True,
                             reason="同名容器与本项目配置不一致，不接管 / Unrecognized container")
                 return item
             item.update(state="fault", enabled=True, settings=launch_settings(unit, info))
             if info["State"]["Status"] != "running":
+                item["exited"] = info["State"]["Status"] in EXITED
                 item["reason"] = f"容器已退出 / Exited ({info['State'].get('ExitCode')})"
                 return item
             cpus = cpulist(info["HostConfig"]["CpusetCpus"]) if info["HostConfig"]["CpusetCpus"] else []

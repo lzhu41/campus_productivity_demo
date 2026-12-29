@@ -468,6 +468,50 @@ class OcrUi(unittest.TestCase):
                              [("B70/vLLM/ocrvl", {"card": 1}), ("ocr_vl:B70", None)])
             browser.close()
 
+    def test_an_exited_container_can_be_started(self):
+        def gone(ident, roles, device, **extra):
+            return service(ident, roles, device, "fault", exited=True, reason="容器已退出 / Exited (255)", **extra)
+
+        services = [gone("CPU/rr", ["rerank"], "CPU"), gone("std_det:B70", ["std_det"], "B70", cards=2, card=0),
+                    service("CPU/broken", ["asr"], "CPU", "fault")]
+        with sync_playwright() as pw:
+            browser, page, _ = self.open(pw, session_for(services, ["rerank", "asr"]), services, library=True)
+            self.library(page)
+            page.add_init_script("localStorage.ocrDeploy='split'")
+            started = []
+
+            def action(r):
+                data = r.request.post_data_json
+                started.append((data["id"], data["action"]))
+                r.fulfill(status=400, json=dict(error="启动失败示例"))
+
+            page.route("**/service", action)
+            page.goto("http://fixture/")
+            row = page.locator("#serviceList .svcRow", has=page.locator('[data-endpoint="CPU/rr"]'))
+            ocr = page.locator("#ocrRows .ocrRow[data-state=fault]")
+            ocr.wait_for(state="attached")
+            self.assertEqual(row.locator(".svcAct").inner_text(), "启动")
+            self.assertEqual(ocr.locator("button").inner_text(), "启动")
+            self.assertEqual(page.locator("#serviceList .svcRow", has=page.locator('[data-endpoint="CPU/broken"]'))
+                             .locator(".svcAct").inner_text(), "停止")
+            # its card can be chosen again, since nothing is running on one
+            self.assertTrue(ocr.locator("select[data-card]").is_enabled())
+            row.locator(".svcAct").click()
+            page.wait_for_function("!working")
+            self.assertEqual(started, [("CPU/rr", "start")])
+            started.clear()
+            page.click("#boards button.primary")
+            page.wait_for_function("!startingCombo && !working")
+            self.assertEqual(sorted(started), [("CPU/rr", "start"), ("std_det:B70", "start")])
+            self.assertIn("启动失败示例", row.inner_text())
+            self.assertIn("启动失败示例", ocr.inner_text())
+            started.clear()
+            page.click("#ocrStartAll")
+            page.wait_for_function("!startingCombo && !working")
+            self.assertEqual(started, [("std_det:B70", "start")])
+            self.assertIn("启动失败示例", ocr.inner_text())
+            browser.close()
+
     def test_editor_and_nested_spans(self):
         profiles = profile("demo", {})
         options = {}

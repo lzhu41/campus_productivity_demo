@@ -4,6 +4,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 import struct
+import threading
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -167,6 +168,116 @@ class BrokerTests(unittest.TestCase):
             self.assertIn("--cap-add=SYS_PTRACE", args)
             self.assertFalse(self.call("apply", "B70/llm",
                                        settings=dict(settings, data_parallel_size=2))["ok"])
+
+    def exited(self, key, devices=None, label=True, status="exited", settings=None):
+        """A broker container of `key` as a reboot leaves it, on other device nodes if given."""
+        unit = self.broker.units[key]
+        self.add(unit, settings, status)
+        info = self.containers[unit.name]
+        if label:
+            info["Config"]["Labels"] = {cb.LABEL: json.dumps(settings or defaults(cb.kind(unit)))}
+        if devices is not None:
+            info["HostConfig"]["Devices"] = [dict(PathOnHost=path) for path in devices]
+        return unit, info
+
+    def seen(self, unit):
+        return self.broker.status(unit)
+
+    def assert_foreign(self, unit):
+        item = self.seen(unit)
+        self.assertEqual((item["foreign"], item["exited"], item["enabled"]), (True, False, False))
+        key = f"{unit.device}/{unit.role}"
+        for action in ("start", "stop"):
+            self.assertFalse(self.call(action, key)["ok"])
+        self.assertIn(unit.name, self.containers)
+        self.assertFalse(self.created)
+
+    def test_exited_container_is_started_anew(self):
+        unit, info = self.exited("CPU/doc")
+        old = info["Id"]
+        item = self.seen(unit)
+        self.assertEqual((item["state"], item["exited"], item["enabled"], item["foreign"]),
+                         ("fault", True, True, False))
+        self.assertIn("容器已退出", item["reason"])
+        self.assertTrue(self.call()["ok"])
+        self.assertIn(("rm", "-f", old), self.calls)
+        self.assertEqual(self.containers[unit.name]["State"]["Status"], "running")
+        self.assertFalse(self.seen(unit)["exited"])
+
+    def check_renumbered(self, key, **request):
+        for action in ("start", "stop"):
+            with self.subTest(key=key, action=action):
+                self.containers.clear()
+                self.created.clear()
+                unit, _ = self.exited(key, ["/dev/dri/renderD131"])
+                item = self.seen(unit)
+                self.assertEqual((item["state"], item["exited"], item["enabled"], item["foreign"]),
+                                 ("fault", True, True, False))
+                self.assertTrue(item["settings"])
+                self.assertIn("设备编号已变化", item["reason"])
+                reply = self.call(action, key, **request)
+                self.assertTrue(reply["ok"], reply)
+                if action == "stop":
+                    self.assertNotIn(unit.name, self.containers)
+                else:
+                    args, = self.created
+                    self.assertEqual([args[i+1] for i, a in enumerate(args) if a == "--device"],
+                                     [str(Path("/dev/dri/renderD129"))])
+
+    def test_renumbered_devices_are_rebuilt_or_removed(self):
+        self.broker.allow_b70 = True
+        for key in ("B70/llm", "B70/doc"):
+            self.check_renumbered(key)
+
+    def test_renumbered_bline_keeps_its_mount_checks(self):
+        self.broker.allow_b70 = True
+        unit = cb.Unit("B70", cb.bline.ROLE, cb.bline.PORT, cb.bline.FOLDER, cb.bline.MODEL, "case1-bline-39128")
+        self.broker.units[cb.bline.BROKER] = unit
+        self.broker.locks[unit] = threading.Lock()
+        key = patch("container_broker.bline.ensure_key", return_value=cb.bline.key_file(self.broker.root))
+        key.start()
+        self.addCleanup(key.stop)
+        plain = self.add
+
+        def add(target, settings=None, status="running", cid=None):
+            plain(target, settings, status, cid)
+            if target == unit:
+                info = self.containers[unit.name]
+                info["Image"] = cb.bline.IMAGE_ID
+                info["Mounts"] = [
+                    dict(Destination=cb.bline.MOUNT, Source=str(self.broker.folder(unit)), RW=False),
+                    dict(Destination=cb.bline.KEY_MOUNT, Source=str(cb.bline.key_file(self.broker.root)),
+                         RW=False)]
+
+        self.add = add
+        self.check_renumbered(cb.bline.BROKER, settings=defaults("BLINE"))
+        self.containers.clear()
+        self.created.clear()
+        _, info = self.exited(cb.bline.BROKER, ["/dev/dri/renderD131"])
+        info["Mounts"][1]["Source"] = "/elsewhere"
+        item = self.seen(unit)
+        self.assertEqual((item["foreign"], item["exited"]), (True, False))
+        self.assertFalse(self.call("stop", cb.bline.BROKER, settings=defaults("BLINE"))["ok"])
+
+    def test_other_containers_stay_foreign(self):
+        self.broker.allow_b70 = True
+        renumbered = ["/dev/dri/renderD131"]
+        cases = [dict(key="B70/doc", devices=renumbered, label=False),
+                 *(dict(key="B70/doc", devices=renumbered, status=status)
+                   for status in ("running", "paused", "restarting")),
+                 dict(key="B70/doc", devices=["/dev/sda"]),
+                 # a CPU container maps no device
+                 dict(key="CPU/doc", devices=["/dev/dri/renderD128"])]
+        for case in cases:
+            with self.subTest(**case):
+                self.containers.clear()
+                self.assert_foreign(self.exited(**case)[0])
+        for field, value in (("Image", "other"), ("Cmd", ["other"])):
+            with self.subTest(field=field):
+                self.containers.clear()
+                unit, info = self.exited("B70/doc", renumbered)
+                (info if field == "Image" else info["Config"])[field] = value
+                self.assert_foreign(unit)
 
     def test_listing_asks_docker_a_fixed_number_of_times(self):
         for unit in self.broker.units.values():

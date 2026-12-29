@@ -285,7 +285,9 @@ function indexes(items,preferred){
 const serviceStates={online:'在线',stopped:'未启动',fault:'故障',loading:'加载中'};
 const selectedService=()=>services.find(s=>s.id===endpointId);
 const groupName=s=>s.roles.includes('doc')?'向量编码 Embedding':labels[s.roles[0]==='plan'?'answer':s.roles[0]].replace('↳ ','');
-const actionOf=s=>s.state==='stopped'?'start':'stop';
+// An exited container is shown as a fault, and a start replaces it.
+const startable=s=>s.state==='stopped'||!!s.exited;
+const actionOf=s=>startable(s)?'start':'stop';
 function actionBlock(s){
  if(!fresh)return '状态过期，请刷新 / Refresh';
  if(!s.managed)return s.reason||'此服务不可启停 / Not managed';
@@ -517,7 +519,7 @@ function saveCombo(){
 async function startCombo(){
  const listed=members();
  // The large model goes last: while it loads, the card takes no other model.
- await startAll(services.filter(s=>listed.has(s.id)&&s.state==='stopped')
+ await startAll(services.filter(s=>listed.has(s.id)&&startable(s))
   .sort((a,b)=>a.roles.includes('plan')-b.roles.includes('plan')));
 }
 const ocrPlace=s=>typeof ocrCard==='function'&&ocrNeeded.some(x=>x.id===s.id)?ocrCard(s):null;
@@ -545,7 +547,7 @@ async function startAll(wanted,settingsOf=ocrPlace){
 function boardView(){
  const root=$('#boards'),combo=board.combos.find(c=>c.name===board.active),listed=members();
  const modified=!!combo&&(combo.ids.length!==board.list.length||combo.ids.some(id=>!board.list.includes(id)));
- const waiting=services.filter(s=>listed.has(s.id)&&s.state==='stopped').length;
+ const waiting=services.filter(s=>listed.has(s.id)&&startable(s)).length;
  const signature=JSON.stringify([board.combos.map(c=>c.name),board.active,modified,waiting,startingCombo,working,fresh]);
  if(root.dataset.state===signature)return;
  root.dataset.state=signature;
@@ -618,7 +620,7 @@ function fillRow(row,s){
  text(act,actionOf(s)==='start'?'启动':'停止');
  tools.children[0].hidden=!outside;
  tools.children[1].hidden=isRunning(s);
- const why=s.state==='stopped'?failures.get(s.id)||'':'';
+ const why=startable(s)?failures.get(s.id)||'':'';
  text(note,why);note.hidden=!why;
 }
 function deployedView(){
