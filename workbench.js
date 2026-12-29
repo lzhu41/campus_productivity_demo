@@ -112,7 +112,7 @@ function visibleProfile(){
   :info.options[key][id]?.profile||[...info.profile[key].slice(0,4),'未就绪 / Offline','N/A'];
  for(const key of Object.keys(vlStage)){
   const s=vlService(key);
-  if(s!==undefined)profile[key]=s?[s.model,s.precision,'N/A','N/A',s.framework,deviceName(s.device)]:[...profile[key].slice(0,4),'未就绪 / Offline','N/A'];
+  if(s!==undefined)profile[key]=s?[s.model,s.precision,'N/A','N/A',s.framework,deviceName(s.device)]:[noModel(vlStage[key].slice(5)),'—','—','N/A','未就绪 / Offline','N/A'];
  }
  profile.ttft=profile.answer;
  return profile;
@@ -272,7 +272,9 @@ function setupEditor(){
 function indexes(items,preferred){
  const s=$('#index'),previous=s.value;
  const profile=info.options.query_embedding?.[route().query_embedding]?.profile||info.profile.query_embedding;
- const matches=Object.entries(items).filter(([id])=>vlIndex(id)||JSON.stringify(info.index_models?.[id])===JSON.stringify(profile.slice(0,2)));
+ // with no query model on 01 there is nothing to compare against; the readiness check still blocks the run
+ const unpicked=!chainService('query_embedding');
+ const matches=Object.entries(items).filter(([id])=>unpicked||vlIndex(id)||JSON.stringify(info.index_models?.[id])===JSON.stringify(profile.slice(0,2)));
  s.replaceChildren(new Option(matches.length?'选择资料库 / Select library':'没有可用的资料库 / No match',''),...matches.map(([id,name])=>new Option(vlIndex(id)?`${name}（多模态）`:name,id)));
  s.value=matches.some(([id])=>id===preferred)?preferred:previous;
  if(s.selectedIndex<0)s.selectedIndex=0;
@@ -1086,6 +1088,7 @@ function imageCard(){
 function vlCard(){
  const s=buildState.vl,node=stageCard('doc','多模态向量','Text + picture embedding',
   [...s?[s.model,s.precision]:[],'文字和图片进同一个向量空间'],s,'#serviceList');
+  if(!s)node.querySelector('.stageMeta').replaceChildren(el('span',noModel('vl_embedding'),'issue'));
  node.querySelector('em').textContent=buildState.active.some(k=>k==='doc'||k==='image')?'运行 running':'建库时执行';
  node.querySelector('.nodeAction').textContent='✎ 选择';
  node.onclick=()=>openNode('vl_embedding');
