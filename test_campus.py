@@ -34,6 +34,11 @@ class CaseOne(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             campus.calendar(Path("missing"), {"tool": "write", "date": "2030-04-08"})
 
+    def test_no_calendar_needed(self):
+        self.assertEqual(campus.calendar(Path("missing"), {"tool": "none"}), [])
+        with self.assertRaises(ValueError):
+            campus.calendar(Path("missing"), {"tool": "none", "date": "2030-04-08"})
+
     def test_overlap(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

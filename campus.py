@@ -115,6 +115,8 @@ def load(store, api):
 
 
 def calendar(path, plan):
+    if isinstance(plan, dict) and plan == {"tool": "none"}:
+        return []
     if not isinstance(plan, dict) or set(plan) != {"tool", "date"} or plan["tool"] != "calendar":
         raise ValueError("仅支持一次只读日程查询")
     day = plan["date"]
