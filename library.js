@@ -120,7 +120,7 @@ function ocrView(){
   const row=el('div','','ocrRow');
   row.append(el('b',name));
   for(const field of ocrFields){
-   if(!pool){row.append(el('span',s?fieldText(field,s):'—'));continue}
+   if(!pool){row.append(el('span',s?field==='device'&&vlOnB70(s)?'CPU + B70':fieldText(field,s):'—'));continue}
    const select=el('select',''),values=[...new Map(pool.map(x=>[x[field],fieldText(field,x)]))];
    select.setAttribute('aria-label',`${name} ${field}`);select.dataset.field=`${role}-${field}`;
    select.replaceChildren(...values.map(([value,label])=>new Option(label,value)));
@@ -163,20 +163,22 @@ const ocrCard=s=>s.cards>1?{card:cardOf(s)}:null;
 // for starts made outside the OCR table: the test panel
 window.ocrPlacement=s=>choosesCard(s)&&isOcr(s)?ocrCard(s):null;
 // PaddleOCR-VL's official pipeline on the B70 uses the GPU only through its recogniser (layout runs
-// on the CPU), so the pipeline's row picks the recogniser's card.
+// on the CPU), so the pipeline's row only says which card that is.
+const vlOnB70=s=>s.device==='B70'&&s.roles.includes('ocr_vl');
+const shownCard=s=>!startable(s)&&s.card!=null?s.card:cardOf(s);
 function cardCell(name,s){
  if(s&&choosesCard(s))return cardSelect(name,s);
- const rec=s?.roles.includes('ocr_vl')&&s.device==='B70'&&stdService('vllm_ocrvl','B70');
+ const rec=s&&vlOnB70(s)&&stdService('vllm_ocrvl','B70');
  if(!rec||!choosesCard(rec))return el('span','—');
- const select=cardSelect(name,rec);
- select.title+='（识别模型的卡；版面模型在 CPU 上）';
- return select;
+ const cell=el('span',`随识别模型 · ${cardName(shownCard(rec))}`);
+ cell.title='版面模型在 CPU 上，GPU 只用识别模型那张卡；换卡请在识别模型行选择';
+ return cell;
 }
 function cardSelect(name,s){
  const select=el('select',''),running=!startable(s);
  select.setAttribute('aria-label',`${name} 卡`);select.dataset.card=s.id;
  select.replaceChildren(...Array.from({length:s.cards},(_,i)=>new Option(cardName(i),i)));
- select.value=running&&s.card!=null?s.card:cardOf(s);
+ select.value=shownCard(s);
  select.disabled=running;
  select.title=running?`已在 ${s.card!=null?cardName(s.card):'B70'} 上运行；换卡请先停止`:'启动时用这张卡';
  select.onchange=()=>{ocrCards[s.id]=+select.value;localStorage.ocrCards=JSON.stringify(ocrCards);select.blur();ocrView();deployedView()};

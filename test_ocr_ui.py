@@ -469,25 +469,31 @@ class OcrUi(unittest.TestCase):
             self.refresh(page)
             page.wait_for_selector(det+":enabled")
             self.assertEqual(page.input_value(det), "0")
-            # the VL pipeline: its row picks the recogniser's card, the only GPU it uses
+            # the VL pipeline: the recogniser's row picks the card, the pipeline's row only says which
             started.clear()
             page.select_option("#libImpl", "vl")
             both = 'select[data-card="B70/vLLM/ocrvl"]'
             page.wait_for_selector(both)
-            picks = page.locator(both)
-            values = lambda: [picks.nth(i).input_value() for i in range(picks.count())]
-            self.assertEqual(values(), ["1", "1"])
-            self.assertEqual(picks.nth(1).locator("option").all_inner_texts(), ["B70 #1", "B70 #2"])
-            picks.nth(1).select_option("0")
-            self.assertEqual(values(), ["0", "0"])
+            pipe = page.locator("#ocrRows .ocrRow", has_text="整条 OCR")
+            follows = pipe.locator("span[title]")
+            self.assertEqual(page.locator(both).count(), 1)
+            self.assertEqual(pipe.locator("select").count(), 0)
+            self.assertIn("CPU + B70", pipe.inner_text())
+            self.assertEqual(follows.inner_text(), "随识别模型 · B70 #2")
+            self.assertEqual(follows.get_attribute("title"),
+                             "版面模型在 CPU 上，GPU 只用识别模型那张卡；换卡请在识别模型行选择")
+            page.select_option(both, "0")
+            self.assertEqual(follows.inner_text(), "随识别模型 · B70 #1")
+            # running: the card it is on, whatever was picked
             services[2].update(state="online", card=1)
             self.refresh(page)
             page.wait_for_selector(both+":disabled")
-            self.assertEqual(values(), ["1", "1"])
+            self.assertEqual(follows.inner_text(), "随识别模型 · B70 #2")
             services[2].update(state="stopped", card=0)
             self.refresh(page)
             page.wait_for_selector(both+":enabled")
-            picks.nth(1).select_option("1")
+            self.assertEqual(follows.inner_text(), "随识别模型 · B70 #1")
+            page.select_option(both, "1")
             page.click("#ocrStartAll")
             page.wait_for_function("!startingCombo && !working")
             self.assertEqual([(a["id"], a.get("settings")) for a in started],
