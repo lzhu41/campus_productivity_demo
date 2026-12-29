@@ -449,21 +449,14 @@ class OcrUi(unittest.TestCase):
             page.reload()
             page.wait_for_selector(det)
             self.assertEqual([page.input_value(det), page.input_value(rec)], ["0", "1"])
-            # the device boxes list each model under the card it is to start on
-            page.evaluate("detected.gpus=[{name:'Arc Pro B70',count:2,integrated:false}];deployedView()")
-            listed = lambda n: page.locator("#serviceList .hw", has_text=f"Arc Pro B70 #{n}").locator(
-                "[data-endpoint]").evaluate_all("nodes=>nodes.map(e=>e.dataset.endpoint)")
-            self.assertIn("B70/det", listed(1))
-            self.assertNotIn("B70/det", listed(2))
-            self.assertIn("B70/rec", listed(2))
-            self.assertNotIn("B70/rec", listed(1))
             page.click("#ocrStartAll")
             page.wait_for_function("!startingCombo && !working")
             self.assertEqual({a["id"]: a["settings"]["card"] for a in started},
                              {"B70/det": 0, "B70/rec": 1})
-            # a start from the device boxes takes the card of the row too
+            # a start from the test panel takes the card of the row too
             started.clear()
-            page.locator("#serviceList .svcRow", has=page.locator('[data-endpoint="B70/rec"]')).locator(".svcAct").click()
+            page.locator("#ocrRows .ocrRow", has=page.locator(rec)).locator("b").click()
+            page.click("#serviceStart")
             page.wait_for_function("!working")
             self.assertEqual([(a["id"], a.get("settings")) for a in started], [("B70/rec", {"card": 1})])
             # a running model shows the card it is on, and keeps the pick for the next start
@@ -501,6 +494,26 @@ class OcrUi(unittest.TestCase):
                              [("B70/vLLM/ocrvl", {"card": 1}), ("ocr_vl:B70", None)])
             browser.close()
 
+    def test_device_boxes_leave_ocr_to_the_ocr_setup(self):
+        services = [service("CPU/rr", ["rerank"], "CPU", "stopped"),
+                    service("B70/vLLM/ocrvl", ["vllm_ocrvl"], "B70", model="PaddleOCR-VL-1.8-0.9B"),
+                    service("ocr_vl:B70", ["ocr_vl"], "B70", "stopped", model="PaddleOCR-VL 1.8")]
+        boxed = "nodes=>nodes.map(e=>e.dataset.endpoint)"
+        with sync_playwright() as pw:
+            # running but not listed, and listed: neither is shown or started with the set
+            for board in (["CPU/rr"], [s["id"] for s in services]):
+                browser, page, _ = self.open(pw, session_for(services, ["rerank"]), services, board=board,
+                                             library=True)
+                self.library(page)
+                page.goto("http://fixture/")
+                page.wait_for_selector("#serviceList .svcRow")
+                page.evaluate("detected.gpus=[{name:'Arc Pro B70',count:2,integrated:false}];serviceView()")
+                self.assertEqual(page.locator("#serviceList [data-endpoint]").evaluate_all(boxed), ["CPU/rr"])
+                self.assertEqual(page.evaluate("[...members()]"), ["CPU/rr"])
+                self.assertIn("(1)", page.inner_text("#boards button.primary"))
+                self.assertEqual(page.evaluate("endpointId"), "CPU/rr")  # though an OCR service runs
+                browser.close()
+
     def test_an_exited_container_can_be_started(self):
         def gone(ident, roles, device, **extra):
             return service(ident, roles, device, "fault", exited=True, reason="容器已退出 / Exited (255)", **extra)
@@ -535,9 +548,9 @@ class OcrUi(unittest.TestCase):
             started.clear()
             page.click("#boards button.primary")
             page.wait_for_function("!startingCombo && !working")
-            self.assertEqual(sorted(started), [("CPU/rr", "start"), ("std_det:B70", "start")])
+            # a set starts no OCR service; the OCR setup does
+            self.assertEqual(started, [("CPU/rr", "start")])
             self.assertIn("启动失败示例", row.inner_text())
-            self.assertIn("启动失败示例", ocr.inner_text())
             started.clear()
             page.click("#ocrStartAll")
             page.wait_for_function("!startingCombo && !working")
@@ -558,6 +571,7 @@ class OcrUi(unittest.TestCase):
                                      choice=device, model=model[0], precision=model[1], framework=model[4],
                                      roles=[role], node="P1", state="online", managed=False,
                                      warmed=False, busy=False, reason="Shared", url="http://127.0.0.1:8000"))
+        services.append(service("CPU/rr", ["rerank"], "CPU", managed=False, reason="Shared"))  # the one boxed service
         session = dict(profile=profiles, options=options, inventory={}, limit=4, token="fixture",
                        choices={k: list(v) for k, v in options.items()}, jobs=[], indexes={}, index_models={})
         html = Path("index.html").read_text("utf8").replace("{{mode}}", "external")
@@ -641,7 +655,7 @@ class OcrUi(unittest.TestCase):
             self.assertIn("1 跳过 / 6", page.inner_text("#offProgress"))
             page.evaluate("flow(offline,{},true)")
             self.assertEqual(page.locator("#offline .reuse").get_attribute("data-stage"), "index")
-            page.click('[data-endpoint="rec-CPU"]')
+            page.evaluate("endpointId='rec-CPU';serviceView()")  # as a click on its OCR row in 01 does
             with page.expect_request("**/start") as request:
                 page.click("#serviceQuick")
             self.assertEqual(request.value.post_data_json, dict(kind="probe", role="rec",
@@ -662,7 +676,7 @@ class OcrUi(unittest.TestCase):
             page.route("**/start", lambda r: r.fulfill(json={"id": "p1"}))
             page.route("**/poll", lambda r: r.fulfill(json={"job": tested}))
             page.route("**/session", lambda r: r.fulfill(json=dict(session, jobs=[])))
-            page.click('[data-endpoint="rec-CPU"]')
+            page.evaluate("endpointId='rec-CPU';serviceView()")  # as a click on its OCR row in 01 does
             page.click("#serviceQuick")
             page.wait_for_function("retained && retained.id==='p1' && !current")
             self.assertNotIn("OTHER-DEVICE", page.inner_text("#offline"))
@@ -670,7 +684,7 @@ class OcrUi(unittest.TestCase):
             page.route("**/session", lambda r: r.fulfill(json=session))
             page.route("**/start", lambda r: r.fulfill(status=409, json={"error": "busy"}))
             page.wait_for_selector("#serviceQuick:enabled")
-            services[-1]["state"] = "stopped"
+            services[-2]["state"] = "stopped"
             page.evaluate("refreshServices()")
             card.click()
             page.click('[data-role="rec"]')

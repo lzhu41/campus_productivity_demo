@@ -160,7 +160,7 @@ function moveOldCard(){
  localStorage.removeItem('ocrCard');oldCard=undefined;
 }
 const ocrCard=s=>s.cards>1?{card:cardOf(s)}:null;
-// for starts made outside the OCR table: the device boxes, a set, the test panel
+// for starts made outside the OCR table: the test panel
 window.ocrPlacement=s=>choosesCard(s)&&isOcr(s)?ocrCard(s):null;
 // PaddleOCR-VL's official pipeline on the B70 uses the GPU only through its recogniser (layout runs
 // on the CPU), so the pipeline's row picks the recogniser's card.

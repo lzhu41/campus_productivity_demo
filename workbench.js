@@ -490,6 +490,8 @@ function members(){
  const ids=new Set(board.list);
  // Without a combination loaded, whatever runs belongs to the list.
  if(!board.active)for(const s of services)if(isRunning(s)||kept.has(s.id))ids.add(s.id);
+ // OCR services belong to 01's OCR setup: not to the device boxes, nor to what a set starts or saves.
+ for(const s of services)if(isOcr(s))ids.delete(s.id);
  return ids;
 }
 // An answer asked for before the latest change is out of date and is dropped.
@@ -504,7 +506,7 @@ async function loadBoard(){
 async function changeBoard(data){
  boardRevision++;
  try{board=await post('board',data);boardRevision++}catch(e){error(e);return false}
- if(data.action==='load'){kept.clear();failures.clear();if(!board.list.includes(endpointId))endpointId=board.list[0]}
+ if(data.action==='load'){kept.clear();failures.clear();if(!board.list.includes(endpointId))endpointId=board.list.find(id=>!services.some(s=>s.id===id&&isOcr(s)))}
  serviceView();return true;
 }
 function saveCombo(){
@@ -626,7 +628,7 @@ function fillRow(row,s){
 function deployedView(){
  const root=$('#serviceList'),listed=members(),placed=new Set();
  for(const s of services)if(isRunning(s))kept.add(s.id);
- const shown=services.filter(s=>listed.has(s.id)||isRunning(s)||kept.has(s.id));
+ const shown=services.filter(s=>!isOcr(s)&&(listed.has(s.id)||isRunning(s)||kept.has(s.id)));
  const blocks=hardwareBlocks(shown);
  for(const block of blocks)for(const s of block.models)placed.add(s.id);
  const other=shown.filter(s=>!placed.has(s.id));
@@ -647,7 +649,7 @@ function deployedView(){
   const box=blockNodes.get(key),[head,rows,idle]=box.children,[,,counts,select]=head.children;
   box.toggleAttribute('data-remote',!!block.remote);
   text(counts,`${count(block.models.length)} 个模型 · ${count(block.models.filter(s=>s.state==='online').length)} 在线`);
-  // OCR models are added and run from the OCR setup above, not from here.
+  // OCR models are run from the OCR setup above, not from here.
   const choices=services.filter(s=>block.devices.includes(s.device)&&!shown.includes(s)&&!isOcr(s));
    // A device this platform has no service for (an NPU) offers nothing to add.
   const usable=services.some(s=>block.devices.includes(s.device));
@@ -741,7 +743,8 @@ function serviceView(){
  syncPicks();
  const n=k=>services.filter(s=>s.state===k).length;
  $('#serviceCounts').textContent=fresh?`${n('online')}/${services.length} 在线 · ${n('loading')} 加载中 · ${n('fault')} 故障 · ${clock(serviceTime)}`+(paused?' · 监控已暂停':''):'状态不可用 / Stale';
- if(endpointId==null)endpointId=(services.find(isRunning)||services[0])?.id;
+ // an OCR service is selected only by clicking its row in the OCR setup
+ if(endpointId==null){const boxed=services.filter(s=>!isOcr(s));endpointId=(boxed.find(isRunning)||boxed[0])?.id}
  boardView();deployedView();endpointView();afterServices();
 }
 async function refreshServices(){
@@ -1248,12 +1251,6 @@ const modelColors={'bge-large-zh-v1.5':'#2563eb','bge-reranker-large':'#7c3aed',
 const modelColor=model=>modelColors[model.replace('BAAI/','')]||'#94a3b8';
 // Cards are numbered as the device boxes name them; the services count them from 0.
 const cardName=i=>`B70 #${i+1}`;
-// The card a B70 model is listed under: the one it runs on, else the one it would start on.
-// PaddleOCR-VL's pipeline has none of its own and goes with its recogniser.
-function boxCard(s){
- const at=!s.cards&&s.roles.includes('ocr_vl')&&services.find(x=>x.device==='B70'&&x.roles.includes('vllm_ocrvl'))||s;
- return !startable(at)&&at.card!=null?at.card:window.ocrPlacement?.(at)?.card??at.card??0;
-}
 function hardwareBlocks(shown){
  const gpus=detected.gpus||[],integrated=gpus.find(g=>g.integrated),cards=gpus.filter(g=>!g.integrated);
  // A machine whose large model runs on the integrated GPU keeps it in the B70 column.
@@ -1273,7 +1270,7 @@ function hardwareBlocks(shown){
  for(const g of cards)for(let n=0;n<g.count;n++,index++)blocks.push({tag:'dGPU',
   name:cards.length>1||g.count>1?`${g.name} #${index+1}`:g.name,
   ...!local?none:{devices:index?[]:['B70'],
-   models:shown.filter(s=>s.device==='B70'&&(boxCard(s)===index||s===llm&&index<spread))}});
+   models:shown.filter(s=>s.device==='B70'&&((s.card??0)===index||s===llm&&index<spread))}});
  if(site.llm_remote||!cards.length&&!site.llm_local&&!site.llm_none)
   blocks.push({tag:site.llm_remote?'远程':'dGPU',name:site.dgpu,...on(['B70']),remote:site.llm_remote});
  return blocks;
