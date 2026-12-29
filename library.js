@@ -128,13 +128,13 @@ function ocrView(){
    select.onchange=()=>chooseStep(role,pool,s,field,select.value);
    row.append(select);
   }
-  if(cards)row.append(s&&choosesCard(s)?cardSelect(name,s):el('span',followed(s)));
+  if(cards)row.append(cardCell(name,s));
   if(!s){row.append(el('span','无此服务'),el('span',''));return row}
   row.dataset.state=s.state;row.toggleAttribute('data-selected',s.id===endpointId);
   const act=el('button',actionOf(s)==='start'?'启动':'停止'),blocked=actionBlock(s);
   act.type='button';act.disabled=!!blocked;act.title=blocked;act.style.visibility=s.managed?'':'hidden';
   act.onclick=()=>{endpointId=s.id;serviceView();serviceAction(actionOf(s),ocrCard(s))};
-  const state=el('span',serviceStates[s.state]+(s.card!=null?` · 卡 ${s.card}`:''),'ocrState');state.dataset.state=s.state;
+  const state=el('span',serviceStates[s.state]+(s.card!=null?` · ${cardName(s.card)}`:''),'ocrState');state.dataset.state=s.state;
   row.append(state,act);
   if(startable(s)&&failures.get(s.id))row.append(el('small',failures.get(s.id)));
   // the test panel below follows the row clicked
@@ -161,21 +161,25 @@ function moveOldCard(){
 }
 const ocrCard=s=>s.cards>1?{card:cardOf(s)}:null;
 // for starts made outside the OCR table: the device boxes, a set, the test panel
-window.ocrPlacement=s=>ocrNeeded.some(x=>x.id===s.id)?ocrCard(s):null;
-// PaddleOCR-VL's official pipeline on the B70 takes no card itself: its recogniser's is the one it uses.
-function followed(s){
+window.ocrPlacement=s=>choosesCard(s)&&isOcr(s)?ocrCard(s):null;
+// PaddleOCR-VL's official pipeline on the B70 uses the GPU only through its recogniser (layout runs
+// on the CPU), so the pipeline's row picks the recogniser's card.
+function cardCell(name,s){
+ if(s&&choosesCard(s))return cardSelect(name,s);
  const rec=s?.roles.includes('ocr_vl')&&s.device==='B70'&&stdService('vllm_ocrvl','B70');
- if(!rec||!choosesCard(rec))return '—';
- return `随识别模型（卡 ${!startable(rec)&&rec.card!=null?rec.card:cardOf(rec)}）`;
+ if(!rec||!choosesCard(rec))return el('span','—');
+ const select=cardSelect(name,rec);
+ select.title+='（识别模型的卡；版面模型在 CPU 上）';
+ return select;
 }
 function cardSelect(name,s){
  const select=el('select',''),running=!startable(s);
  select.setAttribute('aria-label',`${name} 卡`);select.dataset.card=s.id;
- select.replaceChildren(...Array.from({length:s.cards},(_,i)=>new Option(`卡 ${i}`,i)));
+ select.replaceChildren(...Array.from({length:s.cards},(_,i)=>new Option(cardName(i),i)));
  select.value=running&&s.card!=null?s.card:cardOf(s);
  select.disabled=running;
- select.title=running?`已在卡 ${s.card??'?'} 上运行；换卡请先停止`:'启动时用这张卡';
- select.onchange=()=>{ocrCards[s.id]=+select.value;localStorage.ocrCards=JSON.stringify(ocrCards);select.blur();ocrView()};
+ select.title=running?`已在 ${s.card!=null?cardName(s.card):'B70'} 上运行；换卡请先停止`:'启动时用这张卡';
+ select.onchange=()=>{ocrCards[s.id]=+select.value;localStorage.ocrCards=JSON.stringify(ocrCards);select.blur();ocrView();deployedView()};
  return select;
 }
 async function stopAll(){

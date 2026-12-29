@@ -449,6 +449,14 @@ class OcrUi(unittest.TestCase):
             page.reload()
             page.wait_for_selector(det)
             self.assertEqual([page.input_value(det), page.input_value(rec)], ["0", "1"])
+            # the device boxes list each model under the card it is to start on
+            page.evaluate("detected.gpus=[{name:'Arc Pro B70',count:2,integrated:false}];deployedView()")
+            listed = lambda n: page.locator("#serviceList .hw", has_text=f"Arc Pro B70 #{n}").locator(
+                "[data-endpoint]").evaluate_all("nodes=>nodes.map(e=>e.dataset.endpoint)")
+            self.assertIn("B70/det", listed(1))
+            self.assertNotIn("B70/det", listed(2))
+            self.assertIn("B70/rec", listed(2))
+            self.assertNotIn("B70/rec", listed(1))
             page.click("#ocrStartAll")
             page.wait_for_function("!startingCombo && !working")
             self.assertEqual({a["id"]: a["settings"]["card"] for a in started},
@@ -463,28 +471,30 @@ class OcrUi(unittest.TestCase):
             self.refresh(page)
             page.wait_for_selector(det+":disabled")
             self.assertEqual(page.input_value(det), "1")
-            self.assertIn("卡 1 上运行", page.get_attribute(det, "title"))
+            self.assertIn("B70 #2 上运行", page.get_attribute(det, "title"))
             services[0].update(state="stopped", card=0)
             self.refresh(page)
             page.wait_for_selector(det+":enabled")
             self.assertEqual(page.input_value(det), "0")
-            # the VL pipeline: its recogniser takes a card, the pipeline itself has none to take
+            # the VL pipeline: its row picks the recogniser's card, the only GPU it uses
             started.clear()
             page.select_option("#libImpl", "vl")
-            page.wait_for_selector('select[data-card="B70/vLLM/ocrvl"]')
-            self.assertEqual(page.locator("#ocrRows select[data-card]").count(), 1)
-            # the pipeline's row names the recogniser's card: the one picked, or the one it runs on
-            rows = page.locator("#ocrRows")
-            self.assertIn("随识别模型（卡 1）", rows.inner_text())
-            page.select_option('select[data-card="B70/vLLM/ocrvl"]', "0")
-            self.assertIn("随识别模型（卡 0）", rows.inner_text())
+            both = 'select[data-card="B70/vLLM/ocrvl"]'
+            page.wait_for_selector(both)
+            picks = page.locator(both)
+            values = lambda: [picks.nth(i).input_value() for i in range(picks.count())]
+            self.assertEqual(values(), ["1", "1"])
+            self.assertEqual(picks.nth(1).locator("option").all_inner_texts(), ["B70 #1", "B70 #2"])
+            picks.nth(1).select_option("0")
+            self.assertEqual(values(), ["0", "0"])
             services[2].update(state="online", card=1)
             self.refresh(page)
-            page.wait_for_function("document.querySelector('#ocrRows').innerText.includes('随识别模型（卡 1）')")
+            page.wait_for_selector(both+":disabled")
+            self.assertEqual(values(), ["1", "1"])
             services[2].update(state="stopped", card=0)
             self.refresh(page)
-            page.wait_for_selector('select[data-card="B70/vLLM/ocrvl"]:enabled')
-            page.select_option('select[data-card="B70/vLLM/ocrvl"]', "1")
+            page.wait_for_selector(both+":enabled")
+            picks.nth(1).select_option("1")
             page.click("#ocrStartAll")
             page.wait_for_function("!startingCombo && !working")
             self.assertEqual([(a["id"], a.get("settings")) for a in started],

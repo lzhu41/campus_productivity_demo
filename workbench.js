@@ -613,7 +613,7 @@ function fillRow(row,s){
  pick.dataset.endpoint=s.id;pick.dataset.state=s.state;
  pick.setAttribute('aria-pressed',s.id===endpointId);
  pick.setAttribute('aria-label',`${s.model} ${deviceName(s.device)} ${serviceStates[s.state]}`);
- text(pick,`${serviceStates[s.state]}${s.card!=null?` · 卡 ${s.card}`:''}${s.busy?' · 占用':''}`);
+ text(pick,`${serviceStates[s.state]}${s.card!=null?` · ${cardName(s.card)}`:''}${s.busy?' · 占用':''}`);
  act.dataset.action=actionOf(s);
  act.style.visibility=s.managed?'':'hidden';
  act.disabled=!!blocked;act.title=blocked;
@@ -648,7 +648,7 @@ function deployedView(){
   box.toggleAttribute('data-remote',!!block.remote);
   text(counts,`${count(block.models.length)} 个模型 · ${count(block.models.filter(s=>s.state==='online').length)} 在线`);
   // OCR models are added and run from the OCR setup above, not from here.
-  const choices=services.filter(s=>block.devices.includes(s.device)&&!block.models.includes(s)&&!isOcr(s));
+  const choices=services.filter(s=>block.devices.includes(s.device)&&!shown.includes(s)&&!isOcr(s));
    // A device this platform has no service for (an NPU) offers nothing to add.
   const usable=services.some(s=>block.devices.includes(s.device));
   select.hidden=!usable;
@@ -1246,6 +1246,14 @@ const modelColors={'bge-large-zh-v1.5':'#2563eb','bge-reranker-large':'#7c3aed',
  'PP-OCRv5 mobile rec':'#0891b2','PP-OCRv5 server rec':'#67e8f9','SigLIP2-base-patch16-224':'#ea580c',
  'Qwen3-VL-Embedding-2B':'#db2777','Qwen3-VL-Reranker-2B':'#f9a8d4','Qwen3.6-35B-A3B-AWQ':'#dc2626','Qwen4-35B-A3B-B-Line':'#ea580c','Qwen4-35B-A3B':'#f97316','Qwen3.5-9B':'#b91c1c'};
 const modelColor=model=>modelColors[model.replace('BAAI/','')]||'#94a3b8';
+// Cards are numbered as the device boxes name them; the services count them from 0.
+const cardName=i=>`B70 #${i+1}`;
+// The card a B70 model is listed under: the one it runs on, else the one it would start on.
+// PaddleOCR-VL's pipeline has none of its own and goes with its recogniser.
+function boxCard(s){
+ const at=!s.cards&&s.roles.includes('ocr_vl')&&services.find(x=>x.device==='B70'&&x.roles.includes('vllm_ocrvl'))||s;
+ return !startable(at)&&at.card!=null?at.card:window.ocrPlacement?.(at)?.card??at.card??0;
+}
 function hardwareBlocks(shown){
  const gpus=detected.gpus||[],integrated=gpus.find(g=>g.integrated),cards=gpus.filter(g=>!g.integrated);
  // A machine whose large model runs on the integrated GPU keeps it in the B70 column.
@@ -1254,8 +1262,8 @@ function hardwareBlocks(shown){
  if(integrated||site.llm_local)blocks.push({tag:'iGPU',name:integrated?.name||site.igpu,
   ...on(['UHD770',...site.llm_local?['B70']:[]])});
  if(detected.npu)blocks.push({tag:'NPU',name:detected.npu,...on(['NPU'])});
- // Services are pinned to one card; any further card is shown as idle. A borrowed
- // model runs on another machine, so no card of this one may claim it.
+ // A small model is pinned to one card. A borrowed model runs on another machine, so no card
+ // of this one may claim it.
  // A running vLLM takes TP×DP cards from the first one.
  const llm=shown.find(s=>isRunning(s)&&s.device==='B70'&&s.roles.includes('plan'));
  // B-Line takes every card it can use
@@ -1264,7 +1272,8 @@ function hardwareBlocks(shown){
  let index=0;
  for(const g of cards)for(let n=0;n<g.count;n++,index++)blocks.push({tag:'dGPU',
   name:cards.length>1||g.count>1?`${g.name} #${index+1}`:g.name,
-  ...!local?none:index?{devices:[],models:llm&&index<spread?[llm]:[]}:on(['B70'])});
+  ...!local?none:{devices:index?[]:['B70'],
+   models:shown.filter(s=>s.device==='B70'&&(boxCard(s)===index||s===llm&&index<spread))}});
  if(site.llm_remote||!cards.length&&!site.llm_local&&!site.llm_none)
   blocks.push({tag:site.llm_remote?'远程':'dGPU',name:site.dgpu,...on(['B70']),remote:site.llm_remote});
  return blocks;
@@ -1994,7 +2003,7 @@ function plots(){
  }
  cardList.replaceChildren(...(many?cards:[]).map((pci,i)=>{
   const p=points.findLast(q=>q.pci===pci&&q.ts<=target+1100);
-  const row=el('div',`卡 ${i} · ${pci.slice(5,7)}　${fmt(p?.percent)}% · ${fmt(p?.gb)} / ${fmt(p?.total_gb)} GB · ${fmt(p?.read)} / ${fmt(p?.write)} GB/s · ${fmt(p?.mhz)} MHz`);
+  const row=el('div',`${cardName(i)} · ${pci.slice(5,7)}　${fmt(p?.percent)}% · ${fmt(p?.gb)} / ${fmt(p?.total_gb)} GB · ${fmt(p?.read)} / ${fmt(p?.write)} GB/s · ${fmt(p?.mhz)} MHz`);
   row.style.color=cardColors[i%8];return row;
  }));
  const {ctx,x}=surface($('#band'),now),active=[];
