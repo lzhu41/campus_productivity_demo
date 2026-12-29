@@ -150,7 +150,7 @@ try{ocrCards=JSON.parse(localStorage.ocrCards||'{}')}catch{}
 let oldCard=localStorage.ocrCard;
 function cardOf(s){
  const card=+(ocrCards[s.id]??oldCard??0);
- return card<s.cards?card:0;
+ return Number.isInteger(card)&&card>=0&&card<s.cards?card:0;
 }
 function moveOldCard(){
  const able=services.filter(choosesCard);
@@ -160,6 +160,8 @@ function moveOldCard(){
  localStorage.removeItem('ocrCard');oldCard=undefined;
 }
 const ocrCard=s=>s.cards>1?{card:cardOf(s)}:null;
+// for starts made outside the OCR table: the device boxes, a set, the test panel
+window.ocrPlacement=s=>ocrNeeded.some(x=>x.id===s.id)?ocrCard(s):null;
 // PaddleOCR-VL's official pipeline on the B70 takes no card itself: its recogniser's is the one it uses.
 function followed(s){
  const rec=s?.roles.includes('ocr_vl')&&s.device==='B70'&&stdService('vllm_ocrvl','B70');

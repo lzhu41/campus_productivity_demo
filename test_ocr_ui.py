@@ -439,6 +439,12 @@ class OcrUi(unittest.TestCase):
                              [None, {"B70/det": 1, "B70/rec": 1, "B70/vLLM/ocrvl": 1}])
             page.evaluate("document.querySelector('#ocrConfig').closest('details')?.setAttribute('open','')")
             self.assertEqual(page.input_value(det), "1")
+            # a saved value that names no card counts as card 0
+            page.evaluate("localStorage.ocrCards=JSON.stringify({'B70/det':-1,'B70/rec':0.5,'B70/vLLM/ocrvl':1})")
+            page.reload()
+            page.wait_for_selector(det)
+            self.assertEqual([page.input_value(det), page.input_value(rec)], ["0", "0"])
+            page.select_option(rec, "1")
             page.select_option(det, "0")
             page.reload()
             page.wait_for_selector(det)
@@ -447,6 +453,11 @@ class OcrUi(unittest.TestCase):
             page.wait_for_function("!startingCombo && !working")
             self.assertEqual({a["id"]: a["settings"]["card"] for a in started},
                              {"B70/det": 0, "B70/rec": 1})
+            # a start from the device boxes takes the card of the row too
+            started.clear()
+            page.locator("#serviceList .svcRow", has=page.locator('[data-endpoint="B70/rec"]')).locator(".svcAct").click()
+            page.wait_for_function("!working")
+            self.assertEqual([(a["id"], a.get("settings")) for a in started], [("B70/rec", {"card": 1})])
             # a running model shows the card it is on, and keeps the pick for the next start
             services[0].update(state="online", card=1)
             self.refresh(page)

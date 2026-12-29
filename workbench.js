@@ -522,7 +522,7 @@ async function startCombo(){
  await startAll(services.filter(s=>listed.has(s.id)&&startable(s))
   .sort((a,b)=>a.roles.includes('plan')-b.roles.includes('plan')));
 }
-const ocrPlace=s=>typeof ocrCard==='function'&&ocrNeeded.some(x=>x.id===s.id)?ocrCard(s):null;
+const ocrPlace=s=>window.ocrPlacement?.(s)??null;
 async function startAll(wanted,settingsOf=ocrPlace){
  failures.clear();let done=0;
  busy(true);$('#stop').disabled=true;
