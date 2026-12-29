@@ -128,7 +128,7 @@ function ocrView(){
    select.onchange=()=>chooseStep(role,pool,s,field,select.value);
    row.append(select);
   }
-  if(cards)row.append(s&&choosesCard(s)?cardSelect(name,s):el('span','—'));
+  if(cards)row.append(s&&choosesCard(s)?cardSelect(name,s):el('span',followed(s)));
   if(!s){row.append(el('span','无此服务'),el('span',''));return row}
   row.dataset.state=s.state;row.toggleAttribute('data-selected',s.id===endpointId);
   const act=el('button',actionOf(s)==='start'?'启动':'停止'),blocked=actionBlock(s);
@@ -160,6 +160,12 @@ function moveOldCard(){
  localStorage.removeItem('ocrCard');oldCard=undefined;
 }
 const ocrCard=s=>s.cards>1?{card:cardOf(s)}:null;
+// PaddleOCR-VL's official pipeline on the B70 takes no card itself: its recogniser's is the one it uses.
+function followed(s){
+ const rec=s?.roles.includes('ocr_vl')&&s.device==='B70'&&stdService('vllm_ocrvl','B70');
+ if(!rec||!choosesCard(rec))return '—';
+ return `随识别模型（卡 ${!startable(rec)&&rec.card!=null?rec.card:cardOf(rec)}）`;
+}
 function cardSelect(name,s){
  const select=el('select',''),running=!startable(s);
  select.setAttribute('aria-label',`${name} 卡`);select.dataset.card=s.id;

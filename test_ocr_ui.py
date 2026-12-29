@@ -462,6 +462,18 @@ class OcrUi(unittest.TestCase):
             page.select_option("#libImpl", "vl")
             page.wait_for_selector('select[data-card="B70/vLLM/ocrvl"]')
             self.assertEqual(page.locator("#ocrRows select[data-card]").count(), 1)
+            # the pipeline's row names the recogniser's card: the one picked, or the one it runs on
+            rows = page.locator("#ocrRows")
+            self.assertIn("随识别模型（卡 1）", rows.inner_text())
+            page.select_option('select[data-card="B70/vLLM/ocrvl"]', "0")
+            self.assertIn("随识别模型（卡 0）", rows.inner_text())
+            services[2].update(state="online", card=1)
+            self.refresh(page)
+            page.wait_for_function("document.querySelector('#ocrRows').innerText.includes('随识别模型（卡 1）')")
+            services[2].update(state="stopped", card=0)
+            self.refresh(page)
+            page.wait_for_selector('select[data-card="B70/vLLM/ocrvl"]:enabled')
+            page.select_option('select[data-card="B70/vLLM/ocrvl"]', "1")
             page.click("#ocrStartAll")
             page.wait_for_function("!startingCombo && !working")
             self.assertEqual([(a["id"], a.get("settings")) for a in started],
