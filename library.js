@@ -22,12 +22,10 @@ const implName=v=>implNames[v]||implNames.own;
 const isVl=v=>v==='vl'||v==='vlov',vl=()=>isVl(impl());
 const wholeRoles={official:'ocr_std',own:'ocr_own',vl:'ocr_vl',vlov:'ocr_vlov'};
 const stdService=(kind,device)=>services.find(s=>s.roles.includes(kind)&&s.device===device);
-// the same, but only what 01's device boxes hold
-const boardService=(kind,device)=>services.find(s=>s.roles.includes(kind)&&s.device===device&&inBoard(s))||null;
 const deploy=()=>vl()?'whole':$('#libDeploy').value,whole=()=>deploy()==='whole';
 const deployName=v=>v==='whole'?'整条一个服务':'拆分多个模型服务';
 const wholeRole=()=>wholeRoles[impl()];
-// The role whose services offer the device choice; none when det and rec are picked one by one.
+// The role whose services offer the device choice; none when det and rec follow 02's draft.
 const deviceRole=()=>whole()?wholeRole():official()?'std_det':'';
 const cut=()=>({size:+$('#libSize').value,overlap:+$('#libOverlap').value});
 const types={text:'文本',pdf:'PDF',image:'图片',other:'不支持'};
@@ -67,34 +65,26 @@ async function get(path){
 }
 const extraRole=role=>['image','vl_embedding','vl_rerank'].includes(role);
 const imageServices=()=>services.filter(s=>s.roles.some(r=>imageRoles.includes(r)));
-// 02 holds the OCR setup, picked among the services of 01's device boxes; 03 follows it.
-// The services each step of a setup on a device needs.
-const ocrKinds=device=>whole()?[...impl()==='vl'&&device==='B70'?['vllm_ocrvl']:[],wholeRole()]:official()?stdKinds.map(([kind])=>kind):[];
-// [step name, its service in the device boxes]
+// 01 holds the OCR setup, one row per step of the chosen pipeline; 02 and 03 follow it.
+let ocrNeeded=[],ocrShown='';
+const ocrFields=['model','precision','framework','device'];
+const fieldText=(field,s)=>({model:shortModel(s),precision:shortPrecision(s),framework:shortEngine(s),device:deviceName(s.device)})[field];
+// [step name, its service, the services it may be changed to]
 function ocrSteps(){
  const std=$('#libStd').value;
- if(whole())return ocrKinds(std).map(kind=>[kind==='vllm_ocrvl'?'识别模型':'整条 OCR',boardService(kind,std)]);
- if(official())return stdKinds.map(([kind,name])=>[name,boardService(kind,std)]);
- return [['文字检测',effective('det')],['文字识别',effective('rec')]];
+ // PaddleOCR-VL's official pipeline on the B70 calls a recogniser served by vLLM: that one starts first.
+ if(whole())return [...impl()==='vl'&&std==='B70'?[['识别模型',stdService('vllm_ocrvl','B70'),null]]:[],['整条 OCR',stdService(wholeRole(),std),null]];
+ if(official())return stdKinds.map(([kind,name])=>[name,stdService(kind,std),null]);
+ return [['det','文字检测'],['rec','文字识别']].map(([role,name])=>
+  [name,effective(role),services.filter(s=>s.roles.includes(role)&&info.options[role]?.[s.choice]?.model&&endpointFor(role,s.choice)===s),role]);
 }
-window.ocrInfo=ocrSteps;
-const ocrMissing=()=>ocrSteps().filter(([,s])=>!s).map(([name])=>name);
-const ocrAbsent=()=>`01 未部署 OCR 服务：${ocrMissing().join('、')}`;
-function ocrDevices(){
- const role=deviceRole(),devices=[...new Set(services.filter(s=>s.roles.includes(role)).map(s=>s.device))];
- const deployed=d=>ocrKinds(d).every(k=>boardService(k,d));
- const select=$('#libStd'),options=devices.map(d=>[d,deviceName(d)+(deployed(d)?'':' · 01 未部署')]);
- const seen=JSON.stringify([role,options]);
- if(seen!==stdSeen&&document.activeElement!==select){
-  // the pick is kept even when 01 no longer holds what it needs
-  const kept=[select.value,localStorage.ocrDevice].filter(d=>devices.includes(d));
-  select.replaceChildren(...options.map(([d,label])=>new Option(label,d)));
-  select.value=kept[stdSeen&&select.dataset.role===role?0:kept.length-1]??
-   [...devices.filter(deployed),'UHD770','CPU',devices[0]].find(d=>devices.includes(d))??'';
-  stdSeen=seen;select.dataset.role=role;
- }
- $('#libStdBox').hidden=!role;
- return !role||devices.length;
+function chooseStep(role,pool,current,field,value){
+ // the service with that value which keeps the most of the other choices
+ const kept=s=>ocrFields.filter(f=>f!==field&&s[f]===current?.[f]).length;
+ const next=pool.filter(s=>s[field]===value).sort((a,b)=>kept(b)-kept(a))[0];
+ if(!next)return;
+ endpointId=next.id;document.activeElement.blur();
+ preset({...draftRoute,[role]:next.choice});serviceView();modelView();chipView();
 }
 // A search uses the models picked in 02, shown here with their state like the build's.
 function searchModels(rows){
@@ -103,33 +93,133 @@ function searchModels(rows){
   :'查询向量和重排都在 02 选择。')+'查询向量要和建库时的文本向量一致。');
  chips('#libSearchModels',rows);
 }
-// A missing or stopped OCR service is marked red: without it nothing is built.
-const chips=(id,rows)=>$(id).replaceChildren(...rows.map(([name,s,,ocr])=>
- el('span',`${name}：${s?`${s.model} · ${s.precision} · ${deviceName(s.device)}`:known()?'01 未部署':'…'}${s?.state==='online'?'':s?'（未启动）':''}`,
-    s?.state==='online'?'lib-on':ocr&&known()?'lib-off lib-bad':'lib-off')));
+// A row with a role is picked in 02; without one it is part of 01's OCR setup.
+const chips=(id,rows)=>$(id).replaceChildren(...rows.map(([name,s,role])=>
+ el('span',`${name}：${s?`${s.model} · ${s.precision} · ${deviceName(s.device)}`:role&&!ocrRoles.includes(role)?known()?'01 未部署':'…':'01 未选择'}${s?.state==='online'?'':s?'（未启动）':''}`,
+    s?.state==='online'?'lib-on':'lib-off')));
+function ocrView(){
+ if(!info)return;
+ const steps=ocrSteps(),own=!whole()&&!official();
+ ocrNeeded=steps.map(([,s])=>s).filter(Boolean);
+ moveOldCard();
+ $('#libOcrSummary').textContent=`OCR：${deployName(deploy())} · ${implName(impl())} · `
+  +(own?steps.map(([name,s])=>`${name} ${s?deviceName(s.device):'无'}`).join('、'):deviceName($('#libStd').value)||'无此服务');
+ $('#ocrStartAll').disabled=!fresh||working||!!startingCombo||!ocrNeeded.some(s=>startable(s)&&s.managed);
+ $('#ocrStartAll').textContent=startingCombo||'全部启动';
+ $('#ocrStopAll').disabled=!fresh||working||!!startingCombo||!ocrNeeded.some(s=>s.state!=='stopped'&&s.managed);
+ const root=$('#ocrRows');
+ if(root.contains(document.activeElement)&&document.activeElement.tagName==='SELECT')return;
+ const signature=JSON.stringify([fresh,working,endpointId,steps.map(([name,s,pool])=>[name,s?.id,s?.state,s?.exited,s?.busy,s&&actionBlock(s),s&&failures.get(s.id),pool?.length,s?.card,s?.cards,s&&cardOf(s)])]);
+ if(signature===ocrShown)return;
+ ocrShown=signature;
+ const head=el('div','','ocrRow head');
+ const cards=ocrNeeded.some(choosesCard);
+ root.classList.toggle('ocrCards',cards);
+ head.append(...['步骤','模型','精度','框架','设备',...cards?['卡']:[],'状态','操作'].map(t=>el('span',t)));
+ root.replaceChildren(head,...steps.map(([name,s,pool,role])=>{
+  const row=el('div','','ocrRow');
+  row.append(el('b',name));
+  for(const field of ocrFields){
+   if(!pool){row.append(el('span',s?fieldText(field,s):'—'));continue}
+   const select=el('select',''),values=[...new Map(pool.map(x=>[x[field],fieldText(field,x)]))];
+   select.setAttribute('aria-label',`${name} ${field}`);select.dataset.field=`${role}-${field}`;
+   select.replaceChildren(...values.map(([value,label])=>new Option(label,value)));
+   select.value=s?.[field]??'';
+   select.onchange=()=>chooseStep(role,pool,s,field,select.value);
+   row.append(select);
+  }
+  if(cards)row.append(cardCell(name,s));
+  if(!s){row.append(el('span','无此服务'),el('span',''));return row}
+  row.dataset.state=s.state;row.toggleAttribute('data-selected',s.id===endpointId);
+  const act=el('button',actionOf(s)==='start'?'启动':'停止'),blocked=actionBlock(s);
+  act.type='button';act.disabled=!!blocked;act.title=blocked;act.style.visibility=s.managed?'':'hidden';
+  act.onclick=()=>{endpointId=s.id;serviceView();serviceAction(actionOf(s),ocrCard(s))};
+  const state=el('span',serviceStates[s.state]+(s.card!=null?` · ${cardName(s.card)}`:''),'ocrState');state.dataset.state=s.state;
+  row.append(state,act);
+  if(startable(s)&&failures.get(s.id))row.append(el('small',failures.get(s.id)));
+  // the test panel below follows the row clicked
+  row.onclick=e=>{if(!e.target.closest('button,select')){endpointId=s.id;serviceView()}};
+  return row;
+ }));
+}
+// On a machine with several B70 cards, each OCR model on a B70 starts on the card picked in its row.
+const choosesCard=s=>s.device==='B70'&&s.cards>1;
+let ocrCards={};
+try{ocrCards=JSON.parse(localStorage.ocrCards||'{}')}catch{}
+// the one card picked for all of them, as saved before each had its own
+let oldCard=localStorage.ocrCard;
+function cardOf(s){
+ const card=+(ocrCards[s.id]??oldCard??0);
+ return Number.isInteger(card)&&card>=0&&card<s.cards?card:0;
+}
+function moveOldCard(){
+ const able=services.filter(choosesCard);
+ if(!localStorage.ocrCard||!able.length)return;
+ for(const s of able)ocrCards[s.id]??=cardOf(s);
+ localStorage.ocrCards=JSON.stringify(ocrCards);
+ localStorage.removeItem('ocrCard');oldCard=undefined;
+}
+const ocrCard=s=>s.cards>1?{card:cardOf(s)}:null;
+// for starts made outside the OCR table: the device boxes, a set, the test panel
+window.ocrPlacement=s=>choosesCard(s)&&isOcr(s)?ocrCard(s):null;
+// PaddleOCR-VL's official pipeline on the B70 uses the GPU only through its recogniser (layout runs
+// on the CPU), so the pipeline's row picks the recogniser's card.
+function cardCell(name,s){
+ if(s&&choosesCard(s))return cardSelect(name,s);
+ const rec=s?.roles.includes('ocr_vl')&&s.device==='B70'&&stdService('vllm_ocrvl','B70');
+ if(!rec||!choosesCard(rec))return el('span','—');
+ const select=cardSelect(name,rec);
+ select.title+='（识别模型的卡；版面模型在 CPU 上）';
+ return select;
+}
+function cardSelect(name,s){
+ const select=el('select',''),running=!startable(s);
+ select.setAttribute('aria-label',`${name} 卡`);select.dataset.card=s.id;
+ select.replaceChildren(...Array.from({length:s.cards},(_,i)=>new Option(cardName(i),i)));
+ select.value=running&&s.card!=null?s.card:cardOf(s);
+ select.disabled=running;
+ select.title=running?`已在 ${s.card!=null?cardName(s.card):'B70'} 上运行；换卡请先停止`:'启动时用这张卡';
+ select.onchange=()=>{ocrCards[s.id]=+select.value;localStorage.ocrCards=JSON.stringify(ocrCards);select.blur();ocrView();deployedView()};
+ return select;
+}
+async function stopAll(){
+ const running=ocrNeeded.filter(s=>s.state!=='stopped'&&s.managed);
+ if(!confirm(`确认停止 ${running.length} 个 OCR 服务？所有正在使用它们的人都会受影响。`))return;
+ failures.clear();busy(true);$('#stop').disabled=true;
+ try{
+  for(const s of running){
+   try{await post('service',{id:s.id,action:'stop',confirm:true})}catch(e){error(e)}
+   await refreshServices();
+  }
+ }finally{busy(false);await refreshServices()}
+}
 function modelView(){
  if(!info)return;
  const picture=imagePick();
- $('#libDeploy').value=vl()?'whole':localStorage.ocrDeploy==='split'?'split':'whole';
- $('#libDeploy').disabled=vl()||!!current;
- const offered=ocrDevices();
+ const role=deviceRole(),devices=services.filter(s=>s.roles.includes(role)),seen=JSON.stringify([role,devices.map(s=>s.device)]);
+ if(seen!==stdSeen){
+  stdSeen=seen;
+  const stored=localStorage.ocrDevice;
+  $('#libStd').replaceChildren(...devices.map(s=>new Option(deviceName(s.device),s.device)));
+  $('#libStd').value=[stored,'UHD770','CPU',devices[0]?.device].find(d=>d&&devices.some(s=>s.device===d))||'';
+ }
+ $('#libStdBox').hidden=!role;
  $('#libPdf').disabled=impl()!=='own';
  $('#libPdf').value=impl()!=='own'?'ocr':localStorage.libraryPdf==='text'?'text':'ocr';
- const own=!whole()&&!official();
- $('#libOcrSummary').textContent=`OCR：${deployName(deploy())} · ${implName(impl())} · `
-  +(own?ocrSteps().map(([name,s])=>`${name} ${s?deviceName(s.device):'无'}`).join('、'):deviceName($('#libStd').value)||'无此服务');
- const missing=offered?'':'本机没有这种 OCR 服务。';
+ ocrView();
+ const missing=role&&!devices.length?'本机没有这种 OCR 服务。':'';
+ $('#libDeploy').disabled=vl();
+ $('#libDeploy').value=vl()?'whole':localStorage.ocrDeploy==='split'?'split':'whole';
  $('#libImplNote').textContent=(vl()
   ?(impl()==='vl'?'PaddleOCR 官方 PaddleOCRVL 流水线（v1.8）：版面模型 PP-DocLayoutV4 在 CPU 上找出各区域，PaddleOCR-VL-1.8 识别正文、表格和公式，输出 Markdown；版面里的图和图表区域裁出来进图像索引。识别模型在 B70 上由 vLLM 服务（BF16），在核显上用 OpenVINO（FP16）。'
     :'zhaohb/paddleocr_vl_ov 的整条 OpenVINO 流水线：同一页的区域成批识别（每批 8 个）；版面模型是它的 PP-DocLayoutV3（OpenVINO），不是官方的 V4，结果会有差别。')+'PDF 每页渲染后整页识别。'
   :official()
   ?`PaddleOCR 3.8.0 通用 OCR 流水线原样执行：pypdfium2 放大 2 倍渲染 → 方向分类 → 扭曲矫正 → PP-OCRv5 mobile 检测 → 行方向分类 → 识别；${whole()?'全部在一个服务进程内执行':'只有推理交给模型服务'}。不取 PDF 内嵌插图，图像向量只处理图片文件。`
   :`本项目实现：固定尺寸输入、长行切段、pdftoppm 渲染、pdfimages 取插图。${whole()?'检测、识别和前后处理在一个服务进程内；渲染和插图提取仍在建库程序内。':''}`)+missing;
- const std=$('#libStd').value;
- const used=(official()||whole()?['doc']:buildRoles).map(k=>[labels[k].replace('↳ ',''),effective(k),k,ocrRoles.includes(k)]);
- if(whole())used.unshift(['OCR 服务',boardService(wholeRole(),std),null,true]);
- if(impl()==='vl'&&std==='B70')used.unshift(['识别模型',boardService('vllm_ocrvl','B70'),null,true]);
- else if(official()&&!whole())used.unshift(...stdKinds.map(([kind,name])=>[name,boardService(kind,std),null,true]));
+ const used=(official()||whole()?['doc']:buildRoles).map(k=>[labels[k].replace('↳ ',''),effective(k),k]);
+ if(whole())used.unshift(['OCR 服务',stdService(wholeRole(),$('#libStd').value)]);
+ if(impl()==='vl'&&$('#libStd').value==='B70')used.unshift(['识别模型',stdService('vllm_ocrvl','B70')]);
+ else if(official()&&!whole())used.unshift(...stdKinds.map(([kind,name])=>[name,stdService(kind,$('#libStd').value)]));
  // A machine without Qwen3-VL services that read pictures cannot run the multimodal pipeline.
  const able=!services.length||!!(chainPool('vl_embedding').length&&chainPool('vl_rerank').length),  // unknown until the services are listed
       option=$('#libPipeline option[value="multimodal"]');
@@ -175,11 +265,9 @@ function pipelineView(picture){
  buildState.image=light?picture||null:undefined;
  buildState.impl=running?job.impl||'own':impl();
  const device=running?job.std:$('#libStd').value;
- // a running build keeps showing its services even if they have left the device boxes since
- const held=kind=>boardService(kind,device)||(running?stdService(kind,device):null);
- buildState.std=Object.fromEntries(stdKinds.map(([kind])=>[kind,held(kind)]));
+ buildState.std=Object.fromEntries(stdKinds.map(([kind])=>[kind,stdService(kind,device)]));
  buildState.deploy=running?job.deploy||'split':deploy();
- buildState.service=buildState.deploy==='whole'?held(wholeRoles[buildState.impl])||null:undefined;
+ buildState.service=buildState.deploy==='whole'?stdService(wholeRoles[buildState.impl],device)||null:undefined;
  const signature=JSON.stringify([buildState.impl,buildState.deploy,buildState.service?.choice,buildState.service?.state,Object.values(buildState.std).map(s=>[s?.choice,s?.state]),buildState.cut,buildState.chunk,buildState.pdf,light,picture?.id,picture?.state,shown,buildState.vl?.id,buildState.vl?.state]);
  if(signature!==shown02){
   shown02=signature;
@@ -190,7 +278,7 @@ function pipelineView(picture){
 function gates(online,fits){
  const running=job.status==='running';
  gate('libClear',running?'正在建库':!data?.libraries.length?'没有资料库':'');
- gate('libBuild',running?'正在建库 / Building':!picked.size?'请勾选目录 / Pick a folder':!fits?'分块参数超出范围 / Fix the chunk size':ocrMissing().length?ocrAbsent()+'，请在 01 部署':!online?'请先在模型编排中启动未启动的模型 / Start the models first':'');
+ gate('libBuild',running?'正在建库 / Building':!picked.size?'请勾选目录 / Pick a folder':!fits?'分块参数超出范围 / Fix the chunk size':!online?'请先在模型编排中启动未启动的模型 / Start the models first':'');
  $('#libCancel').hidden=!running;
  const none=!$('#libSelect').value,found=data?.libraries.find(l=>l.name===$('#libSelect').value);
  gate('libSearch',none?'请先建库 / Build a library first':'');
@@ -448,7 +536,7 @@ function applyPreset(p){
  if(p.workers)for(const s of document.querySelectorAll('[data-stage-workers]'))s.value=p.workers[s.dataset.stageWorkers];
  modelView();chipView();
  // a note beside the chips, not an error in 03
- text($('#libPresetNote'),configKey(p)!==configKey(currentConfig())?'提示：此配置保存时用的模型或 OCR 与当前选择不同；建库按当前选择执行，要完全复现请先改选（模型和 OCR 都在 01 部署、02 选择）。':'');
+ text($('#libPresetNote'),configKey(p)!==configKey(currentConfig())?'提示：此配置保存时用的模型或 OCR 与当前选择不同；建库按当前选择执行，要完全复现请先改选（模型在 02，OCR 在 01）。':'');
 }
 async function storePreset(name,config,rename){
  fail();
@@ -525,14 +613,13 @@ $('#libPipeline').value=['text','multimodal'].includes(localStorage.libraryPipel
 $('#libPdf').value=localStorage.libraryPdf==='text'?'text':'ocr';
 $('#libImpl').value=implNames[localStorage.ocrImpl]?localStorage.ocrImpl:'official';
 $('#libDeploy').value=localStorage.ocrDeploy==='split'?'split':'whole';
-// the OCR dialog of 02 is redrawn for what was picked in it
-const ocrChanged=()=>{modelView();chipView();if($('#editor').open&&(panelKey==='ocr'||ocrRoles.includes(panelKey)))openNode('ocr')};
-$('#libDeploy').onchange=()=>{localStorage.ocrDeploy=deploy();ocrChanged()};
-$('#libImpl').onchange=()=>{localStorage.ocrImpl=impl();ocrChanged()};
-$('#libOcrEdit').onclick=()=>{const chain=$('#offline');unfold(chain);chain.scrollIntoView({block:'center'});openNode('ocr')};
-// The model chips of 03 (build and search) follow every service refresh.
+$('#libDeploy').onchange=()=>{localStorage.ocrDeploy=deploy();modelView();chipView()};
+$('#libImpl').onchange=()=>{localStorage.ocrImpl=impl();modelView();chipView()};
+$('#ocrStartAll').onclick=async()=>{await startAll(ocrNeeded.filter(s=>startable(s)&&s.managed),ocrCard);ocrView()};
+$('#ocrStopAll').onclick=()=>stopAll();
+// The model chips of 03 (build and search) follow every service refresh, like the OCR rows of 01.
 afterServices=modelView;
-$('#libStd').onchange=()=>{localStorage.ocrDevice=$('#libStd').value;ocrChanged()};
+$('#libStd').onchange=()=>{localStorage.ocrDevice=$('#libStd').value;modelView();chipView()};
 $('#libChunk').value=localStorage.libraryChunk==='merge'?'merge':'paragraph';
 try{[$('#libSize').value,$('#libOverlap').value]=JSON.parse(localStorage.libraryCut)}catch{}
 $('#libSize').oninput=$('#libOverlap').oninput=()=>{localStorage.libraryCut=JSON.stringify([cut().size,cut().overlap]);modelView();chipView()};
@@ -547,7 +634,6 @@ $('#libReload').onclick=()=>reload().catch(fail);
 $('#libSelect').onchange=()=>{libraryInfo();results({notes:[],ms:{},images:[],text:[]});modelView()};
 $('#libBuild').onclick=async()=>{
  if(pipeline()==='multimodal'&&!vlChoice())return fail(Error(vlMissing));
- if(ocrMissing().length)return fail(Error(ocrAbsent()+'，请在 01 部署'));
  fail();gate('libBuild','启动中');
  try{
   job=(await post('library',{action:'build',pipeline:pipeline(),pdf:pdfMode(),chunking:chunking(),...cut(),impl:impl(),deploy:deploy(),std:$('#libStd').value||'CPU',name:$('#libName').value.trim(),dirs:[...picked],route:route(),image:imagePick()?.id||'',...pipeline()==='multimodal'&&vlChoice()?{vl:vlChoice()}:{},
