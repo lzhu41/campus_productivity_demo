@@ -415,6 +415,59 @@ class OcrUi(unittest.TestCase):
                 'image' in JSON.parse(localStorage.chainExtra)]"""), [False, False])
             browser.close()
 
+    def test_each_ocr_model_on_b70_picks_its_own_card(self):
+        def on_b70(ident, roles, **extra):
+            return service(ident, roles, "B70", "stopped", **dict(dict(cards=2, card=0), **extra))
+
+        services = [on_b70("B70/det", ["std_det"], model="det"), on_b70("B70/rec", ["std_rec"], model="rec"),
+                    on_b70("B70/vLLM/ocrvl", ["vllm_ocrvl"], model="PaddleOCR-VL-1.8-0.9B"),
+                    service("ocr_vl:B70", ["ocr_vl"], "B70", "stopped", model="PaddleOCR-VL 1.8")]
+        with sync_playwright() as pw:
+            browser, page, _ = self.open(pw, session_for(services, []), services, library=True)
+            self.library(page)
+            started = []
+            page.route("**/service", lambda r: (started.append(r.request.post_data_json),
+                                                r.fulfill(json=dict(message="ok"))))
+            # the one card picked for all of them before is where each model starts off
+            page.add_init_script("""if(!sessionStorage.seeded){sessionStorage.seeded=1;
+                localStorage.ocrCard='1';localStorage.ocrDeploy='split'}""")
+            page.goto("http://fixture/")
+            det, rec = 'select[data-card="B70/det"]', 'select[data-card="B70/rec"]'
+            page.wait_for_selector(det, state="attached")
+            self.assertEqual(page.locator("#libCard").count(), 0)
+            self.assertEqual(page.evaluate("[localStorage.ocrCard??null, JSON.parse(localStorage.ocrCards)]"),
+                             [None, {"B70/det": 1, "B70/rec": 1, "B70/vLLM/ocrvl": 1}])
+            page.evaluate("document.querySelector('#ocrConfig').closest('details')?.setAttribute('open','')")
+            self.assertEqual(page.input_value(det), "1")
+            page.select_option(det, "0")
+            page.reload()
+            page.wait_for_selector(det)
+            self.assertEqual([page.input_value(det), page.input_value(rec)], ["0", "1"])
+            page.click("#ocrStartAll")
+            page.wait_for_function("!startingCombo && !working")
+            self.assertEqual({a["id"]: a["settings"]["card"] for a in started},
+                             {"B70/det": 0, "B70/rec": 1})
+            # a running model shows the card it is on, and keeps the pick for the next start
+            services[0].update(state="online", card=1)
+            self.refresh(page)
+            page.wait_for_selector(det+":disabled")
+            self.assertEqual(page.input_value(det), "1")
+            self.assertIn("卡 1 上运行", page.get_attribute(det, "title"))
+            services[0].update(state="stopped", card=0)
+            self.refresh(page)
+            page.wait_for_selector(det+":enabled")
+            self.assertEqual(page.input_value(det), "0")
+            # the VL pipeline: its recogniser takes a card, the pipeline itself has none to take
+            started.clear()
+            page.select_option("#libImpl", "vl")
+            page.wait_for_selector('select[data-card="B70/vLLM/ocrvl"]')
+            self.assertEqual(page.locator("#ocrRows select[data-card]").count(), 1)
+            page.click("#ocrStartAll")
+            page.wait_for_function("!startingCombo && !working")
+            self.assertEqual([(a["id"], a.get("settings")) for a in started],
+                             [("B70/vLLM/ocrvl", {"card": 1}), ("ocr_vl:B70", None)])
+            browser.close()
+
     def test_editor_and_nested_spans(self):
         profiles = profile("demo", {})
         options = {}
