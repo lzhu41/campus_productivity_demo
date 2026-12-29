@@ -39,6 +39,14 @@ class CaseOne(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             campus.calendar(Path("missing"), {"tool": "none", "date": "2030-04-08"})
 
+    async def test_plan_prompt_asks_the_calendar_for_any_word_of_time(self):
+        api = External.__new__(External)
+        api.chat = AsyncMock(return_value='{"tool":"none"}')
+        await api.plan("图书馆几点开门？")
+        prompt = api.chat.call_args.args[0]
+        for expected in ("今天", "明天", "任何时间词时，必须输出", "完全不涉及时间"):
+            self.assertIn(expected, prompt)
+
     def test_overlap(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

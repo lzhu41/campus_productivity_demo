@@ -236,7 +236,8 @@ class External:
     async def plan(self, question, history=None):
         more = {"history": brief(history)} if history else {}
         return json_object(await self.chat(
-            '确定是否需要查日程并给出日期，严格只输出 JSON：需要时 {"tool":"calendar","date":"YYYY-MM-DD"}；问题与日期、日程无关时 {"tool":"none"}。'
+            '确定是否需要查日程并给出日期，严格只输出 JSON。问题里出现今天、明天、昨天、后天、本周、下周、星期几、周几或具体日期等任何时间词时，'
+            '必须输出 {"tool":"calendar","date":"YYYY-MM-DD"}，日期按 today 推算；只有完全不涉及时间的问题才输出 {"tool":"none"}。'
             + ("history 是之前的对话，追问里省略的日期从中找。" if history else ""),
             today=date.today().isoformat(), question=question, **more))
 
