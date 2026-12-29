@@ -5,7 +5,7 @@
 const imageRoles=['siglip','siglip_int8'],buildRoles=['det','rec','doc'];
 const pipelineNames={text:'文本型',light:'轻量多模态',multimodal:'多模态'};
 const pipeline=()=>$('#libPipeline').value;
-// The two Qwen3-VL services of the multimodal pipeline, as picked in 01.
+// The two Qwen3-VL services of the multimodal pipeline, as picked in 02.
 const vlEmbed=()=>chainService('vl_embedding'),vlRank=()=>chainService('vl_rerank');
 const imagePick=()=>chainService('image');
 let multimodalLabel='';
@@ -30,7 +30,7 @@ const deviceRole=()=>whole()?wholeRole():official()?'std_det':'';
 const cut=()=>({size:+$('#libSize').value,overlap:+$('#libOverlap').value});
 const types={text:'文本',pdf:'PDF',image:'图片',other:'不支持'};
 const stageNames={warmup:'预热（不计入吞吐）/ Warm-up',parse:'文件解析 / Parse',pdftext:'文字层抽取 / pdftotext',render:'页面渲染 / Render',doc_ori:'↳ 文档方向分类 / Doc orientation',unwarp:'↳ 扭曲矫正 / Unwarping',line_ori:'↳ 行方向分类 / Line orientation',figures:'插图提取 / pdfimages',ocr:'图文识别合计 / OCR total',det:'↳ 文字检测 / Detection',rec:'↳ 文字识别 / Recognition',
- chunk:'分块 / Chunk',doc:'文本向量 / Doc embedding',vlimage:'图片的多模态向量 / VL picture embedding',image:'图像向量 / Image embedding',save:'写索引与清单 / Index & manifest'};
+ chunk:'分块 / Chunk',doc:'文本向量 / Doc embedding',vlimage:'图片的多模态向量 / VL picture embedding',image:'图像向量 / Image embedding',save:'写索引与元数据 / Index & manifest'};
 const stageModel={det:'det',rec:'rec',doc:'doc',vlimage:'vllm_vl_embedding',image:'image'};
 // The model behind a stage of one recorded build.
 const modelOfStage=(run,key)=>run.pipeline==='multimodal'&&key==='doc'?'vllm_vl_embedding':stageModel[key];
@@ -41,16 +41,16 @@ const stageTool={parse:'读文件、按类型分流 · Python / pdfinfo · CPU',
  chunk:'按字符切分 ≤400 字，重叠 40 字 · CPU（不用模型）',save:'FAISS + JSON · CPU'};
 // input limits in tokens of the text models this demo deploys
 const tokenLimits={'Qwen3-VL-Embedding-2B':8192,'Qwen3-VL-Reranker-2B':8192,'bge-large-zh-v1.5':512,'bge-reranker-large':512,'bge-reranker-base':512};
-function cutView(doc,rank){
+function cutView(doc,rank,docRole,rankRole){
  const {size,overlap}=cut(),sized=Number.isInteger(size)&&size>=100&&size<=500,half=sized?Math.floor(size/2):250;
  const lapped=Number.isInteger(overlap)&&overlap>=0&&overlap<=half;
  $('#libOverlap').max=half;$('#libOverlapRange').textContent=`0–${half}`;
  $('#libSize').setAttribute('aria-invalid',!sized);$('#libOverlap').setAttribute('aria-invalid',!lapped);
  $('#libCutError').textContent=[sized?'':'每块字数须为 100–500 的整数',lapped?'':`重叠字数须为 0–${half} 的整数（不超过每块字数的一半）`].filter(Boolean).join('；');
- const limit=s=>tokenLimits[s?.model?.split('/').pop()],unknown=s=>`${s?.model||'未选择'}：上限未知`;
+ const limit=s=>tokenLimits[s?.model?.split('/').pop()],unknown=(name,s,role)=>s?`${name} ${s.model}：上限未知`:noModel(role);
  const lines=['按字符计；超过每块字数的段落才切开，相邻两块重叠。',
-  limit(doc)?`文本向量 ${doc.model}：单块上限 ${limit(doc)} token（汉字约一字一个 token，实测 500 字 = 502 token），超出会报错、建库失败。`:`文本向量 ${unknown(doc)}`,
-  limit(rank)?`重排 ${rank.model}（检索和问答时）：问题 + 文本块合计 ${limit(rank)} token，超出部分直接截掉、不报错。${sized?`当前每块 ${size} 字，问题超过约 ${Math.max(0,limit(rank)-size-4)} 字时块尾可能被截掉。`:''}`:`重排 ${unknown(rank)}`];
+  limit(doc)?`文本向量 ${doc.model}：单块上限 ${limit(doc)} token（汉字约一字一个 token，实测 500 字 = 502 token），超出会报错、建库失败。`:unknown('文本向量',doc,docRole),
+  limit(rank)?`重排 ${rank.model}（检索和问答时）：问题 + 文本块合计 ${limit(rank)} token，超出部分直接截掉、不报错。${sized?`当前每块 ${size} 字，问题超过约 ${Math.max(0,limit(rank)-size-4)} 字时块尾可能被截掉。`:''}`:unknown('重排',rank,rankRole)];
  $('#libCutNote').replaceChildren(...lines.map(t=>el('div',t)));
  return sized&&lapped;
 }
@@ -63,6 +63,7 @@ async function get(path){
  if(!r.ok)throw Error(`请求失败 / HTTP ${r.status}`);
  return r.json();
 }
+const extraRole=role=>['image','vl_embedding','vl_rerank'].includes(role);
 const imageServices=()=>services.filter(s=>s.roles.some(r=>imageRoles.includes(r)));
 // 01 holds the OCR setup, one row per step of the chosen pipeline; 02 and 03 follow it.
 let ocrNeeded=[],ocrShown='';
@@ -75,7 +76,7 @@ function ocrSteps(){
  if(whole())return [...impl()==='vl'&&std==='B70'?[['识别模型',stdService('vllm_ocrvl','B70'),null]]:[],['整条 OCR',stdService(wholeRole(),std),null]];
  if(official())return stdKinds.map(([kind,name])=>[name,stdService(kind,std),null]);
  return [['det','文字检测'],['rec','文字识别']].map(([role,name])=>
-  [name,endpointFor(role,draftRoute[role]),services.filter(s=>s.roles.includes(role)&&info.options[role]?.[s.choice]?.model&&endpointFor(role,s.choice)===s),role]);
+  [name,effective(role),services.filter(s=>s.roles.includes(role)&&info.options[role]?.[s.choice]?.model&&endpointFor(role,s.choice)===s),role]);
 }
 function chooseStep(role,pool,current,field,value){
  // the service with that value which keeps the most of the other choices
@@ -85,15 +86,16 @@ function chooseStep(role,pool,current,field,value){
  endpointId=next.id;document.activeElement.blur();
  preset({...draftRoute,[role]:next.choice});serviceView();modelView();chipView();
 }
-// A search uses the models picked in 01, shown here with their state like the build's.
+// A search uses the models picked in 02, shown here with their state like the build's.
 function searchModels(rows){
  const pictures=rows.some(r=>r[0]==='图像向量'),multimodal=rows.some(r=>r[0]==='多模态重排');
- text($('#libSearchNote'),multimodal?'文字查询：多模态向量召回文本和图片，再重排成一个列表。以图搜图：多模态向量和 SigLIP2 两路召回图片，合并后'+(vlRank()&&!vlRank().roles.includes('vllm_vl_rerank')?'按两路名次排列（Runtime 版重排模型一次只能看一张图）。':'重排。'):(pictures?'查询向量和图像向量都在 01「链路模型」选择。'
-  :'查询向量和重排都在 01「链路模型」选择。')+'查询向量要和建库时的文本向量一致。');
+ text($('#libSearchNote'),multimodal?'文字查询：多模态向量召回文本和图片，再重排成一个列表。以图搜图：多模态向量和 SigLIP2 两路召回图片，合并后'+(vlRank()&&!vlRank().roles.includes('vllm_vl_rerank')?'按两路名次排列（Runtime 版重排模型一次只能看一张图）。':'重排。'):(pictures?'查询向量和图像向量都在 02 选择。'
+  :'查询向量和重排都在 02 选择。')+'查询向量要和建库时的文本向量一致。');
  chips('#libSearchModels',rows);
 }
-const chips=(id,rows)=>$(id).replaceChildren(...rows.map(([name,s])=>
- el('span',`${name}：${s?`${s.model} · ${s.precision} · ${deviceName(s.device)}`:'01 未选择'}${s?.state==='online'?'':s?'（未启动）':''}`,
+// A row with a role is picked in 02; without one it is part of 01's OCR setup.
+const chips=(id,rows)=>$(id).replaceChildren(...rows.map(([name,s,role])=>
+ el('span',`${name}：${s?`${s.model} · ${s.precision} · ${deviceName(s.device)}`:role&&!ocrRoles.includes(role)?known()?'01 未部署':'…':'01 未选择'}${s?.state==='online'?'':s?'（未启动）':''}`,
     s?.state==='online'?'lib-on':'lib-off')));
 function ocrView(){
  if(!info)return;
@@ -180,7 +182,7 @@ function modelView(){
   :official()
   ?`PaddleOCR 3.8.0 通用 OCR 流水线原样执行：pypdfium2 放大 2 倍渲染 → 方向分类 → 扭曲矫正 → PP-OCRv5 mobile 检测 → 行方向分类 → 识别；${whole()?'全部在一个服务进程内执行':'只有推理交给模型服务'}。不取 PDF 内嵌插图，图像向量只处理图片文件。`
   :`本项目实现：固定尺寸输入、长行切段、pdftoppm 渲染、pdfimages 取插图。${whole()?'检测、识别和前后处理在一个服务进程内；渲染和插图提取仍在建库程序内。':''}`)+missing;
- const used=(official()||whole()?['doc']:buildRoles).map(k=>[labels[k].replace('↳ ',''),endpointFor(k,draftRoute[k])]);
+ const used=(official()||whole()?['doc']:buildRoles).map(k=>[labels[k].replace('↳ ',''),effective(k),k]);
  if(whole())used.unshift(['OCR 服务',stdService(wholeRole(),$('#libStd').value)]);
  if(impl()==='vl'&&$('#libStd').value==='B70')used.unshift(['识别模型',stdService('vllm_ocrvl','B70')]);
  else if(official()&&!whole())used.unshift(...stdKinds.map(([kind,name])=>[name,stdService(kind,$('#libStd').value)]));
@@ -194,12 +196,12 @@ function modelView(){
  const multimodal=pipeline()==='multimodal',light=pipeline()!=='text';
  if(multimodal){
   const at=used.findIndex(([name])=>name===labels.doc.replace('↳ ',''));
-  used.splice(at,1,['多模态向量',vlEmbed()]);
+  used.splice(at,1,['多模态向量',vlEmbed(),'vl_embedding']);
  }
- if(light)used.push(['图像向量',picture]);
+ if(light)used.push(['图像向量',picture,'image']);
  // Only worth saying when the task 02 is showing ran these roles differently from what a build would use now.
  $('#libHistory').hidden=!current||current.status==='running'||
-  !['det','rec','doc','query_embedding','rerank'].some(k=>current.route?.[k]&&current.route[k]!==draftRoute[k]);
+  !['det','rec','doc','query_embedding','rerank'].some(k=>current.route?.[k]&&current.route[k]!==route()[k]);
  $('#libImageWorkers').hidden=!light;
  $('#libPdfNote').textContent=impl()!=='own'?'':pdfMode()==='ocr'
   ?`不使用 pdftotext：pdftoppm 把每一页渲染成长边 2,000 像素的图 → PP-OCRv5 检测（整页缩到 736×960，保持比例）→ 从原图裁出文字行，长行在空白处切段 → 逐行识别 → 按空行和 ${cut().size} 字分块。`
@@ -207,10 +209,10 @@ function modelView(){
  chips('#libModels',used);
  // Searching follows the pipeline of the library picked, which may differ from the form's.
  const found=data?.libraries.find(l=>l.name===$('#libSelect').value),searched=found?found.pipeline||'light':pipeline();
- const query=['查询向量',endpointFor('query_embedding',draftRoute.query_embedding)];
- searchModels(searched==='multimodal'?[['多模态向量',vlEmbed()],['图像向量',picture],['多模态重排',vlRank()]]
-  :[query,searched==='light'?['图像向量',picture]:['重排',endpointFor('rerank',draftRoute.rerank)]]);
- const fits=multimodal?cutView(vlEmbed(),vlRank()):cutView(endpointFor('doc',draftRoute.doc),endpointFor('rerank',draftRoute.rerank));
+ const query=['查询向量',effective('query_embedding'),'query_embedding'];
+ searchModels(searched==='multimodal'?[['多模态向量',vlEmbed(),'vl_embedding'],['图像向量',picture,'image'],['多模态重排',vlRank(),'vl_rerank']]
+  :[query,searched==='light'?['图像向量',picture,'image']:['重排',effective('rerank'),'rerank']]);
+ const fits=multimodal?cutView(vlEmbed(),vlRank(),'vl_embedding','vl_rerank'):cutView(effective('doc'),effective('rerank'),'doc','rerank');
  gates(used.every(([,s])=>s?.state==='online'),fits);
  pipelineView(picture);
 }
@@ -391,7 +393,7 @@ function runDetail(r){
  const steps=[tool('文件解析','Python / pdfinfo'),
   ...official?whole?[]:[tool('页面渲染','pypdfium2 放大 2 倍')]:isVl(r.impl)?[tool('页面渲染','pdftoppm'),...light?[tool('插图与图表裁剪','按版面分析区域')]:[]]:[...r.pdf==='ocr'?[]:[tool('文字层抽取','pdftotext')],tool('页面渲染','pdftoppm'),...r.pdf!=='ocr'||light?[tool('插图提取','pdfimages')]:[]],
   ...ocr,tool('分块',`${chunkName(r)} · 每块 ${sizeOf(r)[0]} 字 · 重叠 ${sizeOf(r)[1]} 字`),
-  multimodal?model('多模态向量（文字与图片）','vllm_vl_embedding'):model('文本向量','doc'),...light?[model('图像向量','image')]:[],tool('索引与清单','FAISS + JSON')];
+  multimodal?model('多模态向量（文字与图片）','vllm_vl_embedding'):model('文本向量','doc'),...light?[model('图像向量','image')]:[],tool('索引与元数据','FAISS + JSON')];
  const box=el('div','','run-detail');
  box.append(el('p',`流水线：${pipelineNames[r.pipeline||'light']} · OCR 部署：${deployName(r.deploy)} · OCR 实现：${implName(r.impl)} · PDF：${pdfName(r)} · ${modeName(r)} · 目录：${r.dirs.join('、')}`));
  for(const [i,cells] of [['步骤','模型 / 工具','精度','设备'],...steps].entries()){
@@ -476,7 +478,7 @@ function chipView(){
   const chip=el('span','','lib-chip'),use=el('button',p.name),drop=el('button','×');
   const over=el('button','覆盖'),rename=el('button','改名');over.type=rename.type='button';
   const run=data.runs.find(r=>r.status==='done'&&!r.reused&&r.config&&configKey(r.config)===configKey(p));
-  const same=configKey(p)===now&&Object.entries(p.route).every(([k,v])=>draftRoute[k]===v);
+  const wire=route(),same=configKey(p)===now&&Object.entries(p.route).every(([k,v])=>wire[k]===v);
   use.type=drop.type='button';use.setAttribute('aria-pressed',same);
   use.append(el('small',run?`${num(run.seconds)} s / ${count(run.files)} 文件`:'未实测'));
   use.title=run?`最近实测 ${new Date(run.ts).toLocaleString()} · ${run.dirs.join('、')}`:'用此配置建库后显示耗时';
@@ -500,7 +502,7 @@ function applyPreset(p){
  if(p.workers)for(const s of document.querySelectorAll('[data-stage-workers]'))s.value=p.workers[s.dataset.stageWorkers];
  modelView();chipView();
  // a note beside the chips, not an error in 03
- text($('#libPresetNote'),configKey(p)!==configKey(currentConfig())?'提示：此配置保存时用的模型或 OCR 与 01 当前选择不同；建库按 01 当前选择执行，要完全复现请先在 01 改选。':'');
+ text($('#libPresetNote'),configKey(p)!==configKey(currentConfig())?'提示：此配置保存时用的模型或 OCR 与当前选择不同；建库按当前选择执行，要完全复现请先改选（模型在 02，OCR 在 01）。':'');
 }
 async function storePreset(name,config,rename){
  fail();
@@ -509,7 +511,7 @@ async function storePreset(name,config,rename){
 function savePreset(){
  const config=currentConfig(),w=config.workers;
  const roles=config.deploy==='whole'||config.impl==='official'?['doc']:buildRoles;
- const used=roles.map(k=>endpointFor(k,draftRoute[k])).concat(deviceRole()?{device:config.std}:[],config.image?imagePick():[]);
+ const used=roles.map(effective).concat(deviceRole()?{device:config.std}:[],config.image?imagePick():[]);
  const how=w?`并行 ${w.ocr}/${w.doc}${config.pipeline!=='text'?`/${w.image}`:''}`:'串行';
  const name=prompt('配置名称',`${pipelineNames[config.pipeline]}${config.pdf==='ocr'?' · PDF 全部 OCR':''}${config.chunking==='merge'?' · 合并短段落':''}${cutName(config)==='400 / 40'?'':` · ${cutName(config)} 字`} · ${how} · ${[...new Set(used.map(s=>s?.device&&deviceName(s.device)).filter(Boolean))].join('+')}`);
  if(name?.trim())storePreset(name.trim(),config);
@@ -561,7 +563,13 @@ function results(found){
   return item;
  }));
 }
+const vlMissing='请在 02 选择多模态向量 / 重排（01 需先部署）';
 async function search(extra){
+ // A step the search needs and has no model is stopped here, before the server picks one itself.
+ const kind=data?.libraries.find(l=>l.name===$('#libSelect').value)?.pipeline||'light';
+ const absent=(kind==='multimodal'?['vl_embedding','vl_rerank']:extra.picture?['image']:['query_embedding',kind==='text'?'rerank':'image'])
+  .filter(role=>(extraRole(role)||isModel(role))&&!chainService(role));
+ if(absent.length){$('#libNote').textContent='';return fail(Error(kind==='multimodal'?vlMissing:absent.map(noModel).join('；')))}
  fail();$('#libNote').textContent='检索中 / Searching';
  try{
   results(await post('library',{action:'search',name:$('#libSelect').value,route:route(),image:imagePick()?.id||'',...vlChoice()?{vl:vlChoice()}:{},...extra}));
@@ -592,6 +600,7 @@ $('#libDraft').onclick=()=>{describe();modelView()};
 $('#libReload').onclick=()=>reload().catch(fail);
 $('#libSelect').onchange=()=>{libraryInfo();results({notes:[],ms:{},images:[],text:[]});modelView()};
 $('#libBuild').onclick=async()=>{
+ if(pipeline()==='multimodal'&&!vlChoice())return fail(Error(vlMissing));
  fail();gate('libBuild','启动中');
  try{
   job=(await post('library',{action:'build',pipeline:pipeline(),pdf:pdfMode(),chunking:chunking(),...cut(),impl:impl(),deploy:deploy(),std:$('#libStd').value||'CPU',name:$('#libName').value.trim(),dirs:[...picked],route:route(),image:imagePick()?.id||'',...pipeline()==='multimodal'&&vlChoice()?{vl:vlChoice()}:{},

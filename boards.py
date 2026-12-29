@@ -64,7 +64,7 @@ def change(path, data):
         elif action == "save":
             name, ids = _name(data["name"]), data["ids"]
             if not isinstance(ids, list) or not 0 < len(ids) <= MAX_IDS:
-                raise InputError("清单为空或过长 / The list is empty or too long")
+                raise InputError("设备框中没有模型或模型过多 / The list is empty or too long")
             ids = list(dict.fromkeys(_ident(i) for i in ids))
             if name not in combos and len(combos) >= MAX_COMBOS:
                 raise InputError("组合数量已满 / Too many combinations")
@@ -85,7 +85,7 @@ def change(path, data):
             if state["active"] == name:
                 state["active"] = None
         if len(state["list"]) > MAX_IDS:
-            raise InputError("清单过长 / The list is too long")
+            raise InputError("设备框中的模型过多 / The list is too long")
         state["combos"] = list(combos.values())
         path.parent.mkdir(parents=True, exist_ok=True)
         part = path.with_suffix(".tmp")

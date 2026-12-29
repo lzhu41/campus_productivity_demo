@@ -213,7 +213,7 @@ main[data-load-cols="3"] #plots .charts:has(>:nth-child(4 of figure:not([hidden]
 #results tr[hidden]{display:none}#results .resultDetail>td{background:var(--paper);white-space:normal}
 .lib-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;margin-top:8px}
 @media(max-width:750px){.lib-grid{grid-template-columns:minmax(0,1fr)}}
-.ocrConfig{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;border:1px solid var(--line);border-radius:8px;padding:6px 10px;margin:6px 0;font-size:13px}.ocrConfig>small,.ocrConfig>#ocrRows,.ocrConfig>#chainRows{flex-basis:100%}.chainRow{grid-template-columns:9em minmax(0,1fr) 6em 4.5em}.chainRow>b>small{display:block;font-weight:400;font-size:11px;color:var(--muted)}.pipelinePick{display:inline-flex;gap:6px;align-items:center;margin:0 0 6px;font-size:13px}.pipelinePick select{max-width:100%}.ocrActs{margin-left:auto}.ocrRow{display:grid;grid-template-columns:7em minmax(0,3fr) minmax(0,1.2fr) minmax(0,1.6fr) minmax(0,1.4fr) 5em 4.5em;gap:4px 8px;align-items:center;padding:3px 4px;border-top:1px solid var(--line);cursor:pointer}.ocrRow.head{color:var(--muted);cursor:default;border-top:0}.ocrRow[data-selected]{background:var(--tint)}.ocrRow[data-state=online] .ocrState{color:#16a34a}.ocrRow[data-state=fault] .ocrState{color:var(--alert)}.ocrRow select,.ocrRow button{width:100%;margin:0;padding:3px 6px}.ocrRow>*{min-width:0;overflow-wrap:anywhere}.ocrRow>small{grid-column:2/-1;color:var(--alert)}@media(max-width:750px){.ocrRow{grid-template-columns:1fr 1fr}.ocrRow.head{display:none}.ocrRow>small{grid-column:1/-1}}.ocrConfig>[hidden]{display:none}
+.ocrConfig{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;border:1px solid var(--line);border-radius:8px;padding:6px 10px;margin:6px 0;font-size:13px}.ocrConfig>small,.ocrConfig>#ocrRows{flex-basis:100%}.pipelinePick{display:inline-flex;gap:6px;align-items:center;margin:0 0 6px;font-size:13px}.pipelinePick select{max-width:100%}.ocrActs{margin-left:auto}.ocrRow{display:grid;grid-template-columns:7em minmax(0,3fr) minmax(0,1.2fr) minmax(0,1.6fr) minmax(0,1.4fr) 5em 4.5em;gap:4px 8px;align-items:center;padding:3px 4px;border-top:1px solid var(--line);cursor:pointer}.ocrRow.head{color:var(--muted);cursor:default;border-top:0}.ocrRow[data-selected]{background:var(--tint)}.ocrRow[data-state=online] .ocrState{color:#16a34a}.ocrRow[data-state=fault] .ocrState{color:var(--alert)}.ocrRow select,.ocrRow button{width:100%;margin:0;padding:3px 6px}.ocrRow>*{min-width:0;overflow-wrap:anywhere}.ocrRow>small{grid-column:2/-1;color:var(--alert)}@media(max-width:750px){.ocrRow{grid-template-columns:1fr 1fr}.ocrRow.head{display:none}.ocrRow>small{grid-column:1/-1}}.ocrConfig>[hidden]{display:none}
 .run-open{border:0;background:none;color:var(--accent);padding:0;margin:0;cursor:pointer;text-align:left}.run-detail{text-align:left;max-width:70em;padding:4px 0 8px}.run-detail p{margin:4px 0 8px}.run-step{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,3fr) minmax(0,1fr) minmax(0,1.6fr);gap:2px 12px;padding:2px 0;border-top:1px solid var(--line)}.run-step.head{color:var(--muted);border-top:0}.run-step>span{overflow-wrap:anywhere}
 .lib-grid>div{min-width:0}.lib-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;align-content:start}.lib-form>*{grid-column:1/-1;margin:0;min-width:0}.lib-form>.half{grid-column:span 1}.lib-form>.field{display:flex;flex-direction:column;justify-content:flex-end;gap:2px}.lib-form>.field>select,.lib-form>.field>input{width:100%;box-sizing:border-box;margin:0}.lib-form>[hidden]{display:none}@media(max-width:600px){.lib-form>.half{grid-column:1/-1}}#libImage{max-width:100%}
 #libFolders{max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:6px 8px;margin-bottom:8px}
@@ -328,10 +328,6 @@ main section[id]>.foldHead{min-height:49px}
 <div class="ocrActs"><button type="button" id="ocrStartAll">全部启动</button><button type="button" id="ocrStopAll">全部停止</button></div>
 <div id="ocrRows" role="table" aria-label="OCR 各步骤的模型服务"></div>
 <small id="libImplNote"></small></div>
-<div id="chainConfig" class="ocrConfig" aria-label="链路模型 / Chain models"><b>链路模型</b>
-<div class="ocrActs"><button type="button" id="chainStartAll">全部启动</button></div>
-<small>02 链路编排、03 建库和检索、04 问答用的模型只在这里选；候选是本机部署的服务，选中清单外的会加入 01 清单。</small>
-<div id="chainRows" role="table" aria-label="链路各步骤的模型服务"></div></div>
 <div class="console">
 <div id="serviceList" aria-label="模型编排 / Model orchestrator" hidden></div>
 <div id="endpoint" hidden>
@@ -356,10 +352,10 @@ main section[id]>.foldHead{min-height:49px}
 </section>
 <div>
 <section id="flows">
-<h2><i>02</i>链路编排 / Pipeline <small>模型在 01「链路模型」选择 · 规划、检索词与回答共享 LLM</small></h2>
+<h2><i>02</i>链路编排 / Pipeline <small>模型在链路图上选择（01 已部署的）· 规划、检索词与回答共享 LLM</small></h2>
 <div class="presets">
 <div class="toolbar"><button class="run" id="refresh">刷新模型 / Discover</button></div>
-<div class="toolbar" id="libPresets"><b>已存建库配置 / Saved</b><span id="libChips"></span><button id="libSavePreset" type="button" title="保存流水线、PDF 读法、分块和并发；模型和 OCR 以 01 为准，不随配置切换；所有访问者共用">＋ 保存当前配置</button><small id="libPresetNote" role="status"></small></div>
+<div class="toolbar" id="libPresets"><b>已存建库配置 / Saved</b><span id="libChips"></span><button id="libSavePreset" type="button" title="保存流水线、PDF 读法、分块和并发；模型以 02、OCR 以 01 当前选择为准，不随配置切换；所有访问者共用">＋ 保存当前配置</button><small id="libPresetNote" role="status"></small></div>
 <small id="policy"></small>
 <details><summary id="preset"></summary><div id="inventory"></div></details></div>
 <div class="toolbar"><span id="flowMode"></span><button id="draft" hidden>返回当前配置 / Current</button>
@@ -398,7 +394,7 @@ main section[id]>.foldHead{min-height:49px}
 <div id="libFolders"></div>
 <div id="libHistory" class="lib-note" hidden>02 显示的是一条历史任务的配置，和当前配置不同；执行建库按当前配置。<button id="libDraft" type="button">02 显示当前配置</button></div>
 <div class="lib-models" id="libModels"></div>
-<small>建库用的模型：OCR 和其余模型都在 01 选择。</small>
+<small>建库用的模型：OCR 在 01 的 OCR 配置选择，其余模型在 02 选择。</small>
 <label class="field">名称 <input id="libName" maxlength="40" value="dataset1"></label>
 <div class="toolbar"><label>执行方式 <select id="libMode"><option value="serial">串行 / Serial</option><option value="parallel" selected>并行 / Parallel</option></select></label>
 <span id="libWorkers"><label>解析+OCR 并发 <select data-stage-workers="ocr"><option>1</option><option>2</option><option selected>4</option></select></label> <label>文本向量并发 <select data-stage-workers="doc"><option>1</option><option selected>2</option><option>4</option></select></label> <label id="libImageWorkers">图像向量并发 <select data-stage-workers="image"><option>1</option><option selected>2</option><option>4</option></select></label></span></div>
@@ -483,9 +479,9 @@ main section[id]>.foldHead{min-height:49px}
 </div>
 </div>
 <div id="editorInfo"></div>
+<div id="nodePick"><label>模型 / Model<select id="nodeModel"></select></label><span id="nodeText"></span> <button type="button" id="toBoard" hidden></button>
+<small id="constraint"></small></div>
 <div id="nodeSettings">
-<div>模型 / Model：<span id="nodeModel"></span> <button type="button" id="toChain">在 01 修改 / Change in 01</button></div>
-<small id="constraint"></small>
 <h3>单模型测试 / Benchmark</h3><small>合成输入 · 预热 1 次 · 快测 3 次</small>
 <label>计时模式 / Mode<select id="metric"><option value="latency">延迟 / Latency ×1</option><option value="throughput">吞吐 / Throughput</option></select></label>
 <label>并发 / Workers<select id="workers" disabled></select></label>

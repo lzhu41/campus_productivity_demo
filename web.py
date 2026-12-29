@@ -97,7 +97,7 @@ def multimodal_idents(catalog, chosen=None):
     if chosen is not None:
         if (not isinstance(chosen, dict) or set(chosen) != set(vllm_pooling.VL)
                 or not all(takes_pictures(catalog, key, ident) for key, ident in chosen.items())):
-            raise InputError("请在 01 链路模型中选择能处理图片的多模态模型 / Pick the multimodal models in 01")
+            raise InputError("请在 02 选择能处理图片的多模态模型（01 需先部署）/ Pick the multimodal models in 02")
         return dict(chosen)
     card = {key: "B70/vLLM/"+key.removeprefix("vllm_") for key in vllm_pooling.VL}
     if all(ident in catalog.extra for ident in card.values()):
