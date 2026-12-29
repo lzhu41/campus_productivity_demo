@@ -136,7 +136,7 @@ h2 i{display:inline-block;font:600 13px/28px system-ui;text-align:center;backgro
 .svcModel span::before{content:"";display:inline-block;width:9px;height:9px;margin-right:6px;border-radius:2px;background:var(--model)}
 .svcRow[data-run=stopped] .svcModel span{font-weight:400}
 .svcMem{font-size:11px;color:var(--muted)}.svcTools{display:flex;justify-content:flex-end;gap:2px}.svcTools [hidden]{display:none}
-.svcNote{grid-column:1/-1;color:var(--alert);font-size:11px}.svcNote[hidden]{display:none}
+.svcOcr{grid-column:8/-1;grid-row:1;font-size:11px;color:var(--muted)}.svcOcr[hidden]{display:none}.svcNote{grid-column:1/-1;color:var(--alert);font-size:11px}.svcNote[hidden]{display:none}
 #services .svcRow button{margin:0;padding:2px 6px;font-size:12px;min-height:26px;max-width:100%}
 #services .svcRow .svcPick{background:var(--card);color:var(--muted);border:1px solid var(--line);white-space:nowrap}
 #services .svcRow .svcPick[data-state=online]{color:var(--accent)}
@@ -322,7 +322,7 @@ main section[id]>.foldHead{min-height:49px}
 <div id="boards" aria-label="模型组合 / Model sets"></div>
 <div id="ocrConfig" class="ocrConfig" aria-label="OCR 配置 / OCR setup"><b>OCR 配置</b>
 <label title="整条：整条 OCR 流水线起一个服务；拆分：每个模型单独起服务">OCR 部署 <select id="libDeploy"><option value="whole" selected>整条流水线一个服务</option><option value="split">拆分成多个模型服务</option></select></label>
-<label title="官方：PaddleOCR 通用 OCR 流水线的渲染、前后处理和步骤；本项目：此前自行实现的 OCR；PaddleOCR-VL：版面分析 + 多模态识别，输出 Markdown">OCR 实现 <select id="libImpl"><option value="official" selected>官方 PaddleOCR 流水线</option><option value="own">本项目实现</option><option value="vl">PaddleOCR-VL 1.8 官方流水线</option><option value="vlov">PaddleOCR-VL 1.8 OpenVINO 优化版（zhaohb）</option></select></label>
+<label title="官方：PaddleOCR 通用 OCR 流水线的渲染、前后处理和步骤；本项目：此前自行实现的 OCR；PaddleOCR-VL：版面分析 + 多模态识别，输出 Markdown">OCR 实现 <select id="libImpl"><option value="official" selected>PP-OCRv5 · PaddleOCR 官方流程</option><option value="own">PP-OCRv5 · 本项目流程</option><option value="vl">PaddleOCR-VL 1.8 · PaddleOCR 官方流程</option><option value="vlov">PaddleOCR-VL 1.8 · OpenVINO 优化流程（zhaohb）</option></select></label>
 <label id="libStdBox">OCR 设备 <select id="libStd"></select></label>
 <div class="ocrActs"><button type="button" id="ocrStartAll">全部启动</button><button type="button" id="ocrStopAll">全部停止</button></div>
 <div id="ocrRows" role="table" aria-label="OCR 各步骤的模型服务"></div>

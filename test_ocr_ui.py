@@ -421,7 +421,7 @@ class OcrUi(unittest.TestCase):
 
         services = [on_b70("B70/det", ["std_det"], model="det"), on_b70("B70/rec", ["std_rec"], model="rec"),
                     on_b70("B70/vLLM/ocrvl", ["vllm_ocrvl"], model="PaddleOCR-VL-1.8-0.9B"),
-                    service("ocr_vl:B70", ["ocr_vl"], "B70", "stopped", model="PaddleOCR-VL 1.8")]
+                    service("ocr_vl:CPU", ["ocr_vl"], "CPU", "stopped", model="PaddleOCR-VL 1.8")]
         with sync_playwright() as pw:
             browser, page, _ = self.open(pw, session_for(services, []), services, library=True)
             self.library(page)
@@ -453,12 +453,9 @@ class OcrUi(unittest.TestCase):
             page.wait_for_function("!startingCombo && !working")
             self.assertEqual({a["id"]: a["settings"]["card"] for a in started},
                              {"B70/det": 0, "B70/rec": 1})
-            # a start from the test panel takes the card of the row too
-            started.clear()
+            # the test panel only tests an OCR model: it is started in its row
             page.locator("#ocrRows .ocrRow", has=page.locator(rec)).locator("b").click()
-            page.click("#serviceStart")
-            page.wait_for_function("!working")
-            self.assertEqual([(a["id"], a.get("settings")) for a in started], [("B70/rec", {"card": 1})])
+            self.assertTrue(page.is_hidden("#serviceStart"))
             # a running model shows the card it is on, and keeps the pick for the next start
             services[0].update(state="online", card=1)
             self.refresh(page)
@@ -469,55 +466,107 @@ class OcrUi(unittest.TestCase):
             self.refresh(page)
             page.wait_for_selector(det+":enabled")
             self.assertEqual(page.input_value(det), "0")
-            # the VL pipeline: the recogniser's row picks the card, the pipeline's row only says which
+            # the official VL pipeline has two rows: layout on the CPU, the recogniser with its card
             started.clear()
             page.select_option("#libImpl", "vl")
             both = 'select[data-card="B70/vLLM/ocrvl"]'
             page.wait_for_selector(both)
-            pipe = page.locator("#ocrRows .ocrRow", has_text="整条 OCR")
-            follows = pipe.locator("span[title]")
-            self.assertEqual(page.locator(both).count(), 1)
-            self.assertEqual(pipe.locator("select").count(), 0)
-            self.assertIn("CPU + B70", pipe.inner_text())
-            self.assertEqual(follows.inner_text(), "随识别模型 · B70 #2")
-            self.assertEqual(follows.get_attribute("title"),
-                             "版面模型在 CPU 上，GPU 只用识别模型那张卡；换卡请在识别模型行选择")
-            page.select_option(both, "0")
-            self.assertEqual(follows.inner_text(), "随识别模型 · B70 #1")
-            # running: the card it is on, whatever was picked
-            services[2].update(state="online", card=1)
-            self.refresh(page)
-            page.wait_for_selector(both+":disabled")
-            self.assertEqual(follows.inner_text(), "随识别模型 · B70 #2")
-            services[2].update(state="stopped", card=0)
-            self.refresh(page)
-            page.wait_for_selector(both+":enabled")
-            self.assertEqual(follows.inner_text(), "随识别模型 · B70 #1")
+            self.assertEqual(page.locator("#ocrRows .ocrRow:not(.head) b").all_inner_texts(), ["版面分析", "识别模型"])
+            self.assertTrue(page.is_disabled("#libDeploy"))
+            self.assertEqual(page.input_value("#libDeploy"), "split")
+            self.assertTrue(page.is_hidden("#libStdBox"))
+            layout = page.locator('#ocrRows .ocrRow[data-step="layout"]')
+            self.assertEqual(layout.locator("select").count(), 0)
+            self.assertIn("CPU", layout.inner_text())
             page.select_option(both, "1")
+            self.assertEqual(page.evaluate("currentOcr()"), dict(impl="vl", deploy="split", steps=dict(
+                layout=dict(device="CPU"), vlrec=dict(device="B70", card=1))))
             page.click("#ocrStartAll")
             page.wait_for_function("!startingCombo && !working")
             self.assertEqual([(a["id"], a.get("settings")) for a in started],
-                             [("B70/vLLM/ocrvl", {"card": 1}), ("ocr_vl:B70", None)])
+                             [("ocr_vl:CPU", None), ("B70/vLLM/ocrvl", {"card": 1})])
+            # 02 has a card for each of the two, leading to its row
+            self.assertEqual(page.locator("#offline [data-stage=layout], #offline [data-stage=vlrec]").count(), 2)
+            page.click("#offline [data-stage=vlrec]")
+            self.assertEqual(page.evaluate("document.activeElement.dataset.card"), "B70/vLLM/ocrvl")
             browser.close()
 
-    def test_device_boxes_leave_ocr_to_the_ocr_setup(self):
+    def test_each_step_of_a_split_pipeline_picks_its_device(self):
+        kinds = ["std_doc_ori", "std_unwarp", "std_det", "std_line_ori", "std_rec"]
+        services = [service(f"{d}/{k}", [k], d, "stopped", model=k) for d in ("CPU", "UHD770") for k in kinds]
+        services += [service("ocr_vl:CPU", ["ocr_vl"], "CPU", "stopped"),
+                     service("ocr_vl:UHD770", ["ocr_vl"], "UHD770", "stopped"),
+                     service("ocrvl_ov:UHD770", ["ocrvl_ov"], "UHD770", "stopped")]
+        with sync_playwright() as pw:
+            browser, page, _ = self.open(pw, session_for(services, []), services, library=True)
+            posts = self.library(page)
+            page.add_init_script("localStorage.ocrDeploy='split'")
+            page.goto("http://fixture/")
+            page.wait_for_selector('select[data-field="std_det-device"]', state="attached")
+            self.assertEqual(page.locator("#ocrRows select").count(), 5)
+            page.evaluate("document.querySelector('#ocrConfig').closest('details')?.setAttribute('open','')")
+            page.select_option('select[data-field="std_det-device"]', "CPU")
+            steps = page.evaluate("currentOcr().steps")
+            self.assertEqual({k: v["device"] for k, v in steps.items()},
+                             {k: "CPU" if k == "std_det" else "UHD770" for k in kinds})
+            self.assertEqual(page.evaluate("ocrServices().map(s => s.id)"),
+                             [("CPU/" if k == "std_det" else "UHD770/") + k for k in kinds])
+            # with an integrated GPU the VL pipeline can also be one process there
+            page.select_option("#libImpl", "vl")
+            self.assertEqual(page.locator("#libDeploy option").evaluate_all("o => o.map(x => x.value)"),
+                             ["whole", "split"])
+            page.select_option("#libDeploy", "split")
+            page.wait_for_selector('#ocrRows .ocrRow[data-step="vlrec"]')
+            self.assertEqual(page.evaluate("currentOcr().steps"),
+                             dict(layout=dict(device="CPU"), vlrec=dict(device="UHD770")))
+            page.select_option("#libDeploy", "whole")
+            self.assertEqual(page.locator("#libStd option").evaluate_all("o => o.map(x => x.value)"), ["UHD770"])
+            page.select_option("#libImpl", "vlov")
+            self.assertEqual(page.input_value("#libDeploy"), "whole")
+            self.assertTrue(page.is_disabled("#libDeploy"))
+            # configurations saved before each step had its own device
+            old = "c => readOcr(c)"
+            self.assertEqual(page.evaluate(old, dict(impl="vl", deploy="whole", std="B70")), dict(
+                impl="vl", deploy="split", steps=dict(layout=dict(device="CPU"), vlrec=dict(device="B70"))))
+            self.assertEqual(page.evaluate(old, dict(impl="official", deploy="split", std="CPU"))["steps"],
+                             {k: dict(device="CPU") for k in kinds})
+            self.assertEqual(posts, [])
+            browser.close()
+
+    def test_device_boxes_show_ocr_but_leave_it_to_the_ocr_setup(self):
         services = [service("CPU/rr", ["rerank"], "CPU", "stopped"),
-                    service("B70/vLLM/ocrvl", ["vllm_ocrvl"], "B70", model="PaddleOCR-VL-1.8-0.9B"),
-                    service("ocr_vl:B70", ["ocr_vl"], "B70", "stopped", model="PaddleOCR-VL 1.8")]
+                    service("B70/vLLM/ocrvl", ["vllm_ocrvl"], "B70", model="PaddleOCR-VL-1.8-0.9B", cards=2, card=1),
+                    service("ocr_vl:CPU", ["ocr_vl"], "CPU", "stopped", model="PaddleOCR-VL 1.8"),
+                    service("CPU/std_det", ["std_det"], "CPU", "stopped")]
         boxed = "nodes=>nodes.map(e=>e.dataset.endpoint)"
         with sync_playwright() as pw:
-            # running but not listed, and listed: neither is shown or started with the set
+            # listed or not, a set neither starts nor saves them
             for board in (["CPU/rr"], [s["id"] for s in services]):
                 browser, page, _ = self.open(pw, session_for(services, ["rerank"]), services, board=board,
                                              library=True)
                 self.library(page)
+                page.add_init_script("localStorage.ocrDeploy='split'")
                 page.goto("http://fixture/")
                 page.wait_for_selector("#serviceList .svcRow")
+                page.select_option("#libImpl", "vl")
                 page.evaluate("detected.gpus=[{name:'Arc Pro B70',count:2,integrated:false}];serviceView()")
-                self.assertEqual(page.locator("#serviceList [data-endpoint]").evaluate_all(boxed), ["CPU/rr"])
+                # the running one and those the setup needs; std_det is neither
+                self.assertEqual(page.locator("#serviceList [data-endpoint]").evaluate_all(boxed),
+                                 ["CPU/rr", "ocr_vl:CPU", "B70/vLLM/ocrvl"])
+                second = page.locator("#serviceList .hw", has_text="#2")
+                self.assertEqual(second.locator("[data-endpoint]").evaluate_all(boxed), ["B70/vLLM/ocrvl"])
                 self.assertEqual(page.evaluate("[...members()]"), ["CPU/rr"])
                 self.assertIn("(1)", page.inner_text("#boards button.primary"))
                 self.assertEqual(page.evaluate("endpointId"), "CPU/rr")  # though an OCR service runs
+                row = page.locator("#serviceList .svcRow", has=page.locator('[data-endpoint="ocr_vl:CPU"]'))
+                self.assertEqual(row.locator("button:visible").count(), 1)  # only the one that selects it
+                self.assertIn("OCR · 在 OCR 配置中操作", row.inner_text())
+                self.assertNotIn("组合外", row.inner_text())
+                page.evaluate("endpointId='ocr_vl:CPU';serviceView()")
+                for control in ("#serviceStart", "#serviceStop", "#deployment"):
+                    self.assertTrue(page.is_hidden(control), control)
+                page.evaluate("endpointId='CPU/rr';serviceView()")
+                self.assertFalse(page.locator("#serviceStart").evaluate("e => e.hidden"))
                 browser.close()
 
     def test_an_exited_container_can_be_started(self):

@@ -12,7 +12,7 @@ const deviceName=d=>d==='UHD770'?'iGPU '+site.igpu:d?.replace(/^UHD770\//,'iGPU/
 const ocrRoles=['det','rec'],offlineSteps=offline.filter(k=>!ocrRoles.includes(k));
 const stageKey=k=>ocrRoles.includes(k)?'ocr':k;
 // Stand-alone services: added after the stage lists so they never appear in the flow.
-Object.assign(labels,{vllm_embedding:'向量编码 Embedding',vllm_rerank:labels.rerank,siglip:'图文编码 SigLIP',siglip_int8:'图文编码 SigLIP',whisper:labels.asr,vl_embedding:'多模态向量 VL-Embedding',vl_rerank:'多模态重排 VL-Reranker',vllm_vl_embedding:'多模态向量 VL-Embedding',vllm_vl_rerank:'多模态重排 VL-Reranker',ocr_std:'OCR 服务（官方整条） OCR pipeline',ocr_own:'OCR 服务（本项目整条） OCR pipeline',ocr_vl:'PaddleOCR-VL 官方流水线 OCR pipeline',ocr_vlov:'PaddleOCR-VL 优化版 OCR pipeline',vllm_ocrvl:'PaddleOCR-VL 识别模型 OCR VLM',std_doc_ori:'文档方向分类 Doc orientation',std_unwarp:'扭曲矫正 Unwarping',std_det:'文字检测（官方）',std_line_ori:'行方向分类 Line orientation',std_rec:'文字识别（官方）'});
+Object.assign(labels,{vllm_embedding:'向量编码 Embedding',vllm_rerank:labels.rerank,siglip:'图文编码 SigLIP',siglip_int8:'图文编码 SigLIP',whisper:labels.asr,vl_embedding:'多模态向量 VL-Embedding',vl_rerank:'多模态重排 VL-Reranker',vllm_vl_embedding:'多模态向量 VL-Embedding',vllm_vl_rerank:'多模态重排 VL-Reranker',ocr_std:'OCR 服务（官方整条） OCR pipeline',ocr_own:'OCR 服务（本项目整条） OCR pipeline',ocr_vl:'PaddleOCR-VL 版面与流程服务 OCR pipeline',ocr_vlov:'PaddleOCR-VL OpenVINO 优化流程 OCR pipeline',vllm_ocrvl:'PaddleOCR-VL 识别模型 OCR VLM',ocrvl_ov:'PaddleOCR-VL 识别模型（OpenVINO） OCR VLM',std_doc_ori:'文档方向分类 Doc orientation',std_unwarp:'扭曲矫正 Unwarping',std_det:'文字检测（官方）',std_line_ori:'行方向分类 Line orientation',std_rec:'文字识别（官方）'});
 const site=(()=>{
  const base={name:'P1',cpu:'Intel Core i7-13700',cpu_short:'i7-13700',igpu:'UHD 770',third:'B70',dgpu:'Arc Pro B70',llm_remote:false,llm_local:false,llm_none:false,llm_variant:null,hub_port:null};
  try{return {...base,...JSON.parse($('#site').textContent)}}catch{return base}
@@ -228,7 +228,7 @@ function pickView(k){
  button.hidden=!(ocr||absent&&!current&&known());
  button.textContent=ocr?'在 01 修改 / Change in 01':'去 01 部署 / Deploy in 01';
  if(!current&&!absent&&s?.state!=='online')$('#nodeError').textContent=ocr?'所需服务未就绪，请在 01 启动 / Not ready':'所选服务未就绪，请在 01 启动或改选 / Not ready';
- $('#constraint').textContent=ocr?'在 01 的 OCR 配置选择 / Picked in 01'
+ $('#constraint').textContent=ocr?'在 01 OCR 配置中选择 / Picked in 01'
   :(role==='answer'?'规划、检索词与回答共用一个大模型；':'')+'候选是 01 设备框里已部署的模型，启停在 01';
 }
 let opener='';
@@ -419,6 +419,9 @@ function endpointView(){
  text($('#serviceHint'),[blocked,unavailable===blocked?'':unavailable,duration||'计时范围 1–300 s'].filter(Boolean).join(' · '));
  const risk=$('#serviceRisk');text(risk,npuPictureRisk(s)?npuPictureNote:'');risk.hidden=!npuPictureRisk(s);
  window.renderDeployment?.(s,working||!fresh||s.busy);
+ const ocr=isOcr(s);
+ $('#serviceStart').hidden=$('#serviceStop').hidden=ocr;
+ if(ocr)$('#deployment').hidden=true;
 }
 // What each test sends and reports, per role. Keep in step with probe.py and extra_models.py.
 const llmOutput='非空文本（流式）',llmMetrics='首字 TTFT、每 token TPOT =（总耗时 − TTFT）÷（输出 token − 1）、输出 tokens/s（含首字等待）、输入与输出长度、QPS';
@@ -442,13 +445,14 @@ const testSpecs={
  vllm_vl_embedding:['多模态向量（vLLM，图文）','embedding/ 文件里的文本（默认 query_1.json），另加 1 张图（det/notice_page.png）','文件中的条数 + 1 张图','每条、每张图各 1 个 2,048 维向量','inputs/s、QPS'],
  vllm_vl_rerank:['多模态重排（vLLM，图文）','rerank/ 文件（默认 docs_4.json），另加 1 张图（det/notice_page.png）作候选','文件中的对数 + 1 张图','每对 1 个相关度分数',batchMetrics('pairs')],
  vllm_ocrvl:['PaddleOCR-VL 识别模型（vLLM）','det/ 里的 PNG 页面整张送给识别模型（不做版面分析）','1 张图','识别出的文字','images/s、QPS'],
+ ocrvl_ov:['PaddleOCR-VL 识别模型（OpenVINO）','det/ 里的 PNG 页面整张送给识别模型（不做版面分析）','1 张图','识别出的文字','images/s、QPS'],
  vllm_rerank:['重排（vLLM）','rerank/ 文件（默认 docs_4.json）','文件中的对数','每对 1 个相关度分数',batchMetrics('pairs')]};
 testSpecs.siglip_int8=testSpecs.siglip;
 for(const [role,name,input] of [['std_doc_ori','文档方向分类','det/ 里的页面缩放到 224×224'],['std_unwarp','扭曲矫正','det/ 里的页面缩放到 736×960'],
  ['std_det','文字检测（官方模型）','det/ 里的页面缩放到 736×960'],['std_line_ori','行方向分类','rec/ 里的单行文字缩放到 160×80'],['std_rec','文字识别（官方模型）','rec/ 里的单行文字缩放到 320×48']])
  testSpecs[role]=[name,input+'；只测模型本身，不含前后处理','1 张图','非空输出',role==='std_line_ori'||role==='std_rec'?'lines/s、QPS':'pages/s、QPS'];
 for(const [role,name] of [['ocr_std','官方 OCR 整条服务'],['ocr_own','本项目 OCR 整条服务'],
- ['ocr_vl','PaddleOCR-VL 官方流水线'],['ocr_vlov','PaddleOCR-VL OpenVINO 优化版']])
+ ['ocr_vl','PaddleOCR-VL 版面与流程服务'],['ocr_vlov','PaddleOCR-VL OpenVINO 优化流程']])
  testSpecs[role]=[name,'det/ 里的 PNG 页面，走整条 OCR 流水线（含前后处理）','1 页','识别出的文字','pages/s、QPS'];
 function testDocView(role){
  const root=$('#testDocBody');
@@ -590,7 +594,7 @@ function modelRow(key){
  add.type=remove.type='button';add.title='加入本组合 / Add to the set';remove.title='从 01 设备框移除 / Remove';
  tools.append(add,remove);
  row.append(name,el('div','','svcPrecision'),el('div','','svcEngine'),el('div','','svcParams'),el('div','','svcWeight'),
-  el('div','','svcMem'),pick,act,tools,el('div','','svcNote'));
+  el('div','','svcMem'),pick,act,tools,el('div','','svcNote'),el('div','OCR · 在 OCR 配置中操作','svcOcr'));
  const select=()=>{endpointId=pick.dataset.endpoint;serviceView()};
  pick.onclick=select;
  row.onclick=e=>{if(!e.target.closest('button'))select()};
@@ -604,7 +608,7 @@ function modelRow(key){
 }
 function fillRow(row,s){
  const [name,precision,engine,params,weight,held,pick,act,tools,note]=row.children,blocked=actionBlock(s);
- const outside=!!board.active&&!board.list.includes(s.id);
+ const ocr=isOcr(s),outside=!ocr&&!!board.active&&!board.list.includes(s.id);
  text(name.firstChild,shortModel(s));
  text(name.lastChild,groupName(s).split(' ')[0]+(outside?' · 组合外':'')+(npuPictureRisk(s)?' · ⚠ 图文未验证':''));
  name.title=npuPictureRisk(s)?npuPictureNote:'';
@@ -620,15 +624,18 @@ function fillRow(row,s){
  act.style.visibility=s.managed?'':'hidden';
  act.disabled=!!blocked;act.title=blocked;
  text(act,actionOf(s)==='start'?'启动':'停止');
+ act.hidden=tools.hidden=ocr;row.lastChild.hidden=!ocr;
  tools.children[0].hidden=!outside;
  tools.children[1].hidden=isRunning(s);
- const why=startable(s)?failures.get(s.id)||'':'';
+ const why=!ocr&&startable(s)?failures.get(s.id)||'':'';
  text(note,why);note.hidden=!why;
 }
 function deployedView(){
  const root=$('#serviceList'),listed=members(),placed=new Set();
- for(const s of services)if(isRunning(s))kept.add(s.id);
- const shown=services.filter(s=>!isOcr(s)&&(listed.has(s.id)||isRunning(s)||kept.has(s.id)));
+ for(const s of services)if(isRunning(s)&&!isOcr(s))kept.add(s.id);
+ // Of the OCR models not running, only those the current OCR setup needs.
+ const needed=new Set((window.ocrServices?.()||[]).map(s=>s.id));
+ const shown=services.filter(s=>isRunning(s)||(isOcr(s)?needed.has(s.id):listed.has(s.id)||kept.has(s.id)));
  const blocks=hardwareBlocks(shown);
  for(const block of blocks)for(const s of block.models)placed.add(s.id);
  const other=shown.filter(s=>!placed.has(s.id));
@@ -649,7 +656,7 @@ function deployedView(){
   const box=blockNodes.get(key),[head,rows,idle]=box.children,[,,counts,select]=head.children;
   box.toggleAttribute('data-remote',!!block.remote);
   text(counts,`${count(block.models.length)} 个模型 · ${count(block.models.filter(s=>s.state==='online').length)} 在线`);
-  // OCR models are run from the OCR setup above, not from here.
+  // OCR models are picked and run in the OCR setup above, not added here.
   const choices=services.filter(s=>block.devices.includes(s.device)&&!shown.includes(s)&&!isOcr(s));
    // A device this platform has no service for (an NPU) offers nothing to add.
   const usable=services.some(s=>block.devices.includes(s.device));
@@ -735,7 +742,7 @@ function syncPicks(){
 }
 // library.js keeps the OCR rows of 01 in step with the services.
 let afterServices=()=>{};
-const isOcr=s=>s.roles.some(r=>r==='det'||r==='rec'||r==='vllm_ocrvl'||r.startsWith('std_')||r.startsWith('ocr_'));
+const isOcr=s=>s.roles.some(r=>r==='det'||r==='rec'||r==='vllm_ocrvl'||r==='ocrvl_ov'||r.startsWith('std_')||r.startsWith('ocr_'));
 // Qwen3-VL with pictures on an NPU is offered but unproven: 358H lost SSH after such a test.
 const npuPictureRisk=s=>!!s&&s.device==='NPU'&&!!s.pictures&&s.roles.some(r=>r==='vl_embedding'||r==='vl_rerank');
 const npuPictureNote='⚠ NPU 图文未验证：358H 曾在 NPU 图文测试后失去 SSH，测试或多模态建库前请确认可现场重启 / Unverified on NPU';
@@ -961,6 +968,7 @@ function lampState(node){
  else if(k==='doc'&&side==='offline'&&buildState.vl!==undefined)used=[buildState.vl];
  else if(k==='pipeline'){used=[buildState.service];stage='ocr'}
  else if(k.startsWith('std_')){used=[buildState.std[k]];stage='ocr'}
+ else if(k==='layout'||k==='vlrec'){used=[buildState.vlSteps[k]];stage='ocr'}
  else{
   const stand=side==='online'?vlService(k):undefined;
   used=stand!==undefined?[stand]:(k==='ocr'?ocrRoles:[k]).filter(isModel)
@@ -1056,7 +1064,10 @@ function stageCard(stage,cn,en,lines,service,target){
   if(service?.state!=='online')meta.append(el('span',service?`${serviceStates[service.state]} / Not ready`:'未部署',notStarted(service)?'issue idle':'issue'));
  }else meta.append(el('b','CPU'));
  node.dataset.stage=stage;node.tabIndex=0;node.setAttribute('role','button');
- node.onclick=()=>{unfold($(target));$(target).scrollIntoView({block:'center'});$(target).focus({preventScroll:true})};
+ node.onclick=()=>{
+  const row=$(`#ocrRows [data-step="${stage}"]`),at=row||$(target);
+  unfold(at);at.scrollIntoView({block:'center'});(row?row.querySelector('select:enabled'):at)?.focus({preventScroll:true});
+ };
  node.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();node.onclick()}};
  node.append(el('strong',cn),el('small',en),meta,el('em',buildState.active.includes('ocr')?'运行 running':'建库时执行'),el('span','✎ 在 01 选择','nodeAction'));
  return node;
@@ -1073,7 +1084,12 @@ function wholeCard(){
 function officialCards(){
  return [stageCard('render','页面渲染','Render page',['pypdfium2 · 放大 2 倍'],undefined,'#libImpl'),
   ...[['std_doc_ori','文档方向分类','Doc orientation'],['std_unwarp','扭曲矫正','Unwarping'],['std_det','文字检测','Detection'],['std_line_ori','行方向分类','Line orientation'],['std_rec','文字识别','Recognition']]
-   .map(([kind,cn,en])=>{const s=buildState.std[kind];return stageCard(kind,cn,en,s?[s.model,s.precision]:[],s||null,'#libStd')})];
+   .map(([kind,cn,en])=>{const s=buildState.std[kind];return stageCard(kind,cn,en,s?[s.model,s.precision]:[],s||null,'#ocrConfig')})];
+}
+// The official VL pipeline split in two services.
+function vlCards(){
+ return [['layout','版面分析','Layout analysis'],['vlrec','识别模型','VL recognition']]
+  .map(([step,cn,en])=>{const s=buildState.vlSteps[step];return stageCard(step,cn,en,s?[s.model,s.precision]:[],s||null,'#ocrConfig')});
 }
 // The picture encoder only takes part in building, so its card exists only for such a pipeline.
 function imageCard(){
@@ -1158,6 +1174,7 @@ function flow(list,nodes={},reuse=false){
   if(buildState.impl==='official')cards.splice(at,1,...whole?[wholeCard()]:officialCards());
   else{
    if(whole)cards.splice(at,1,wholeCard());
+   else if(buildState.impl==='vl')cards.splice(at,1,...vlCards());
    cards.splice(offlineSteps.indexOf('parse')+1,0,...pdfCards());
   }
  }
@@ -1208,7 +1225,7 @@ function busy(active){
 // The headline ones are what that kind of model is judged by, and are highlighted.
 const metricKinds={llm:['plan','terms','answer'],asr:['asr','whisper'],
  embedding:['query_embedding','vl_embedding','vllm_embedding','vllm_vl_embedding','doc'],rerank:['rerank','vl_rerank','vllm_rerank','vllm_vl_rerank'],
- det:['det','std_det','std_doc_ori','std_unwarp','ocr_std','ocr_own','ocr_vl','ocr_vlov','vllm_ocrvl'],rec:['rec','std_rec','std_line_ori'],match:['siglip','siglip_int8']};
+ det:['det','std_det','std_doc_ori','std_unwarp','ocr_std','ocr_own','ocr_vl','ocr_vlov','vllm_ocrvl','ocrvl_ov'],rec:['rec','std_rec','std_line_ori'],match:['siglip','siglip_int8']};
 function modelMetrics(role,s){
  const kind=Object.keys(metricKinds).find(k=>metricKinds[k].includes(role)),batch=s.items>1;
  const qps=['请求吞吐 / QPS',s.rps];
@@ -1251,6 +1268,8 @@ const modelColors={'bge-large-zh-v1.5':'#2563eb','bge-reranker-large':'#7c3aed',
 const modelColor=model=>modelColors[model.replace('BAAI/','')]||'#94a3b8';
 // Cards are numbered as the device boxes name them; the services count them from 0.
 const cardName=i=>`B70 #${i+1}`;
+// The card a B70 model is listed under: the one it runs on, else the one it would start on.
+const boxCard=s=>!startable(s)&&s.card!=null?s.card:window.ocrPlacement?.(s)?.card??s.card??0;
 function hardwareBlocks(shown){
  const gpus=detected.gpus||[],integrated=gpus.find(g=>g.integrated),cards=gpus.filter(g=>!g.integrated);
  // A machine whose large model runs on the integrated GPU keeps it in the B70 column.
@@ -1270,7 +1289,7 @@ function hardwareBlocks(shown){
  for(const g of cards)for(let n=0;n<g.count;n++,index++)blocks.push({tag:'dGPU',
   name:cards.length>1||g.count>1?`${g.name} #${index+1}`:g.name,
   ...!local?none:{devices:index?[]:['B70'],
-   models:shown.filter(s=>s.device==='B70'&&((s.card??0)===index||s===llm&&index<spread))}});
+   models:shown.filter(s=>s.device==='B70'&&(boxCard(s)===index||s===llm&&index<spread))}});
  if(site.llm_remote||!cards.length&&!site.llm_local&&!site.llm_none)
   blocks.push({tag:site.llm_remote?'远程':'dGPU',name:site.dgpu,...on(['B70']),remote:site.llm_remote});
  return blocks;
