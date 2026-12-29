@@ -2,6 +2,7 @@ import argparse
 import functools
 import asyncio
 import base64
+import gzip
 import json
 import logging
 import re
@@ -181,6 +182,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def send(self, status, data=b"", mime="application/json", download=False):
         self.send_response(status)
+        # the page is several hundred KB of text and polls JSON; a slow link needs it small
+        text = mime.startswith("text/") or mime == "application/json"
+        if text and len(data) > 1024 and "gzip" in self.headers.get("Accept-Encoding", ""):
+            data = gzip.compress(data, 5)
+            self.send_header("Content-Encoding", "gzip")
         self.send_header("Content-Type", mime + "; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")

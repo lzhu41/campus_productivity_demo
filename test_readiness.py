@@ -1,4 +1,5 @@
 import base64
+import gzip
 import json
 from email.message import Message
 import tempfile
@@ -224,6 +225,14 @@ class HttpWorkflowTests(unittest.TestCase):
                     self.assertEqual(json.loads(response.read())["rows"], [])
                 with opener.open(f"http://127.0.0.1:{srv.server_port}/results.csv", timeout=4) as response:
                     self.assertIn("campus-results-", response.headers["Content-Disposition"])
+                packed = Request(f"http://127.0.0.1:{srv.server_port}/testdata", headers={"Accept-Encoding": "gzip, br"})
+                with opener.open(packed, timeout=4) as response:
+                    self.assertEqual(response.headers["Content-Encoding"], "gzip")
+                    body = response.read()
+                    self.assertEqual(int(response.headers["Content-Length"]), len(body))
+                with opener.open(f"http://127.0.0.1:{srv.server_port}/testdata", timeout=4) as response:
+                    self.assertIsNone(response.headers["Content-Encoding"])
+                    self.assertEqual(json.loads(response.read()), json.loads(gzip.decompress(body)))
                 for path, status in (("asr/zh_10s.wav", 200), ("asr/%2e%2e%2fREADME.md", 404), ("asr/nope.wav", 404)):
                     try:
                         response = opener.open(f"http://127.0.0.1:{srv.server_port}/testdata/{path}", timeout=4)
