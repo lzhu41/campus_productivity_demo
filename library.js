@@ -181,7 +181,7 @@ function cardSelect(name,s){
  select.value=shownCard(s);
  select.disabled=running;
  select.title=running?`已在 ${s.card!=null?cardName(s.card):'B70'} 上运行；换卡请先停止`:'启动时用这张卡';
- select.onchange=()=>{ocrCards[s.id]=+select.value;localStorage.ocrCards=JSON.stringify(ocrCards);select.blur();ocrView();deployedView()};
+ select.onchange=()=>{ocrCards[s.id]=+select.value;localStorage.ocrCards=JSON.stringify(ocrCards);select.blur();ocrView()};
  return select;
 }
 async function stopAll(){
