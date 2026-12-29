@@ -225,14 +225,21 @@ class HttpWorkflowTests(unittest.TestCase):
                     self.assertEqual(json.loads(response.read())["rows"], [])
                 with opener.open(f"http://127.0.0.1:{srv.server_port}/results.csv", timeout=4) as response:
                     self.assertIn("campus-results-", response.headers["Content-Disposition"])
-                packed = Request(f"http://127.0.0.1:{srv.server_port}/testdata", headers={"Accept-Encoding": "gzip, br"})
+                packed = Request(f"http://127.0.0.1:{srv.server_port}/testdata", headers={"Accept-Encoding": "GZip, br"})
                 with opener.open(packed, timeout=4) as response:
                     self.assertEqual(response.headers["Content-Encoding"], "gzip")
+                    self.assertEqual(response.headers["Vary"], "Accept-Encoding")
                     body = response.read()
                     self.assertEqual(int(response.headers["Content-Length"]), len(body))
                 with opener.open(f"http://127.0.0.1:{srv.server_port}/testdata", timeout=4) as response:
                     self.assertIsNone(response.headers["Content-Encoding"])
+                    self.assertEqual(response.headers["Vary"], "Accept-Encoding")
                     self.assertEqual(json.loads(response.read()), json.loads(gzip.decompress(body)))
+                wav = Request(f"http://127.0.0.1:{srv.server_port}/testdata/asr/zh_10s.wav",
+                              headers={"Accept-Encoding": "gzip"})
+                with opener.open(wav, timeout=4) as response:
+                    self.assertIsNone(response.headers["Content-Encoding"])
+                    self.assertIsNone(response.headers["Vary"])
                 for path, status in (("asr/zh_10s.wav", 200), ("asr/%2e%2e%2fREADME.md", 404), ("asr/nope.wav", 404)):
                     try:
                         response = opener.open(f"http://127.0.0.1:{srv.server_port}/testdata/{path}", timeout=4)

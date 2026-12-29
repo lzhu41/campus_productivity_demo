@@ -184,7 +184,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         # the page is several hundred KB of text and polls JSON; a slow link needs it small
         text = mime.startswith("text/") or mime == "application/json"
-        if text and len(data) > 1024 and "gzip" in self.headers.get("Accept-Encoding", ""):
+        if text:
+            self.send_header("Vary", "Accept-Encoding")
+        if text and len(data) > 1024 and "gzip" in self.headers.get("Accept-Encoding", "").lower():
             data = gzip.compress(data, 5)
             self.send_header("Content-Encoding", "gzip")
         self.send_header("Content-Type", mime + "; charset=utf-8")
