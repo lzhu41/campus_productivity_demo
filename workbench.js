@@ -65,7 +65,7 @@ function text(node,value){
  if(node.textContent!==value)node.textContent=value;
 }
 function nodeGates(){
- if(!panelKey||current||extraRoles.includes(panelKey))return;
+ if(!panelKey||current||panelKey==='ocr'||extraRoles.includes(panelKey))return;
  const reason=working?pending:!readyStep(panelKey)?'请在 01 启动所需服务 / Start the service in 01':'';
  const duration=$('#duration').validity.valid?'':invalidDuration;
  gate('quick',reason);gate('minute',reason||duration);
@@ -93,8 +93,8 @@ const vlIndex=id=>info.index_pipelines?.[id]==='multimodal';
 const multimodalNow=()=>current?['ask','bench'].includes(current.kind)&&!!current.profile?.query_embedding?.[0]?.startsWith('Qwen3-VL'):vlIndex($('#index').value);
 // The service that stands in for a stage; undefined where the route decides, null where 01 picked none.
 const vlService=k=>vlStage[k]&&multimodalNow()?chainService(vlStage[k].slice(5)):undefined;
-// The service a step uses: OCR as 01's setup says, every other step as picked in 02.
-const effective=k=>ocrRoles.includes(k)?endpointFor(k,draftRoute[k])||null:chainService(roleOf(k));
+// The service a step uses, as picked in 02.
+const effective=k=>chainService(roleOf(k));
 const readyStep=k=>isModel(k)?fresh&&effective(k)?.state==='online':ready(k,route()[k]);
 const peripheral=['det','rec','doc','asr','query_embedding','rerank'];
 const isModel=k=>Object.values(info.options[k]||{}).some(v=>v.model);
@@ -107,7 +107,7 @@ const available=r=>Object.keys(info.options).every(k=>ready(k,r[k]));
 function visibleProfile(){
  if(current)return current.profile;
  const profile={...info.profile};
- for(const [key,id] of Object.entries(route()))profile[key]=!ocrRoles.includes(key)&&isModel(key)&&!effective(key)
+ for(const [key,id] of Object.entries(route()))profile[key]=isModel(key)&&!effective(key)
   ?[noModel(roleOf(key)),'—','—','N/A','未就绪 / Offline','N/A']
   :info.options[key][id]?.profile||[...info.profile[key].slice(0,4),'未就绪 / Offline','N/A'];
  for(const key of Object.keys(vlStage)){
@@ -154,11 +154,11 @@ function routes(saved){
  $('#preset').textContent=`模型目录 / Inventory · ${Object.keys(info.inventory).length} · 展开查看状态与原因`;
  $('#policy').textContent=mode==='external'?'各步骤的模型在 02 链路图上选择，候选是 01 设备框里的服务；规划、检索词与回答共用一个大模型 · 工具 CPU':
   '规则规划与回答 / Rules · 工具 CPU';
- // A model step holds a pick only; OCR and fixed steps start from the default.
+ // A model step holds a pick only; fixed steps start from the default.
  const stored=storedRoute(),base=firstRoute();
  draftRoute={};
  for(const k of Object.keys(info.options)){
-  const v=[saved?.[k],stored[k]].find(v=>info.options[k][v])??(ocrRoles.includes(k)||!isModel(k)?base[k]:undefined);
+  const v=[saved?.[k],stored[k]].find(v=>info.options[k][v])??(isModel(k)?undefined:base[k]);
   if(v!==undefined)draftRoute[k]=v;
  }
  describe();
@@ -172,13 +172,23 @@ const tools={
 const isPick=k=>extraRoles.includes(k)||isModel(k);
 function panel(){
  const k=panelKey,extra=extraRoles.includes(k);
+ const ocr=k==='ocr'||ocrRoles.includes(k);
  $('#editorTitle').textContent=extra?stepNames[k]:labels[stageKey(k)];
- $('#ocrRoles').hidden=!ocrRoles.includes(k);
+ $('#ocrRoles').hidden=!ocrRoles.includes(k)||!!current||!ocrSplit();
+ $('#ocrPickBox').hidden=!ocr||!window.ocrInfo;
+ for(const id of ['libImpl','libDeploy','libStd'])$('#'+id).disabled=!!current||id==='libDeploy'&&['vl','vlov'].includes($('#libImpl').value);
+ $('#ocrStepList').hidden=k!=='ocr';
+ $('#editorInfo').hidden=k==='ocr';
  for(const b of document.querySelectorAll('#ocrRoles button'))b.setAttribute('aria-pressed',b.dataset.role===k);
  $('#nodePick').hidden=!isPick(k);
  $('#nodeModel').disabled=!!current||working;
  $('#panelStop').hidden=current?.status!=='running';
  $('#nodeResult').textContent='';
+ if(k==='ocr'){
+  ocrList();$('#nodeSettings').hidden=true;
+  if(current)$('#nodeResult').textContent=`只读 / Read only · ${states[current.status]}`;
+  return;
+ }
  if(extra){
   // these have no profile in the route and are tested from 01's device boxes
   const s=chainService(k);
@@ -205,7 +215,7 @@ function panel(){
   if(ocrRoles.includes(k)&&n?.state==='failed')$('#nodeResult').textContent+='\n'+(row.error||current.problem||'');
  }else nodeGates();
 }
-const pickPool=k=>ocrRoles.includes(k)?[]:chainPool(roleOf(k)).filter(inBoard);
+const pickPool=k=>chainPool(roleOf(k)).filter(inBoard);
 const choiceSignature=k=>JSON.stringify([known(),$('#index').value,...[effective(k),...pickPool(k)].map(s=>s&&[s.id,s.state])]);
 // A query must be embedded by the model and precision that embedded the library picked in 04.
 function mismatched(s){
@@ -214,26 +224,27 @@ function mismatched(s){
 }
 const describeService=s=>`${shortModel(s)} · ${shortPrecision(s)} · ${shortEngine(s)} · ${deviceName(s.device)} · ${serviceStates[s.state]}`;
 function pickView(k){
- const ocr=ocrRoles.includes(k),role=roleOf(k),select=$('#nodeModel'),button=$('#toBoard'),note=$('#nodeText');
+ const role=roleOf(k),select=$('#nodeModel'),button=$('#toBoard'),note=$('#nodeText');
  $('#editor').dataset.choices=choiceSignature(k);
  const s=current&&!extraRoles.includes(k)?endpointFor(k,current.route[k]):effective(k);
  const pool=current?(s?[s]:[]):pickPool(k);
  const label=x=>describeService(x)+(role==='query_embedding'&&!current&&mismatched(x)?' · 与当前资料库不匹配':'')
   +(npuPictureRisk(x)?' · ⚠ 未验证':'');
- select.hidden=ocr||!pool.length;
+ select.hidden=!pool.length;
  select.replaceChildren(...s?[]:[new Option('选择 / Pick','')],...pool.map(x=>new Option(label(x),x.id)));
  select.value=s?.id||'';
- const absent=!ocr&&!pool.length;
- text(note,ocr?(s?describeService(s):'01 未选择 / Not picked in 01'):absent?noModel(role):'');
- button.hidden=!(ocr||absent&&!current&&known());
- button.textContent=ocr?'在 01 修改 / Change in 01':'去 01 部署 / Deploy in 01';
- if(!current&&!absent&&s?.state!=='online')$('#nodeError').textContent=ocr?'所需服务未就绪，请在 01 启动 / Not ready':'所选服务未就绪，请在 01 启动或改选 / Not ready';
- $('#constraint').textContent=ocr?'在 01 的 OCR 配置选择 / Picked in 01'
-  :(role==='answer'?'规划、检索词与回答共用一个大模型；':'')+'候选是 01 设备框里已部署的模型，启停在 01';
+ const absent=!pool.length;
+ text(note,absent?noModel(role):'');
+ button.hidden=!(absent&&!current&&known());
+ button.textContent='去 01 部署 / Deploy in 01';
+ if(!current&&!absent&&s?.state!=='online')$('#nodeError').textContent='所选服务未就绪，请在 01 启动或改选 / Not ready';
+ $('#constraint').textContent=(role==='answer'?'规划、检索词与回答共用一个大模型；':'')+'候选是 01 设备框里已部署的模型，启停在 01';
 }
 let opener='';
+// Only the project's own OCR split into two services picks them one by one, as det and rec.
+const ocrSplit=()=>buildState.impl===undefined||buildState.impl==='own'&&buildState.deploy==='split';
 function openNode(k){
- if(k==='ocr'){
+ if(k==='ocr'&&ocrSplit()){
   const nodes=current?.offline?.nodes||displayRow(current)?.nodes;
   k=ocrRoles.find(r=>r===current?.options.role||['running','failed'].includes(nodes?.[r]?.state))||'det';
  }
@@ -248,10 +259,19 @@ function openNode(k){
  if(!editor.open)editor.showModal();
 }
 // Scrolls to where 01 deploys what this step needs.
-function toBoard(role){
- const ocr=ocrRoles.includes(role),box=$(ocr?'#ocrConfig':'#serviceList');
+function toBoard(){
+ const box=$('#serviceList');
  unfold(box);box.scrollIntoView({block:'center'});
- (ocr?$('#ocrRows select'):box.querySelector('select.svcAdd:not([hidden])'))?.focus({preventScroll:true});
+ box.querySelector('select.svcAdd:not([hidden])')?.focus({preventScroll:true});
+}
+// The services of the OCR setup as picked above them, each as 01 has it.
+function ocrList(){
+ const box=$('#ocrStepList'),steps=window.ocrInfo?.()||[];
+ box.replaceChildren(...steps.map(([name,s])=>el('div',`${name}：${s?describeService(s):known()?'01 未部署':'…'}`,!s||s.state!=='online'?'issue idle':'')));
+ if(!current&&known()&&steps.some(([,s])=>!s)){
+  const go=el('button','去 01 部署 / Deploy in 01');go.type='button';
+  go.onclick=()=>{$('#editor').close();toBoard()};box.append(go);
+ }else box.append(el('small','启停在 01 / Start and stop in 01'));
 }
 function setupEditor(){
  const editor=$('#editor');
@@ -264,7 +284,7 @@ function setupEditor(){
   if(!s||current)return;
   setChain(role,s);describe();serviceView();openNode(panelKey);
  };
- $('#toBoard').onclick=()=>{const k=panelKey;editor.close();toBoard(k)};
+ $('#toBoard').onclick=()=>{editor.close();toBoard()};
  $('#quick').onclick=()=>start('probe',panelKey);
  $('#minute').onclick=()=>start('probe',panelKey,true);
  $('#panelStop').onclick=()=>$('#stop').click();
@@ -493,12 +513,23 @@ function members(){
  return ids;
 }
 // An answer asked for before the latest change is out of date and is dropped.
-let boardRevision=0;
+let boardRevision=0,boardSeen=false,migrating=false;
+// OCR had its own setup before it was deployed like the other models: what runs is listed, once.
+// A failure is left for the next load.
+async function migrateBoard(){
+ if(migrating||!boardSeen||!known()||localStorage.ocrBoardMigrated)return;
+ migrating=true;
+ const listed=board.list.some(id=>services.some(s=>s.id===id&&isOcr(s)));
+ for(const s of listed?[]:services.filter(s=>isOcr(s)&&isRunning(s)))
+  if(!await changeBoard({action:'add',id:s.id}))return;
+ localStorage.ocrBoardMigrated='1';
+}
 async function loadBoard(){
  const asked=boardRevision;
  try{
   const r=await fetch('/board',{cache:'no-store',signal:AbortSignal.timeout(9000)});if(!r.ok)throw Error();
   const data=await r.json();if(asked===boardRevision)board=data;
+  boardSeen=true;
  }catch{}
 }
 async function changeBoard(data){
@@ -518,12 +549,12 @@ function saveCombo(){
 // Starts what the list holds and is not running, one at a time; nothing is ever stopped here.
 async function startCombo(){
  const listed=members();
- // The large model goes last: while it loads, the card takes no other model.
- await startAll(services.filter(s=>listed.has(s.id)&&startable(s))
-  .sort((a,b)=>a.roles.includes('plan')-b.roles.includes('plan')));
+ // PaddleOCR-VL's recogniser goes first, its pipeline calls it. The large model goes last: while
+ // it loads, the card takes no other model.
+ const order=s=>s.roles.includes('vllm_ocrvl')?0:s.roles.includes('plan')?2:1;
+ await startAll(services.filter(s=>listed.has(s.id)&&startable(s)).sort((a,b)=>order(a)-order(b)));
 }
-const ocrPlace=s=>window.ocrPlacement?.(s)??null;
-async function startAll(wanted,settingsOf=ocrPlace){
+async function startAll(wanted){
  failures.clear();let done=0;
  busy(true);$('#stop').disabled=true;
  try{
@@ -531,7 +562,7 @@ async function startAll(wanted,settingsOf=ocrPlace){
    startingCombo=`启动中 ${++done} / ${wanted.length} · ${s.model.replace('BAAI/','')}`;serviceView();
    if(!s.managed){failures.set(s.id,s.reason||'不可启停 / Not managed');continue}
    for(let attempt=0;;attempt++){
-    try{const settings=settingsOf(s);await post('service',{id:s.id,action:'start',confirm:true,...settings?{settings}:{}});break}
+    try{const settings=cardSettings(s);await post('service',{id:s.id,action:'start',confirm:true,...settings?{settings}:{}});break}
     catch(e){
      // another action holds the platform: wait for it rather than skip the model
      if(attempt<60&&e.message.includes('Server busy')){await new Promise(go=>setTimeout(go,5000));continue}
@@ -588,10 +619,10 @@ function modelRow(key){
  add.type=remove.type='button';add.title='加入本组合 / Add to the set';remove.title='从 01 设备框移除 / Remove';
  tools.append(add,remove);
  row.append(name,el('div','','svcPrecision'),el('div','','svcEngine'),el('div','','svcParams'),el('div','','svcWeight'),
-  el('div','','svcMem'),pick,act,tools,el('div','','svcNote'));
+  el('div','','svcMem'),el('div','','svcCard'),pick,act,tools,el('div','','svcNote'));
  const select=()=>{endpointId=pick.dataset.endpoint;serviceView()};
  pick.onclick=select;
- row.onclick=e=>{if(!e.target.closest('button'))select()};
+ row.onclick=e=>{if(!e.target.closest('button,select'))select()};
  act.onclick=()=>{select();serviceAction(act.dataset.action)};
  add.onclick=()=>changeBoard({action:'add',id:pick.dataset.endpoint});
  remove.onclick=()=>{
@@ -600,8 +631,28 @@ function modelRow(key){
  };
  serviceRows.set(key,row);return row;
 }
+// The card a row's model starts on; fixed while it runs.
+function fillCard(cell,s){
+ const at=choosesCard(s)?s:recogniserOf(s);
+ if(!at||!choosesCard(at))return cell.replaceChildren();
+ let select=cell.firstChild;
+ if(select?.dataset.card!==at.id){
+  select=el('select','');select.dataset.card=at.id;
+  select.replaceChildren(...Array.from({length:at.cards},(_,i)=>new Option(cardName(i),i)));
+  cell.replaceChildren(select);
+ }
+ if(document.activeElement===select)return;
+ const running=!startable(at);
+ select.setAttribute('aria-label',`${shortModel(s)} 卡 / Card`);
+ select.value=running&&at.card!=null?at.card:cardOf(at);
+ select.disabled=running||working;
+ select.title=(running?`已在 ${at.card!=null?cardName(at.card):'B70'} 上运行；换卡请先停止`:'启动时用这张卡')
+  +(at===s?'':'（识别模型的卡；版面模型在 CPU 上）');
+ select.onchange=()=>{serviceCards[at.id]=+select.value;saveCards();select.blur();serviceView()};
+}
 function fillRow(row,s){
- const [name,precision,engine,params,weight,held,pick,act,tools,note]=row.children,blocked=actionBlock(s);
+ const [name,precision,engine,params,weight,held,card,pick,act,tools,note]=row.children,blocked=actionBlock(s);
+ fillCard(card,s);
  const outside=!!board.active&&!board.list.includes(s.id);
  text(name.firstChild,shortModel(s));
  text(name.lastChild,groupName(s).split(' ')[0]+(outside?' · 组合外':'')+(npuPictureRisk(s)?' · ⚠ 图文未验证':''));
@@ -622,6 +673,12 @@ function fillRow(row,s){
  tools.children[1].hidden=isRunning(s);
  const why=startable(s)?failures.get(s.id)||'':'';
  text(note,why);note.hidden=!why;
+}
+const wholeOcr=['ocr_std','ocr_own','ocr_vl','ocr_vlov'];
+function menuName(s){
+ if(!isOcr(s))return shortModel(s);
+ if(s.roles.includes('vllm_ocrvl'))return 'OCR · PaddleOCR-VL 识别模型';
+ return `OCR · ${s.roles.some(r=>wholeOcr.includes(r))?'整条 · ':''}${shortModel(s)}`;
 }
 function deployedView(){
  const root=$('#serviceList'),listed=members(),placed=new Set();
@@ -646,9 +703,9 @@ function deployedView(){
   }
   const box=blockNodes.get(key),[head,rows,idle]=box.children,[,,counts,select]=head.children;
   box.toggleAttribute('data-remote',!!block.remote);
+  box.classList.toggle('hwCards',block.models.some(s=>choosesCard(recogniserOf(s)||s)));
   text(counts,`${count(block.models.length)} 个模型 · ${count(block.models.filter(s=>s.state==='online').length)} 在线`);
-  // OCR models are added and run from the OCR setup above, not from here.
-  const choices=services.filter(s=>block.devices.includes(s.device)&&!shown.includes(s)&&!isOcr(s));
+  const choices=services.filter(s=>block.devices.includes(s.device)&&!shown.includes(s));
    // A device this platform has no service for (an NPU) offers nothing to add.
   const usable=services.some(s=>block.devices.includes(s.device));
   select.hidden=!usable;
@@ -659,7 +716,7 @@ function deployedView(){
    for(const s of choices){
     const group=groupName(s);
     if(!groups.has(group)){const node=el('optgroup');node.label=group;groups.set(group,node)}
-    groups.get(group).append(new Option(`${shortModel(s)} · ${shortPrecision(s)} · ${shortEngine(s)} · ${paramText(s)}`,s.id));
+    groups.get(group).append(new Option(`${menuName(s)} · ${shortPrecision(s)} · ${shortEngine(s)} · ${paramText(s)}`,s.id));
    }
    select.replaceChildren(new Option(choices.length?'＋ 添加模型 / Add':'已全部添加 / All listed',''),...groups.values());
   }
@@ -675,7 +732,7 @@ function deployedView(){
 }
 // 01 deploys; 02 picks, per step, one of the services in 01's device boxes; 03 shows their state.
 const chainSteps=[['asr','语音识别'],['answer','大模型'],['query_embedding','查询向量'],['rerank','重排'],['doc','文本向量'],
- ['image','图像向量'],['vl_embedding','多模态向量'],['vl_rerank','多模态重排']];
+ ['image','图像向量'],['vl_embedding','多模态向量'],['vl_rerank','多模态重排'],['det','文字检测'],['rec','文字识别']];
 const stepNames=Object.fromEntries(chainSteps);
 const known=()=>fresh&&services.length>0;
 const noModel=role=>known()?`01 设备框中没有${stepNames[role]}模型，请在 01 部署`:'…';
@@ -731,7 +788,7 @@ function syncPicks(){
  picked=now;
  if(!current)describe();else flowStatus(current);
 }
-// library.js keeps the OCR rows of 01 in step with the services.
+// library.js keeps 02's and 03's OCR setup in step with the services.
 let afterServices=()=>{};
 const isOcr=s=>s.roles.some(r=>r==='det'||r==='rec'||r==='vllm_ocrvl'||r.startsWith('std_')||r.startsWith('ocr_'));
 // Qwen3-VL with pictures on an NPU is offered but unproven: 358H lost SSH after such a test.
@@ -742,7 +799,7 @@ function serviceView(){
  const n=k=>services.filter(s=>s.state===k).length;
  $('#serviceCounts').textContent=fresh?`${n('online')}/${services.length} 在线 · ${n('loading')} 加载中 · ${n('fault')} 故障 · ${clock(serviceTime)}`+(paused?' · 监控已暂停':''):'状态不可用 / Stale';
  if(endpointId==null)endpointId=(services.find(isRunning)||services[0])?.id;
- boardView();deployedView();endpointView();afterServices();
+ moveOldCards();boardView();deployedView();endpointView();afterServices();
 }
 async function refreshServices(){
  const seq=++revision;
@@ -768,9 +825,11 @@ async function refreshServices(){
     openNode(panelKey);editor.scrollTop=top;
    }
   }
+  if(panelKey==='ocr'&&$('#editor').open)ocrList();
  }
  if(focused.dataset.endpoint&&focused.isConnected&&focused!==document.activeElement)focused.focus({preventScroll:true});
  if(window.scrollY!==y)window.scrollTo({top:y,behavior:'instant'});
+ migrateBoard();
 }
 // What a service panel says about the last action; a refusal or failure is shown in red.
 function say(id,text,bad=false){
@@ -778,8 +837,8 @@ function say(id,text,bad=false){
 }
 async function serviceAction(action,settings=null){
  const s=selectedService();
- // an OCR model on a B70 starts on the card picked in the OCR setup, wherever it is started from
- if(!settings)settings=ocrPlace(s);
+ // a small model on a B70 starts on the card picked in its row, wherever it is started from
+ if(!settings)settings=cardSettings(s);
  const restart=s.device==='B70'&&s.roles.includes('plan')?(site.llm_local?'大模型重新加载需要一些时间。':'B70 大模型重新加载需要数分钟。'):'';
  if(action==='stop'&&!window.confirm(`确认停止 ${s.model} · ${deviceName(s.device)}？\n所有正在使用它的人都会受影响。${restart}`))return;
  say(s.id,{start:'启动中 / Starting…',warm:'预热中 / Warming…',stop:'停止中 / Stopping…'}[action]);
@@ -964,6 +1023,7 @@ function lampState(node){
    .map(key=>current?endpointFor(key,current.route[key]):effective(key));
  }
  const build=side==='offline';
+ if(build&&!current&&known()&&buildState.pdf!==undefined&&(k==='pipeline'||k==='ocr'||k.startsWith('std_'))&&used.some(s=>!s))return 'red';
  if(used.some(s=>s?.state==='fault')||build&&buildState.errors.includes(stage)||node.classList.contains('failed'))return 'red';
  if(build&&buildState.active.includes(stage)||current?.status==='running'&&node.classList.contains('running'))return 'green';
  if(fresh&&used.some(s=>s?.state==='loading'))return 'loading';
@@ -1043,34 +1103,35 @@ function pdfCards(){
    return node;
   });
 }
-// A card for a part of an OCR pipeline; 03 chooses it.
-function stageCard(stage,cn,en,lines,service,target){
+// A card for a part of an OCR pipeline, picked in the OCR dialog.
+function stageCard(stage,cn,en,lines,service){
  const node=el('article','','waiting'),meta=el('div','','stageMeta');
  for(const text of lines)meta.append(el('span',text));
  if(service)meta.append(specLine({spec:service.id}));
  if(service!==undefined){
   if(service)meta.append(el('b',deviceName(service.device)));
-  if(service?.state!=='online')meta.append(el('span',service?`${serviceStates[service.state]} / Not ready`:'未部署',notStarted(service)?'issue idle':'issue'));
+  if(service?.state!=='online')meta.append(el('span',service?`${serviceStates[service.state]} / Not ready`:known()?'01 未部署':'…',notStarted(service)?'issue idle':'issue'));
  }else meta.append(el('b','CPU'));
  node.dataset.stage=stage;node.tabIndex=0;node.setAttribute('role','button');
- node.onclick=()=>{unfold($(target));$(target).scrollIntoView({block:'center'});$(target).focus({preventScroll:true})};
+ node.setAttribute('aria-haspopup','dialog');
+ node.onclick=()=>openNode('ocr');
  node.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();node.onclick()}};
- node.append(el('strong',cn),el('small',en),meta,el('em',buildState.active.includes('ocr')?'运行 running':'建库时执行'),el('span','✎ 在 01 选择','nodeAction'));
+ node.append(el('strong',cn),el('small',en),meta,el('em',buildState.active.includes('ocr')?'运行 running':'建库时执行'),el('span',current?'查看 / View':'✎ 选择','nodeAction'));
  return node;
 }
 // The whole OCR pipeline behind one service.
 function wholeCard(){
  const s=buildState.service,official=buildState.impl==='official';
  if(buildState.impl==='vl'||buildState.impl==='vlov')return stageCard('pipeline',buildState.impl==='vl'?'PaddleOCR-VL 官方流水线':'PaddleOCR-VL 优化版','OCR pipeline service',
-  [buildState.impl==='vl'?'版面分析 V4 + 多模态识别':'版面分析 V3 + 成批识别',...s?[s.precision]:[]],s,'#libImpl');
+  [buildState.impl==='vl'?'版面分析 V4 + 多模态识别':'版面分析 V3 + 成批识别',...s?[s.precision]:[]],s);
  return stageCard('pipeline',official?'官方 OCR 整条服务':'本项目 OCR 整条服务','OCR pipeline service',
-  [official?'页面渲染 + 5 个模型 + 前后处理':'文字检测 + 识别 + 前后处理',...s?[s.precision]:[]],s,'#libDeploy');
+  [official?'页面渲染 + 5 个模型 + 前后处理':'文字检测 + 识别 + 前后处理',...s?[s.precision]:[]],s);
 }
 // The official OCR pipeline as it is: rendering and its five models, one card each.
 function officialCards(){
- return [stageCard('render','页面渲染','Render page',['pypdfium2 · 放大 2 倍'],undefined,'#libImpl'),
+ return [stageCard('render','页面渲染','Render page',['pypdfium2 · 放大 2 倍'],undefined),
   ...[['std_doc_ori','文档方向分类','Doc orientation'],['std_unwarp','扭曲矫正','Unwarping'],['std_det','文字检测','Detection'],['std_line_ori','行方向分类','Line orientation'],['std_rec','文字识别','Recognition']]
-   .map(([kind,cn,en])=>{const s=buildState.std[kind];return stageCard(kind,cn,en,s?[s.model,s.precision]:[],s||null,'#libStd')})];
+   .map(([kind,cn,en])=>{const s=buildState.std[kind];return stageCard(kind,cn,en,s?[s.model,s.precision]:[],s||null)})];
 }
 // The picture encoder only takes part in building, so its card exists only for such a pipeline.
 function imageCard(){
@@ -1089,7 +1150,7 @@ function imageCard(){
 // The multimodal pipeline embeds text and pictures with this one model instead of the text model.
 function vlCard(){
  const s=buildState.vl,node=stageCard('doc','多模态向量','Text + picture embedding',
-  [...s?[s.model,s.precision]:[],'文字和图片进同一个向量空间'],s,'#serviceList');
+  [...s?[s.model,s.precision]:[],'文字和图片进同一个向量空间'],s);
   if(!s)node.querySelector('.stageMeta').replaceChildren(el('span',noModel('vl_embedding'),'issue'));
  node.querySelector('em').textContent=buildState.active.some(k=>k==='doc'||k==='image')?'运行 running':'建库时执行';
  node.querySelector('.nodeAction').textContent='✎ 选择';
@@ -1138,12 +1199,7 @@ function flow(list,nodes={},reuse=false){
   if(!single&&!reuse&&n?.ms!=null)node.lastChild.append(el('br',''),`${num(n.ms)} ms`);
   const editable=k==='ocr'?ocrRoles.some(isModel):isModel(k);
   node.append(el('span',!editable?'ⓘ 说明':current?'查看 / View':k==='ocr'?'查看 · 测试':'选择 · 测试','nodeAction'));
-  // The OCR models are chosen with the rest of the OCR setup in 01.
-  if(k==='ocr'&&!net&&!current&&buildState.pdf!==undefined){
-   node.lastChild.textContent='✎ 在 01 选择';node.removeAttribute('aria-haspopup');
-   node.onclick=()=>{unfold($('#ocrConfig'));$('#ocrConfig').scrollIntoView({block:'center'});$('#ocrRows select')?.focus({preventScroll:true})};
-   node.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();node.onclick()}};
-  }
+  if(k==='ocr'&&!net&&!current&&buildState.pdf!==undefined)node.lastChild.textContent='✎ 选择';
   // A multimodal library is searched with the multimodal models picked in 02.
   if(net&&!current&&vlService(k)!==undefined)node.lastChild.textContent='多模态资料库 · 选择';
   return node;
@@ -1246,13 +1302,33 @@ const modelColors={'bge-large-zh-v1.5':'#2563eb','bge-reranker-large':'#7c3aed',
  'PP-OCRv5 mobile rec':'#0891b2','PP-OCRv5 server rec':'#67e8f9','SigLIP2-base-patch16-224':'#ea580c',
  'Qwen3-VL-Embedding-2B':'#db2777','Qwen3-VL-Reranker-2B':'#f9a8d4','Qwen3.6-35B-A3B-AWQ':'#dc2626','Qwen4-35B-A3B-B-Line':'#ea580c','Qwen4-35B-A3B':'#f97316','Qwen3.5-9B':'#b91c1c'};
 const modelColor=model=>modelColors[model.replace('BAAI/','')]||'#94a3b8';
+// On a machine with several B70 cards, each small model starts on the card picked in its row.
+const choosesCard=s=>s.device==='B70'&&s.cards>1;
+let serviceCards={};
+try{serviceCards=JSON.parse(localStorage.serviceCards||localStorage.ocrCards||'{}')}catch{}
+// the one card picked for all OCR models, as saved before each had its own
+let oldCard=localStorage.ocrCard;
+function cardOf(s){
+ const card=+(serviceCards[s.id]??(isOcr(s)?oldCard:undefined)??0);
+ return Number.isInteger(card)&&card>=0&&card<s.cards?card:0;
+}
+function saveCards(){localStorage.serviceCards=JSON.stringify(serviceCards);localStorage.removeItem('ocrCards')}
+function moveOldCards(){
+ const able=services.filter(s=>choosesCard(s)&&isOcr(s));
+ if(!localStorage.ocrCard&&!localStorage.ocrCards||!able.length)return;
+ if(localStorage.ocrCard)for(const s of able)serviceCards[s.id]??=cardOf(s);
+ localStorage.removeItem('ocrCard');oldCard=undefined;saveCards();
+}
+const cardSettings=s=>choosesCard(s)?{card:cardOf(s)}:null;
+// PaddleOCR-VL's official pipeline on the B70 uses the GPU only through its recogniser (layout runs
+// on the CPU), so its row picks the recogniser's card.
+const recogniserOf=s=>!s.cards&&s.device==='B70'&&s.roles.includes('ocr_vl')&&services.find(x=>x.device==='B70'&&x.roles.includes('vllm_ocrvl'))||null;
 // Cards are numbered as the device boxes name them; the services count them from 0.
 const cardName=i=>`B70 #${i+1}`;
 // The card a B70 model is listed under: the one it runs on, else the one it would start on.
-// PaddleOCR-VL's pipeline has none of its own and goes with its recogniser.
 function boxCard(s){
- const at=!s.cards&&s.roles.includes('ocr_vl')&&services.find(x=>x.device==='B70'&&x.roles.includes('vllm_ocrvl'))||s;
- return !startable(at)&&at.card!=null?at.card:window.ocrPlacement?.(at)?.card??at.card??0;
+ const at=recogniserOf(s)||s;
+ return !startable(at)&&at.card!=null?at.card:cardSettings(at)?.card??at.card??0;
 }
 function hardwareBlocks(shown){
  const gpus=detected.gpus||[],integrated=gpus.find(g=>g.integrated),cards=gpus.filter(g=>!g.integrated);

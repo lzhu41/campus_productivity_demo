@@ -136,6 +136,8 @@ h2 i{display:inline-block;font:600 13px/28px system-ui;text-align:center;backgro
 .svcModel span::before{content:"";display:inline-block;width:9px;height:9px;margin-right:6px;border-radius:2px;background:var(--model)}
 .svcRow[data-run=stopped] .svcModel span{font-weight:400}
 .svcMem{font-size:11px;color:var(--muted)}.svcTools{display:flex;justify-content:flex-end;gap:2px}.svcTools [hidden]{display:none}
+.svcCard{display:none}.hwCards .svcCard{display:block}.hwCards .svcRow{grid-template-columns:minmax(0,2.4fr) minmax(0,.7fr) minmax(0,1fr) minmax(0,1.1fr) minmax(0,.9fr) minmax(0,1.5fr) 6.5em 8.8em 3.6em 3.4em}
+#services .svcCard select{margin:0;padding:1px 4px;font-size:12px;min-height:26px;width:100%}
 .svcNote{grid-column:1/-1;color:var(--alert);font-size:11px}.svcNote[hidden]{display:none}
 #services .svcRow button{margin:0;padding:2px 6px;font-size:12px;min-height:26px;max-width:100%}
 #services .svcRow .svcPick{background:var(--card);color:var(--muted);border:1px solid var(--line);white-space:nowrap}
@@ -146,7 +148,7 @@ h2 i{display:inline-block;font:600 13px/28px system-ui;text-align:center;backgro
 /* The state dot; only a running service's dot lights up, like an indicator lamp. */
 #services .svcRow .svcPick::before{content:"";display:inline-block;width:7px;height:7px;margin-right:5px;border-radius:50%;background:currentColor;vertical-align:1px}
 #services .svcRow .svcPick[data-state=online]::before{background:#22c55e;box-shadow:0 0 6px 2px rgba(34,197,94,.75)}
-@container (max-width:680px){.svcRow{display:flex;flex-wrap:wrap}.svcModel{flex-basis:100%}.svcModel small{display:inline;margin-left:8px}.svcTools{margin-left:auto}}
+@container (max-width:680px){.svcRow,.hwCards .svcRow{display:flex;flex-wrap:wrap}#services .svcCard select{width:auto}.svcModel{flex-basis:100%}.svcModel small{display:inline;margin-left:8px}.svcTools{margin-left:auto}}
 #endpoint{position:sticky;top:8px;max-height:calc(100vh - 16px);overflow:auto}
 #services label,#services input,#services select,#services button{max-width:calc(100% - 6px)}
 #services input[type=number],#duration{width:85px}
@@ -213,7 +215,7 @@ main[data-load-cols="3"] #plots .charts:has(>:nth-child(4 of figure:not([hidden]
 #results tr[hidden]{display:none}#results .resultDetail>td{background:var(--paper);white-space:normal}
 .lib-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;margin-top:8px}
 @media(max-width:750px){.lib-grid{grid-template-columns:minmax(0,1fr)}}
-.ocrConfig{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;border:1px solid var(--line);border-radius:8px;padding:6px 10px;margin:6px 0;font-size:13px}.ocrConfig>small,.ocrConfig>#ocrRows{flex-basis:100%}.pipelinePick{display:inline-flex;gap:6px;align-items:center;margin:0 0 6px;font-size:13px}.pipelinePick select{max-width:100%}.ocrActs{margin-left:auto}.ocrRow{display:grid;grid-template-columns:7em minmax(0,3fr) minmax(0,1.2fr) minmax(0,1.6fr) minmax(0,1.4fr) 5em 4.5em;gap:4px 8px;align-items:center;padding:3px 4px;border-top:1px solid var(--line);cursor:pointer}.ocrCards .ocrRow{grid-template-columns:7em minmax(0,3fr) minmax(0,1.2fr) minmax(0,1.6fr) minmax(0,1.4fr) 10.5em 5em 4.5em}.ocrRow.head{color:var(--muted);cursor:default;border-top:0}.ocrRow[data-selected]{background:var(--tint)}.ocrRow[data-state=online] .ocrState{color:#16a34a}.ocrRow[data-state=fault] .ocrState{color:var(--alert)}.ocrRow select,.ocrRow button{width:100%;margin:0;padding:3px 6px}.ocrRow>*{min-width:0;overflow-wrap:anywhere}.ocrRow>small{grid-column:2/-1;color:var(--alert)}@media(max-width:750px){.ocrRow,.ocrCards .ocrRow{grid-template-columns:1fr 1fr}.ocrRow.head{display:none}.ocrRow>small{grid-column:1/-1}}.ocrConfig>[hidden]{display:none}
+.pipelinePick{display:inline-flex;gap:6px;align-items:center;margin:0 0 6px;font-size:13px}.pipelinePick select{max-width:100%}.ocrPicks{display:flex;flex-wrap:wrap;gap:4px 12px;margin:6px 0;font-size:13px}.ocrPicks>[hidden],#ocrPickBox[hidden],#ocrStepList[hidden]{display:none}.ocrPicks select{max-width:100%}#ocrStepList{margin:6px 0;font-size:13px}
 .run-open{border:0;background:none;color:var(--accent);padding:0;margin:0;cursor:pointer;text-align:left}.run-detail{text-align:left;max-width:70em;padding:4px 0 8px}.run-detail p{margin:4px 0 8px}.run-step{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,3fr) minmax(0,1fr) minmax(0,1.6fr);gap:2px 12px;padding:2px 0;border-top:1px solid var(--line)}.run-step.head{color:var(--muted);border-top:0}.run-step>span{overflow-wrap:anywhere}
 .lib-grid>div{min-width:0}.lib-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;align-content:start}.lib-form>*{grid-column:1/-1;margin:0;min-width:0}.lib-form>.half{grid-column:span 1}.lib-form>.field{display:flex;flex-direction:column;justify-content:flex-end;gap:2px}.lib-form>.field>select,.lib-form>.field>input{width:100%;box-sizing:border-box;margin:0}.lib-form>[hidden]{display:none}@media(max-width:600px){.lib-form>.half{grid-column:1/-1}}#libImage{max-width:100%}
 #libFolders{max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:6px 8px;margin-bottom:8px}
@@ -247,16 +249,17 @@ section.collapsed>:not(.foldHead){display:none!important}
 /* The tall load panel must not stretch 01 when the cards beside it are folded. */
 @media(min-width:981px){main{grid-template-rows:auto 1fr}}
 /* Not started: a purple hollow ring and purple words, apart from ready (yellow), running (green) and fault (red). */
-.issue.idle,.ocrState[data-state=stopped],.lib-off,#services .svcRow .svcPick[data-state=stopped]{color:var(--idle)}
-.lib-off:before,.ocrState[data-state=stopped]:before,#services .svcRow .svcPick[data-state=stopped]::before{content:"";display:inline-block;box-sizing:border-box;width:9px;height:9px;margin-right:5px;border:2px solid var(--idle);border-radius:50%;background:none}
+.issue.idle,.lib-off,#services .svcRow .svcPick[data-state=stopped]{color:var(--idle)}
+.lib-off:before,#services .svcRow .svcPick[data-state=stopped]::before{content:"";display:inline-block;box-sizing:border-box;width:9px;height:9px;margin-right:5px;border:2px solid var(--idle);border-radius:50%;background:none}
+.lib-off.lib-bad{color:var(--alert)}.lib-off.lib-bad:before{border-color:var(--alert)}
 .lamp[data-lamp=grey]{box-sizing:border-box;background:none;border:2px solid var(--idle)}
-.lamp[data-lamp=loading],.ocrState[data-state=loading]:before,.lib-loading:before,#services .svcRow .svcPick[data-state=loading]::before{box-sizing:border-box;border:2px solid var(--idle);border-radius:50%;background:linear-gradient(90deg,var(--idle) 50%,transparent 50%);animation:loading 1.2s linear infinite}
-.ocrState[data-state=loading]:before,.lib-loading:before,#services .svcRow .svcPick[data-state=loading]::before{content:"";display:inline-block;width:10px;height:10px;margin-right:5px;vertical-align:-1px}
-.ocrState[data-state=loading],.lib-loading,#services .svcRow .svcPick[data-state=loading]{color:var(--idle)}
+.lamp[data-lamp=loading],.lib-loading:before,#services .svcRow .svcPick[data-state=loading]::before{box-sizing:border-box;border:2px solid var(--idle);border-radius:50%;background:linear-gradient(90deg,var(--idle) 50%,transparent 50%);animation:loading 1.2s linear infinite}
+.lib-loading:before,#services .svcRow .svcPick[data-state=loading]::before{content:"";display:inline-block;width:10px;height:10px;margin-right:5px;vertical-align:-1px}
+.lib-loading,#services .svcRow .svcPick[data-state=loading]{color:var(--idle)}
 @keyframes loading{to{rotate:360deg}}
 /* The purple lamps glow like the green, yellow and red ones. */
-.lamp[data-lamp=grey],.lamp[data-lamp=loading],.lib-off:before,.lib-loading:before,.ocrState:is([data-state=stopped],[data-state=loading]):before,#services .svcRow .svcPick:is([data-state=stopped],[data-state=loading])::before{box-shadow:0 0 7px 2px color-mix(in srgb,var(--idle) 60%,transparent)}
-@media(prefers-reduced-motion:reduce){.lamp[data-lamp=loading],.ocrState[data-state=loading]:before,.lib-loading:before,#services .svcRow .svcPick[data-state=loading]::before{animation:none}}
+.lamp[data-lamp=grey],.lamp[data-lamp=loading],.lib-off:before,.lib-loading:before,#services .svcRow .svcPick:is([data-state=stopped],[data-state=loading])::before{box-shadow:0 0 7px 2px color-mix(in srgb,var(--idle) 60%,transparent)}
+@media(prefers-reduced-motion:reduce){.lamp[data-lamp=loading],.lib-loading:before,#services .svcRow .svcPick[data-state=loading]::before{animation:none}}
 #onlineAnswer{display:flex;flex-direction:column;gap:4px;margin:8px 0}#onlineAnswer[hidden]{display:none}#onlineAnswerText{white-space:pre-wrap;overflow:auto;max-height:420px;border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--card)}#onlineAnswerText:empty{display:none}
 .chainResult details table{width:auto;margin:6px 0}.chainResult details td,.chainResult details th{padding:2px 14px 2px 0;text-align:left}.chainResult details td+td,.chainResult details th+th{text-align:right}.chainResult summary{cursor:pointer}
 /* Three rows stay at the top while scrolling: platform tags, the task strip, the title of the card in view. */
@@ -320,13 +323,6 @@ main section[id]>.foldHead{min-height:49px}
 <section id="services">
 <div class="toolbar"><h2><i>01</i><span data-site="name">P1</span> 模型编排 / Model Orchestrator</h2><span id="serviceCounts" role="status">探测中 / Checking</span><label id="autoRefreshLabel" title="取消勾选后，本机停止采集资源指标、页面停止查询状态；对所有打开本机页面的人生效"><input type="checkbox" id="autoRefresh" checked> 监控采集与刷新 / Monitoring</label><button id="checkServices">刷新 / Check</button></div>
 <div id="boards" aria-label="模型组合 / Model sets"></div>
-<div id="ocrConfig" class="ocrConfig" aria-label="OCR 配置 / OCR setup"><b>OCR 配置</b>
-<label title="整条：整条 OCR 流水线起一个服务；拆分：每个模型单独起服务">OCR 部署 <select id="libDeploy"><option value="whole" selected>整条流水线一个服务</option><option value="split">拆分成多个模型服务</option></select></label>
-<label title="官方：PaddleOCR 通用 OCR 流水线的渲染、前后处理和步骤；本项目：此前自行实现的 OCR；PaddleOCR-VL：版面分析 + 多模态识别，输出 Markdown">OCR 实现 <select id="libImpl"><option value="official" selected>官方 PaddleOCR 流水线</option><option value="own">本项目实现</option><option value="vl">PaddleOCR-VL 1.8 官方流水线</option><option value="vlov">PaddleOCR-VL 1.8 OpenVINO 优化版（zhaohb）</option></select></label>
-<label id="libStdBox">OCR 设备 <select id="libStd"></select></label>
-<div class="ocrActs"><button type="button" id="ocrStartAll">全部启动</button><button type="button" id="ocrStopAll">全部停止</button></div>
-<div id="ocrRows" role="table" aria-label="OCR 各步骤的模型服务"></div>
-<small id="libImplNote"></small></div>
 <div class="console">
 <div id="serviceList" aria-label="模型编排 / Model orchestrator" hidden></div>
 <div id="endpoint" hidden>
@@ -354,7 +350,7 @@ main section[id]>.foldHead{min-height:49px}
 <h2><i>02</i>链路编排 / Pipeline <small>模型在链路图上选择（01 已部署的）· 规划、检索词与回答共享 LLM</small></h2>
 <div class="presets">
 <div class="toolbar"><button class="run" id="refresh">刷新模型 / Discover</button></div>
-<div class="toolbar" id="libPresets"><b>已存建库配置 / Saved</b><span id="libChips"></span><button id="libSavePreset" type="button" title="保存流水线、PDF 读法、分块和并发；模型以 02、OCR 以 01 当前选择为准，不随配置切换；所有访问者共用">＋ 保存当前配置</button><small id="libPresetNote" role="status"></small></div>
+<div class="toolbar" id="libPresets"><b>已存建库配置 / Saved</b><span id="libChips"></span><button id="libSavePreset" type="button" title="保存流水线、PDF 读法、分块和并发；模型和 OCR 以 02 当前选择为准（都在 01 部署），不随配置切换；所有访问者共用">＋ 保存当前配置</button><small id="libPresetNote" role="status"></small></div>
 <small id="policy"></small>
 <details><summary id="preset"></summary><div id="inventory"></div></details></div>
 <div class="toolbar"><span id="flowMode"></span><button id="draft" hidden>返回当前配置 / Current</button>
@@ -382,7 +378,7 @@ main section[id]>.foldHead{min-height:49px}
 <div class="lib-grid">
 <div class="lib-form"><h3>建库 / Build</h3>
 <div class="lib-note"><span id="libPipelineName"></span> <a href="#flows">在 02 修改</a></div>
-<div class="lib-note" id="libOcr"><span id="libOcrSummary"></span> <a href="#ocrConfig">在 01 修改</a></div>
+<div class="lib-note" id="libOcr"><span id="libOcrSummary"></span> <button type="button" id="libOcrEdit">在 02 修改</button></div>
 <label class="field" title="用于比较两种读法：直接读 PDF 文字层，或把每页渲染成图做 OCR">PDF 处理 <select id="libPdf"><option value="ocr" selected>全部页面做 OCR（pdftoppm 渲染 + PP-OCRv5）</option><option value="text">读文字层（pdftotext），扫描页和插图做 OCR</option></select></label>
 <small id="libPdfNote"></small>
 <label class="field">分块 <select id="libChunk"><option value="paragraph" selected>按空行分段，不合并</option><option value="merge">同页短段落合并到一块</option></select></label>
@@ -393,7 +389,7 @@ main section[id]>.foldHead{min-height:49px}
 <div id="libFolders"></div>
 <div id="libHistory" class="lib-note" hidden>02 显示的是一条历史任务的配置，和当前配置不同；执行建库按当前配置。<button id="libDraft" type="button">02 显示当前配置</button></div>
 <div class="lib-models" id="libModels"></div>
-<small>建库用的模型：OCR 在 01 的 OCR 配置选择，其余模型在 02 选择。</small>
+<small>建库用的模型和 OCR 都在 01 部署、02 选择。</small>
 <label class="field">名称 <input id="libName" maxlength="40" value="dataset1"></label>
 <div class="toolbar"><label>执行方式 <select id="libMode"><option value="serial">串行 / Serial</option><option value="parallel" selected>并行 / Parallel</option></select></label>
 <span id="libWorkers"><label>解析+OCR 并发 <select data-stage-workers="ocr"><option>1</option><option>2</option><option selected>4</option></select></label> <label>文本向量并发 <select data-stage-workers="doc"><option>1</option><option selected>2</option><option>4</option></select></label> <label id="libImageWorkers">图像向量并发 <select data-stage-workers="image"><option>1</option><option selected>2</option><option>4</option></select></label></span></div>
@@ -471,6 +467,13 @@ main section[id]>.foldHead{min-height:49px}
 <details><summary>不可用指标 / N/A</summary><small>内存带宽需要读取 IMC 计数器的权限（kernel.perf_event_paranoid ≤ 0），无权限时为 N/A。带宽图实线为读、虚线为写。GPU：驱动未提供部分带宽计数器。核显内存含在系统内存中，两者不能相加；取驱动按进程记录的已分配量，只含本账号的进程。断流处不补零。</small></details></aside></main>
 <dialog id="editor" aria-labelledby="editorTitle">
 <header><h2 id="editorTitle"></h2><button id="closeEditor" autofocus>关闭 / Esc</button></header>
+<div id="ocrPickBox" hidden><div class="ocrPicks">
+<label title="官方：PaddleOCR 通用 OCR 流水线的渲染、前后处理和步骤；本项目：此前自行实现的 OCR；PaddleOCR-VL：版面分析 + 多模态识别，输出 Markdown">OCR 实现 <select id="libImpl"><option value="official" selected>官方 PaddleOCR 流水线</option><option value="own">本项目实现</option><option value="vl">PaddleOCR-VL 1.8 官方流水线</option><option value="vlov">PaddleOCR-VL 1.8 OpenVINO 优化版（zhaohb）</option></select></label>
+<label title="整条：整条 OCR 流水线起一个服务；拆分：每个模型单独起服务">OCR 部署 <select id="libDeploy"><option value="whole" selected>整条流水线一个服务</option><option value="split">拆分成多个模型服务</option></select></label>
+<label id="libStdBox">OCR 设备 <select id="libStd"></select></label>
+</div>
+<small id="libImplNote"></small>
+<div id="ocrStepList"></div></div>
 <div id="ocrRoles" hidden>
 <small>OpenCV 预处理与拼接 · 固定 CPU</small>
 <div role="group" aria-label="OCR 子模型">
