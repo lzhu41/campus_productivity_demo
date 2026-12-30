@@ -729,6 +729,8 @@ $('#libPicture').onchange=async e=>{
  if(file.size>4*1024**2)return fail(Error('查询图片不超过 4 MB / Picture too large'));
  search({picture:await encoded(file)});
 };
-reload().catch(fail);
-timer=setTimeout(poll,1000);setInterval(()=>{modelView();chipView()},2000);
+whenLoaded(()=>{
+ reload().catch(fail);
+ timer=setTimeout(poll,1000);setInterval(()=>{modelView();chipView()},2000);
+});
 })();

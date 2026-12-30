@@ -2101,7 +2101,10 @@ async function refresh(){
 const exportMinutes=$('#metricsExport input');
 exportMinutes.value=localStorage.getItem('exportMinutes')||5;
 exportMinutes.onchange=()=>{if(exportMinutes.checkValidity())localStorage.setItem('exportMinutes',exportMinutes.value)};
-if(samples){$('aside').hidden=false;refresh()}
+// Nothing asynchronous starts until every script has run: an answer that came back sooner would
+// reach functions and state that a later script has yet to define.
+const whenLoaded=start=>addEventListener('DOMContentLoaded',start);
+if(samples){$('aside').hidden=false;whenLoaded(refresh)}
 // The strip's thin bar: the build's or the single-model test's share done, or a sweep for a task that has none.
 function progressView(){
  const bar=$('#taskProgress'),build=$('#libProgress'),test=!$('#runPanel').hidden&&!$('#stop').disabled;
@@ -2149,4 +2152,4 @@ for(const [name,selector] of [['perf','#libPerfBox>h3'],['kind','#libKindBox>h3'
  title.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();title.onclick()}};
  show(foldedSections.has(key));
 }
-init().catch(error);
+whenLoaded(()=>init().catch(error));

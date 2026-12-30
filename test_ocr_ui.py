@@ -677,6 +677,24 @@ class OcrUi(unittest.TestCase):
             self.assertIn("DRAM 总计 2", page.text_content("#numbers"))
             browser.close()
 
+    def test_nothing_starts_before_the_last_script_has_run(self):
+        services = [service("CPU/rr", ["rerank"], "CPU")]
+        with sync_playwright() as pw:
+            for library in (False, True):
+                browser, page, _ = self.open(pw, session_for(services, ["rerank"]), services, library=library)
+                if library:
+                    self.library(page)
+                errors, held = [], []
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                page.route("**/load.js", lambda r: held.append(r))
+                page.goto("http://fixture/", wait_until="commit")
+                page.wait_for_timeout(2000)
+                held[0].fulfill(path="load.js")
+                page.wait_for_timeout(1500)
+                self.assertEqual((errors, page.text_content("#error")), ([], ""))
+                page.wait_for_selector("#serviceList .svcRow")
+                browser.close()
+
     def test_pdf_handling_is_set_in_01(self):
         services = [service("CPU/rr", ["rerank"], "CPU")]
         with sync_playwright() as pw:
