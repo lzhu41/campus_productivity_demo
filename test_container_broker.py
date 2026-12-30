@@ -185,51 +185,55 @@ class BrokerTests(unittest.TestCase):
 
     def assert_foreign(self, unit):
         item = self.seen(unit)
-        self.assertEqual((item["foreign"], item["exited"], item["enabled"]), (True, False, False))
+        self.assertEqual((item["foreign"], item["enabled"]), (True, False))
+        self.assertIn("不接管", item["reason"])
         key = f"{unit.device}/{unit.role}"
-        for action in ("start", "stop"):
+        for action in ("start", "stop", "apply"):
             self.assertFalse(self.call(action, key)["ok"])
         self.assertIn(unit.name, self.containers)
         self.assertFalse(self.created)
+        self.assertFalse([c for c in self.calls if c[0] == "rm"])
 
-    def test_exited_container_is_started_anew(self):
-        unit, info = self.exited("CPU/doc")
-        old = info["Id"]
-        item = self.seen(unit)
-        self.assertEqual((item["state"], item["exited"], item["enabled"], item["foreign"]),
-                         ("fault", True, True, False))
-        self.assertIn("容器已退出", item["reason"])
-        self.assertTrue(self.call()["ok"])
-        self.assertIn(("rm", "-f", old), self.calls)
-        self.assertEqual(self.containers[unit.name]["State"]["Status"], "running")
-        self.assertFalse(self.seen(unit)["exited"])
+    def check_replaced(self, key, devices=None, settings=None, status="exited"):
+        """It shows as stopped, and a start removes it and creates one with what is asked now."""
+        with self.subTest(key=key, devices=devices, settings=settings, status=status):
+            self.containers.clear()
+            self.created.clear()
+            self.calls.clear()
+            unit, info = self.exited(key, devices, status=status, settings=settings)
+            old = info["Id"] = "e"*64
+            item = self.seen(unit)
+            self.assertEqual((item["state"], item["enabled"], item["foreign"], item["reason"], item["settings"]),
+                             ("stopped", True, False, "", None))
+            reply = self.call(key=key, **({"settings": defaults("BLINE")} if key == cb.bline.BROKER else {}))
+            self.assertTrue(reply["ok"], reply)
+            self.assertIn(("rm", "-f", old), self.calls)
+            self.assertEqual(self.containers[unit.name]["State"]["Status"], "running")
+            args, = self.created
+            self.assertEqual([args[i+1] for i, a in enumerate(args) if a == "--device"],
+                             [] if unit.device == "CPU" else [str(cb.render(unit.device)[0])])
 
-    def check_renumbered(self, key, **request):
-        for action in ("start", "stop"):
-            with self.subTest(key=key, action=action):
-                self.containers.clear()
-                self.created.clear()
-                unit, _ = self.exited(key, ["/dev/dri/renderD131"])
-                item = self.seen(unit)
-                self.assertEqual((item["state"], item["exited"], item["enabled"], item["foreign"]),
-                                 ("fault", True, True, False))
-                self.assertTrue(item["settings"])
-                self.assertIn("设备编号已变化", item["reason"])
-                reply = self.call(action, key, **request)
-                self.assertTrue(reply["ok"], reply)
-                if action == "stop":
-                    self.assertNotIn(unit.name, self.containers)
-                else:
-                    args, = self.created
-                    self.assertEqual([args[i+1] for i, a in enumerate(args) if a == "--device"],
-                                     [str(Path("/dev/dri/renderD129"))])
-
-    def test_renumbered_devices_are_rebuilt_or_removed(self):
+    def test_stopped_container_is_started_anew(self):
         self.broker.allow_b70 = True
+        for status in cb.EXITED:
+            self.check_replaced("CPU/doc", status=status)
+        self.check_replaced("CPU/doc", settings=dict(mode="total", total=2))
+        self.assertNotIn("--cpuset-cpus", self.created[-1])
         for key in ("B70/llm", "B70/doc"):
-            self.check_renumbered(key)
+            self.check_replaced(key, ["/dev/dri/renderD131"])
+        self.check_replaced("B70/llm", settings=dict(defaults("B70"), max_num_seqs=2))
 
-    def test_renumbered_bline_keeps_its_mount_checks(self):
+    def test_stopped_container_of_another_definition_is_replaced(self):
+        for field, value in (("Image", "other"), ("Cmd", ["other"])):
+            self.containers.clear()
+            self.created.clear()
+            unit, info = self.exited("CPU/doc")
+            (info if field == "Image" else info["Config"])[field] = value
+            self.assertEqual(self.seen(unit)["state"], "stopped")
+            self.assertTrue(self.call()["ok"])
+            self.assertEqual(self.seen(unit)["state"], "online")
+
+    def test_stopped_bline_is_started_anew(self):
         self.broker.allow_b70 = True
         unit = cb.Unit("B70", cb.bline.ROLE, cb.bline.PORT, cb.bline.FOLDER, cb.bline.MODEL, "case1-bline-39128")
         self.broker.units[cb.bline.BROKER] = unit
@@ -250,33 +254,29 @@ class BrokerTests(unittest.TestCase):
                          RW=False)]
 
         self.add = add
-        self.check_renumbered(cb.bline.BROKER, settings=defaults("BLINE"))
-        self.containers.clear()
-        self.created.clear()
-        _, info = self.exited(cb.bline.BROKER, ["/dev/dri/renderD131"])
-        info["Mounts"][1]["Source"] = "/elsewhere"
-        item = self.seen(unit)
-        self.assertEqual((item["foreign"], item["exited"]), (True, False))
-        self.assertFalse(self.call("stop", cb.bline.BROKER, settings=defaults("BLINE"))["ok"])
+        self.check_replaced(cb.bline.BROKER, ["/dev/dri/renderD131"], defaults("BLINE"))
 
     def test_other_containers_stay_foreign(self):
         self.broker.allow_b70 = True
         renumbered = ["/dev/dri/renderD131"]
-        cases = [dict(key="B70/doc", devices=renumbered, label=False),
+        cases = [dict(key="CPU/doc", label=False),
+                 dict(key="CPU/doc", label=False, status="created"),
+                 dict(key="B70/doc", devices=renumbered, label=False),
                  *(dict(key="B70/doc", devices=renumbered, status=status)
-                   for status in ("running", "paused", "restarting")),
-                 dict(key="B70/doc", devices=["/dev/sda"]),
-                 # a CPU container maps no device
-                 dict(key="CPU/doc", devices=["/dev/dri/renderD128"])]
+                   for status in ("running", "paused", "restarting"))]
         for case in cases:
             with self.subTest(**case):
                 self.containers.clear()
+                self.calls.clear()
                 self.assert_foreign(self.exited(**case)[0])
+
+    def test_running_container_that_differs_is_a_fault(self):
         for field, value in (("Image", "other"), ("Cmd", ["other"])):
             with self.subTest(field=field):
                 self.containers.clear()
-                unit, info = self.exited("B70/doc", renumbered)
+                unit, info = self.exited("CPU/doc", status="running")
                 (info if field == "Image" else info["Config"])[field] = value
+                self.assertEqual(self.seen(unit)["state"], "fault")
                 self.assert_foreign(unit)
 
     def test_listing_asks_docker_a_fixed_number_of_times(self):
@@ -320,7 +320,7 @@ class BrokerTests(unittest.TestCase):
         self.ready.return_value = True
         self.containers["case1-doc-39121"]["State"]["Status"] = "exited"
         item = self.broker.status(cb.UNITS["CPU/doc"])
-        self.assertEqual((item["state"], item["enabled"]), ("fault", True))
+        self.assertEqual((item["state"], item["enabled"]), ("stopped", True))
         self.assertTrue(self.call()["ok"])
 
     def test_cpu_affinity_and_apply_rollback(self):

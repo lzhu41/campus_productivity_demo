@@ -158,7 +158,7 @@ function ocrView(){
  $('#ocrLinked').checked=localStorage.ocrLinked!=='0';
  const root=$('#ocrRows');
  if(root.contains(document.activeElement)&&document.activeElement.tagName==='SELECT')return;
- const signature=JSON.stringify([fresh,working,endpointId,linked(),steps.map(({name,s,pool,device,devices})=>[name,device,devices,s?.id,s?.state,s?.exited,s?.busy,s&&actionBlock(s),s&&failures.get(s.id),pool?.length,s?.card,s?.cards,s&&cardOf(s)])]);
+ const signature=JSON.stringify([fresh,working,endpointId,linked(),steps.map(({name,s,pool,device,devices})=>[name,device,devices,s?.id,s?.state,s?.busy,s&&actionBlock(s),s&&failures.get(s.id),pool?.length,s?.card,s?.cards,s&&cardOf(s)])]);
  if(signature===ocrShown)return;
  ocrShown=signature;
  const head=el('div','','ocrRow head');

@@ -285,8 +285,7 @@ function indexes(items,preferred){
 const serviceStates={online:'在线',stopped:'未启动',fault:'故障',loading:'加载中'};
 const selectedService=()=>services.find(s=>s.id===endpointId);
 const groupName=s=>s.roles.includes('doc')?'向量编码 Embedding':labels[s.roles[0]==='plan'?'answer':s.roles[0]].replace('↳ ','');
-// An exited container is shown as a fault, and a start replaces it.
-const startable=s=>s.state==='stopped'||!!s.exited;
+const startable=s=>s.state==='stopped';
 const actionOf=s=>startable(s)?'start':'stop';
 function actionBlock(s){
  if(!fresh)return '状态过期，请刷新 / Refresh';

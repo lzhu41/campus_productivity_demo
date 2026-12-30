@@ -691,11 +691,9 @@ class OcrUi(unittest.TestCase):
                 self.assertEqual(page.evaluate("document.activeElement.id"), "libPdf")
             browser.close()
 
-    def test_an_exited_container_can_be_started(self):
-        def gone(ident, roles, device, **extra):
-            return service(ident, roles, device, "fault", exited=True, reason="容器已退出 / Exited (255)", **extra)
-
-        services = [gone("CPU/rr", ["rerank"], "CPU"), gone("std_det:B70", ["std_det"], "B70", cards=2, card=0),
+    def test_a_stopped_container_can_be_started(self):
+        services = [service("CPU/rr", ["rerank"], "CPU", "stopped"),
+                    service("std_det:B70", ["std_det"], "B70", "stopped", cards=2, card=0),
                     service("CPU/broken", ["asr"], "CPU", "fault")]
         with sync_playwright() as pw:
             browser, page, _ = self.open(pw, session_for(services, ["rerank", "asr"]), services, library=True)
@@ -711,7 +709,7 @@ class OcrUi(unittest.TestCase):
             page.route("**/service", action)
             page.goto("http://fixture/")
             row = page.locator("#serviceList .svcRow", has=page.locator('[data-endpoint="CPU/rr"]'))
-            ocr = page.locator("#ocrRows .ocrRow[data-state=fault]")
+            ocr = page.locator("#ocrRows .ocrRow[data-state=stopped]")
             ocr.wait_for(state="attached")
             self.assertEqual(row.locator(".svcAct").inner_text(), "启动")
             self.assertEqual(ocr.locator("button").inner_text(), "启动")

@@ -355,7 +355,7 @@ def command(unit, settings):
 
 
 def launch_settings(unit, info):
-    """Read the effective settings back from a running or exited container."""
+    """Read the effective settings back from a running container."""
     if is_vllm(unit):
         cmd = info["Config"]["Cmd"]
         value = lambda flag: cmd[cmd.index(flag)+1]
@@ -378,7 +378,7 @@ def launch_settings(unit, info):
     return validate_settings("CPU", json.loads(saved)) if saved else {"mode": "auto"}
 
 
-# Docker states of a container with no process left: a start may replace it.
+# Docker states of a container with no process left.
 EXITED = ("exited", "dead", "created")
 
 
@@ -452,20 +452,20 @@ class Broker:
     def folder(self, unit):
         return base_dir(self.root, unit)
 
-    def bline_matches(self, unit, info, check_devices=True):
+    def bline_matches(self, unit, info):
         host = info["HostConfig"]
         mounts = {m["Destination"]: (m["Source"], m["RW"]) for m in info["Mounts"]}
         return (info["Image"] == bline.IMAGE_ID and info["Config"]["Cmd"] == bline.COMMAND
                 and host["PortBindings"] == {"8000/tcp": [{"HostIp": "127.0.0.1", "HostPort": str(unit.port)}]}
                 and mounts == {bline.MOUNT: (str(self.folder(unit)), False),
                                bline.KEY_MOUNT: (str(bline.key_file(self.root)), False)}
-                and (not check_devices or [d["PathOnHost"] for d in host.get("Devices") or []]
-                     == [str(node) for node, _ in nodes(unit, {})]))
+                and [d["PathOnHost"] for d in host.get("Devices") or []]
+                == [str(node) for node, _ in nodes(unit, {})])
 
-    def matches(self, unit, info, check_devices=True):
+    def matches(self, unit, info):
         try:
             if is_bline(unit):
-                return self.bline_matches(unit, info, check_devices)
+                return self.bline_matches(unit, info)
             host = info["HostConfig"]
             mounts = [m for m in info["Mounts"] if m["Destination"] == "/model"]
             return (info["Image"] == (VLLM_ID if is_vllm(unit) or is_pooling(unit) else image_of(unit)[1])
@@ -474,21 +474,9 @@ class Broker:
                                                               "HostPort": str(unit.port)}]}
                     and len(mounts) == 1 and mounts[0]["Source"] == str(self.folder(unit))
                     and mounts[0]["RW"] is False
-                    and (not check_devices or [d["PathOnHost"] for d in host.get("Devices") or []]
-                         == [str(node) for node, _ in nodes(unit, launch_settings(unit, info))]))
+                    and [d["PathOnHost"] for d in host.get("Devices") or []]
+                    == [str(node) for node, _ in nodes(unit, launch_settings(unit, info))])
         except (Refused, *LOCAL_ERRORS):
-            return False
-
-    def stale(self, unit, info):
-        """An exited GPU container of this project that differs only in its device nodes, which a
-        reboot may number differently. It is not running, so a start can safely rebuild it."""
-        try:
-            return (info["State"]["Status"] in EXITED and unit.device != "CPU"
-                    and LABEL in (info["Config"].get("Labels") or {})
-                    and all(re.fullmatch(r"/dev/dri/renderD[0-9]+", d["PathOnHost"])
-                            for d in info["HostConfig"].get("Devices") or [])
-                    and self.matches(unit, info, check_devices=False))
-        except LOCAL_ERRORS:
             return False
 
     def one_large_model(self, unit):
@@ -552,9 +540,15 @@ class Broker:
             args.append(image_of(unit)[0])
         return args + command(unit, settings)
 
+    def leftover(self, info):
+        """A stopped container of this project: it counts as none, and a start replaces it. What it
+        was made with is not compared: a reboot numbers devices anew and settings move on."""
+        return info["State"]["Status"] in EXITED and LABEL in (info["Config"].get("Labels") or {})
+
     def current(self, unit):
         info = inspect(unit.name)
-        require(info is None or self.matches(unit, info) or self.stale(unit, info),
+        require(info is None or self.leftover(info)
+                or info["State"]["Status"] not in EXITED and self.matches(unit, info),
                 "Container differs from project definition")
         return info
 
@@ -611,7 +605,7 @@ class Broker:
 
     def status(self, unit, snapshot=None):
         """`snapshot` is (time taken, {name: info}) shared by a listing; see list_units."""
-        item = dict(state="loading", enabled=False, foreign=False, exited=False, reason="", settings=None,
+        item = dict(state="loading", enabled=False, foreign=False, reason="", settings=None,
                     cpus=[], verified=False, instance=None, start_ms=None, memory=None)
         lock = self.locks[unit]
         if not lock.acquire(False):
@@ -620,7 +614,7 @@ class Broker:
             if snapshot and self.changed.get(unit, -1) >= snapshot[0]:
                 snapshot = None  # it was started or stopped after the listing looked
             info = snapshot[1].get(unit.name) if snapshot else inspect(unit.name)
-            if info is None:
+            if info is None or self.leftover(info):
                 item["state"] = "stopped"
                 try:
                     vacant(unit.port)
@@ -635,22 +629,13 @@ class Broker:
                         raise
                 item["enabled"] = True
                 return item
-            if not self.matches(unit, info):
-                if self.stale(unit, info):
-                    try:
-                        settings = launch_settings(unit, info)
-                    except OPERATION_ERRORS:
-                        settings = defaults(kind(unit))
-                    item.update(state="fault", enabled=True, exited=True, settings=settings,
-                                reason="设备编号已变化，启动时按当前设备重建 / Device renumbered")
-                    return item
+            if info["State"]["Status"] in EXITED or not self.matches(unit, info):
                 item.update(state="fault", foreign=True,
                             reason="同名容器与本项目配置不一致，不接管 / Unrecognized container")
                 return item
             item.update(state="fault", enabled=True, settings=launch_settings(unit, info))
             if info["State"]["Status"] != "running":
-                item["exited"] = info["State"]["Status"] in EXITED
-                item["reason"] = f"容器已退出 / Exited ({info['State'].get('ExitCode')})"
+                item["reason"] = f"容器未在运行 / {info['State']['Status']}"
                 return item
             cpus = cpulist(info["HostConfig"]["CpusetCpus"]) if info["HostConfig"]["CpusetCpus"] else []
             verify(info, cpus)
