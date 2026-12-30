@@ -842,8 +842,28 @@ class OcrUi(unittest.TestCase):
             browser, page, _ = self.open(pw, session_for(services, ["rerank", "det", "rec", "doc"]),
                                          services, board=[], library=True)
             posts = self.library(page)
+            record = dict(ts=1700000000000, name="plain", status="done", dirs=["sample"], pipeline="light",
+                          impl="none", deploy=None, pdf="text", chunking="merge", size=500, overlap=50,
+                          mode="serial", workers=None, seconds=2, files=3, failed=0, skipped=0, reused=0,
+                          chunks=2, images=1, no_text_pages=2, models=dict(doc="BAAI/bge · INT8 · CPU"),
+                          stages=[dict(key="pdftext", unit="页", count=2, ms=5, busy_ms=5)])
+
+            def recorded(r):
+                if r.request.method == "POST":
+                    return r.fallback()
+                r.fulfill(json=dict(libraries=[], folders=[dict(id="sample", text=1)], datasets="/d",
+                                    runs=[record], presets=[], job=dict(status="idle")))
+
+            page.route("**/library", recorded)
             page.goto("http://fixture/")
             page.wait_for_selector("#offline [data-stage=pipeline]")
+            page.wait_for_selector("#libRuns .run-open", state="attached")
+            page.eval_on_selector("#libRuns .run-open", "e => e.click()")
+            detail = page.text_content("#libRuns .run-detail")
+            for words in ("OCR 部署：—", "OCR 实现：不使用 OCR", "只读文字层", "pdftotext", "扫描页渲染（给图像向量）"):
+                self.assertIn(words, detail)
+            self.assertNotIn("文字检测", detail)
+            self.assertIn("跳过 2 页无文字层", page.text_content("#libPerfOf"))
             page.select_option("#libImpl", "own")
             page.select_option("#libDeploy", "split")
             page.evaluate("document.querySelector('#offlineKind').value='ocr'")
