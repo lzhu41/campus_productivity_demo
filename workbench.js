@@ -595,7 +595,11 @@ function modelRow(key){
  row.append(name,el('div','','svcPrecision'),el('div','','svcEngine'),el('div','','svcParams'),el('div','','svcWeight'),
   el('div','','svcMem'),pick,act,tools,el('div','','svcNote'),el('div','OCR · 在 OCR 配置中操作','svcOcr'));
  const select=()=>{endpointId=pick.dataset.endpoint;serviceView()};
- pick.onclick=select;
+ pick.onclick=()=>{
+  select();
+  const s=services.find(x=>x.id===pick.dataset.endpoint);
+  if(s&&isOcr(s))window.ocrJump?.(s);
+ };
  row.onclick=e=>{if(!e.target.closest('button'))select()};
  act.onclick=()=>{select();serviceAction(act.dataset.action)};
  add.onclick=()=>changeBoard({action:'add',id:pick.dataset.endpoint});
@@ -619,13 +623,12 @@ function fillRow(row,s){
  pick.setAttribute('aria-pressed',s.id===endpointId);
  pick.setAttribute('aria-label',`${s.model} ${deviceName(s.device)} ${serviceStates[s.state]}`);
  text(pick,`${serviceStates[s.state]}${s.card!=null?` · ${cardName(s.card)}`:''}${s.busy?' · 占用':''}`);
- // A box stops an OCR service that runs; starting one is for the OCR setup.
- const stoppable=ocr&&s.managed&&['online','loading'].includes(s.state);
+ pick.title=ocr?'在 OCR 配置中定位此服务':'';
  act.dataset.action=actionOf(s);
  act.style.visibility=s.managed?'':'hidden';
  act.disabled=!!blocked;act.title=blocked;
  text(act,actionOf(s)==='start'?'启动':'停止');
- act.hidden=ocr&&!stoppable;tools.hidden=ocr;row.lastChild.hidden=!ocr||stoppable;
+ act.hidden=tools.hidden=ocr;row.lastChild.hidden=!ocr;
  tools.children[0].hidden=!outside;
  tools.children[1].hidden=isRunning(s);
  const why=!ocr&&startable(s)?failures.get(s.id)||'':'';
@@ -872,7 +875,7 @@ async function prepare(side,action){
  const step=steps[side],plan=requestPlan(side),status=$('#'+side+'Prep'),list=$('#'+side+'Selection');
  const preview=action==='preview',warm=action==='prepare',output=$('#'+side+'Result');
  let report=null;
- if(warm)step.prepared=null;
+ if(warm){step.prepared=null;window.ocrUsed?.()}
  step.plan=plan;busy(true);$('#stop').disabled=true;
  if(preview){step.preview=null;list.replaceChildren()}
  output.textContent='';

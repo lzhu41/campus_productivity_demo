@@ -158,7 +158,7 @@ function ocrView(){
  $('#ocrLinked').checked=localStorage.ocrLinked!=='0';
  const root=$('#ocrRows');
  if(root.contains(document.activeElement)&&document.activeElement.tagName==='SELECT')return;
- const signature=JSON.stringify([fresh,working,endpointId,linked(),steps.map(({name,s,pool,device,devices})=>[name,device,devices,s?.id,s?.state,s?.busy,s&&actionBlock(s),s&&failures.get(s.id),pool?.length,s?.card,s?.cards,s&&cardOf(s)])]);
+ const signature=JSON.stringify([fresh,working,endpointId,linked(),flashStep,steps.map(({name,s,pool,device,devices})=>[name,device,devices,s?.id,s?.state,s?.busy,s&&actionBlock(s),s&&failures.get(s.id),pool?.length,s?.card,s?.cards,s&&cardOf(s)])]);
  if(signature===ocrShown)return;
  ocrShown=signature;
  const head=el('div','','ocrRow head');
@@ -167,7 +167,7 @@ function ocrView(){
  head.append(...['步骤','模型','精度','框架','设备',...cards?['卡']:[],'状态',linked()?'':'操作'].map(t=>el('span',t)));
  root.replaceChildren(head,...steps.map(({step,name,s,pool,role,device,devices})=>{
   const row=el('div','','ocrRow');
-  row.dataset.step=step;
+  row.dataset.step=step;row.toggleAttribute('data-flash',step===flashStep);
   row.append(el('b',name));
   for(const field of ocrFields){
    if(field==='device'&&devices?.length){row.append(deviceSelect(step,name,device,devices));continue}
@@ -194,21 +194,22 @@ function ocrView(){
  }));
  deployedView();
 }
+function setStepDevice(step,device){
+ stepDevices[`${impl()}:${step}`]=device;localStorage.ocrStepDevices=JSON.stringify(stepDevices);
+}
 function deviceSelect(step,name,device,devices){
  const select=el('select','');
  select.setAttribute('aria-label',`${name} device`);select.dataset.field=`${step}-device`;
  select.replaceChildren(...devices.map(d=>new Option(deviceName(d),d)));
  select.value=device;select.disabled=devices.length<2;
- select.onchange=()=>{
-  stepDevices[`${impl()}:${step}`]=select.value;localStorage.ocrStepDevices=JSON.stringify(stepDevices);
-  select.blur();modelView();chipView();
- };
+ select.onchange=()=>{setStepDevice(step,select.value);select.blur();modelView();chipView()};
  return select;
 }
 // On a machine with several B70 cards, each OCR model on a B70 starts on the card picked in its row.
 const choosesCard=s=>s.device==='B70'&&s.cards>1;
 let ocrCards={};
 try{ocrCards=JSON.parse(localStorage.ocrCards||'{}')}catch{}
+function setCard(s,card){ocrCards[s.id]=card;localStorage.ocrCards=JSON.stringify(ocrCards)}
 // the one card picked for all of them, as saved before each had its own
 let oldCard=localStorage.ocrCard;
 function cardOf(s){
@@ -233,7 +234,7 @@ function cardSelect(name,s){
  select.value=shownCard(s);
  select.disabled=running;
  select.title=running?`已在 ${s.card!=null?cardName(s.card):'B70'} 上运行；换卡请先停止`:'启动时用这张卡';
- select.onchange=()=>{ocrCards[s.id]=+select.value;localStorage.ocrCards=JSON.stringify(ocrCards);select.blur();ocrView()};
+ select.onchange=()=>{setCard(s,+select.value);select.blur();ocrView()};
  return select;
 }
 // Linked, the services of a split pipeline start and stop together and their rows have no buttons.
@@ -249,6 +250,70 @@ async function stopAll(){
   }
  }finally{busy(false);await refreshServices()}
 }
+// The status button of an OCR row in a device box switches this setup to that service. What the setup was
+// before the first such switch can be put back until it is changed by hand or used.
+let jumped=null,flashStep='',flashTimer;
+const savedKeys=['ocrImpl','ocrDeploy','ocrDevice','ocrStepDevices','ocrCards','libraryPdf'];
+function setupOf(s){
+ const has=role=>s.roles.includes(role),std=stdKinds.find(([kind])=>has(kind));
+ if(has('ocr_own'))return {impl:'own',deploy:'whole',step:'whole'};
+ if(has('ocr_std'))return {impl:'official',deploy:'whole',step:'whole'};
+ if(has('ocr_vlov'))return {impl:'vlov',deploy:'whole',step:'whole'};
+ if(has('ocr_vl'))return s.device==='CPU'?{impl:'vl',deploy:'split',step:'layout'}:{impl:'vl',deploy:'whole',step:'whole'};
+ if(std)return {impl:'official',deploy:'split',step:std[0]};
+ if(has('vllm_ocrvl')||has('ocrvl_ov'))return {impl:'vl',deploy:'split',step:'vlrec'};
+ const step=['det','rec'].find(has);
+ return step?{impl:'own',deploy:'split',step}:null;
+}
+function setupText(){
+ const one=o=>o.s?[...o.pool?[shortModel(o.s),shortPrecision(o.s),shortEngine(o.s)]:[],deviceName(o.s.device),
+  ...choosesCard(o.s)?[cardName(cardOf(o.s))]:[]].join(' '):'无此服务';
+ const steps=ocrSteps();
+ return `${implName(impl())} · ${deployName(deploy())} · `+(whole()?one(steps[0]):steps.map(o=>`${o.name} ${one(o)}`).join('、'))
+  +(impl()==='own'?` · ${pdfMode()==='ocr'?'PDF 全部 OCR':'PDF 读文字层'}`:'');
+}
+function forgetJump(){jumped=null;$('#ocrJumped').hidden=true}
+window.ocrUsed=forgetJump;
+// Saves as the dropdowns do, without the change events that mark a change made by hand.
+function switchTo(s,to){
+ const pick=(selector,value)=>{if($(selector).value!==value){$(selector).value=value;$(selector).onchange()}};
+ pick('#libImpl',to.impl);
+ if(deploy()!==to.deploy)pick('#libDeploy',to.deploy);
+ if(to.step==='whole')pick('#libStd',s.device);
+ else if(to.impl==='own'){if(draftRoute[to.step]!==s.choice)preset({...draftRoute,[to.step]:s.choice})}
+ else if(to.step!=='layout')setStepDevice(to.step,s.device);
+ if(choosesCard(s)&&s.card!=null)setCard(s,s.card);
+}
+window.ocrJump=s=>{
+ const to=setupOf(s);
+ if(!to||!info)return;
+ const current=impl()===to.impl&&deploy()===to.deploy&&ocrSteps().find(o=>o.step===to.step)?.s?.id===s.id
+  &&(!choosesCard(s)||s.card==null||cardOf(s)===s.card);
+ if(!current){
+  const before=jumped||{text:setupText(),impl:impl(),choices:{det:draftRoute.det,rec:draftRoute.rec},
+   stored:savedKeys.map(key=>[key,localStorage.getItem(key)])};
+  switchTo(s,to);modelView();chipView();
+  jumped=before;
+  text($('#ocrJumped span'),`已切换到 ${setupText()}（原为 ${before.text}）`);
+  $('#ocrJumped').hidden=false;
+ }
+ flashStep=to.step;clearTimeout(flashTimer);flashTimer=setTimeout(()=>{flashStep='';ocrView()},1600);
+ ocrView();
+ unfold($('#ocrConfig'));
+ $('#ocrConfig').scrollIntoView({block:'nearest'});
+};
+function restore(){
+ const {impl:was,choices,stored}=jumped;
+ forgetJump();
+ for(const [key,value] of stored)value===null?localStorage.removeItem(key):localStorage.setItem(key,value);
+ stepDevices=JSON.parse(localStorage.ocrStepDevices||'{}');ocrCards=JSON.parse(localStorage.ocrCards||'{}');
+ $('#libImpl').value=was;stdSeen='';
+ const back=Object.entries(choices).filter(([role,choice])=>choice&&choice!==draftRoute[role]);
+ if(back.length)preset(Object.fromEntries(back));
+ modelView();chipView();
+}
+$('#ocrJumped button').onclick=restore;
+$('#ocrConfig').addEventListener('change',e=>{if(e.target.id!=='ocrLinked')forgetJump()},true);
 function modelView(){
  if(!info)return;
  const picture=imagePick();
@@ -589,7 +654,7 @@ function chipView(){
 }
 // Applies what a saved configuration says about the build itself; models and OCR stay as 01 has them.
 function applyPreset(p){
- fail();
+ fail();forgetJump();
  $('#libPipeline').value=localStorage.libraryPipeline=p.pipeline||'light';
  $('#libPdf').value=localStorage.libraryPdf=p.pdf||'text';
  $('#libChunk').value=localStorage.libraryChunk=p.chunking||'paragraph';
@@ -697,7 +762,7 @@ $('#libReload').onclick=()=>reload().catch(fail);
 $('#libSelect').onchange=()=>{libraryInfo();results({notes:[],ms:{},images:[],text:[]});modelView()};
 $('#libBuild').onclick=async()=>{
  if(pipeline()==='multimodal'&&!vlChoice())return fail(Error(vlMissing));
- fail();gate('libBuild','启动中');
+ forgetJump();fail();gate('libBuild','启动中');
  try{
   job=(await post('library',{action:'build',pipeline:pipeline(),pdf:pdfMode(),chunking:chunking(),...cut(),ocr:ocrSetup(),name:$('#libName').value.trim(),dirs:[...picked],route:route(),image:imagePick()?.id||'',...pipeline()==='multimodal'&&vlChoice()?{vl:vlChoice()}:{},
    reuse:$('#libReuse').checked,workers:workers()})).job;
