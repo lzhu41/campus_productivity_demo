@@ -619,17 +619,23 @@ class OcrUi(unittest.TestCase):
             since = asked[-1]
             points = [dict(source="dram", ts=t, read=1, write=1, interval_ms=200)
                       for t in range(1700000000000, now+1, 500) if since is None or t > since]
+            # two cards, as on the machine whose panel names each of them
+            points += [dict(source=f"GPU{i}", pci=f"0000:0{i}:00.0", ts=now, percent=5) for i in (1, 2)]
             r.fulfill(json=dict(now=now, paused=False, since=since, points=points))
 
         with sync_playwright() as pw:
             browser, page, _ = self.open(pw, session_for([], []), [])
             page.route("http://fixture/", lambda r: r.fulfill(content_type="text/html", body=html))
             page.route("**/samples*", samples)
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
             page.goto("http://fixture/")
             page.wait_for_function("feed.now>=1700000003000")
+            self.assertIn("B70 #2", page.text_content("aside"))
+            self.assertEqual(errors, [])
             self.assertEqual(asked[:2], [None, 1700000000000])
             # what was kept and what arrived join without a hole or a repeat
-            self.assertTrue(page.evaluate("feed.points.every((p,i,a)=>!i||p.ts-a[i-1].ts===500)"))
+            self.assertTrue(page.evaluate("feed.points.filter(p=>p.source==='dram').every((p,i,a)=>!i||p.ts-a[i-1].ts===500)"))
             count = page.evaluate("windowData.points.length")
             lost[0] = True
             page.wait_for_function("performance.now()-feed.at>1500")

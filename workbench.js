@@ -1944,8 +1944,8 @@ function plots(){
  groups.dgpu.box.hidden=cardless;
  groups.igpu.box.hidden=points.some(p=>p.pci)&&!points.some(integrated);
  const cards=[...new Set(points.filter(discrete).map(p=>p.pci))].sort(),many=cards.length>1;
- const cardName=points.findLast(p=>discrete(p)&&p.name)?.name||site.dgpu;
- groups.dgpu.box.querySelector('h3').replaceChildren('独显',el('small',cardName+(many?' × '+cards.length:'')));
+ const cardModel=points.findLast(p=>discrete(p)&&p.name)?.name||site.dgpu;
+ groups.dgpu.box.querySelector('h3').replaceChildren('独显',el('small',cardModel+(many?' × '+cards.length:'')));
  const cores=points.findLast(host);
  // Only machines with an NPU send its samples.
  groups.npu.box.hidden=!points.some(npu);
