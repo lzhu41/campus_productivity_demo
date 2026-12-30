@@ -475,7 +475,7 @@ function folderView(){
 }
 function libraryList(){
  const select=$('#libSelect'),chosen=job.status==='done'?job.name:select.value;
- select.replaceChildren(...data.libraries.map(l=>new Option(l.name,l.name)));
+ select.replaceChildren(...data.libraries.map(l=>new Option(l.name+(pipelines.includes(l.pipeline)?'':'（旧）'),l.name)));
  if(data.libraries.some(l=>l.name===chosen))select.value=chosen;
  libraryInfo();
 }
