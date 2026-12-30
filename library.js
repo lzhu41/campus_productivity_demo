@@ -223,17 +223,6 @@ function moveOldCard(){
  localStorage.removeItem('ocrCard');oldCard=undefined;
 }
 const ocrCard=s=>s.cards>1?{card:cardOf(s)}:null;
-// What a stop in a device box takes along when linked: the other steps of the same split flow that
-// run. The VL layout service is on the CPU and its recogniser is not, so there the device is free.
-window.ocrSiblings=s=>{
- if(localStorage.ocrLinked==='0')return [];
- const is=(x,roles)=>x.roles.some(r=>roles.includes(r));
- const layout=x=>x.device==='CPU'&&is(x,['ocr_vl']),recogniser=x=>is(x,['vllm_ocrvl','ocrvl_ov']);
- const flow=[['det','rec'],stdKinds.map(([kind])=>kind)].find(roles=>is(s,roles));
- const along=layout(s)?recogniser:recogniser(s)?layout
-  :flow&&(x=>x.device===s.device&&is(x,flow)&&!is(x,s.roles));
- return along?services.filter(x=>x.id!==s.id&&along(x)&&isRunning(x)&&x.managed):[];
-};
 // for starts made outside the OCR table: the test panel
 window.ocrPlacement=s=>choosesCard(s)&&isOcr(s)?ocrCard(s):null;
 const shownCard=s=>!startable(s)&&s.card!=null?s.card:cardOf(s);

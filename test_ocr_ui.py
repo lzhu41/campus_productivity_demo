@@ -616,24 +616,24 @@ class OcrUi(unittest.TestCase):
                 for ident in ("CPU/det", "CPU/rec", "ocr_std:CPU"):
                     self.assertEqual(row(ident).locator("button:visible").all_inner_texts()[-1], "停止")
                     self.assertNotIn("在 OCR 配置中操作", row(ident).inner_text())
-                # not needed by the setup: the rows leave with their services
-                self.assertEqual(stop_in_box("CPU/det"), ["CPU/det", "CPU/rec"] if linked else ["CPU/det"])
-                self.assertEqual(row("CPU/det").count(), 0)
-                self.assertEqual(row("CPU/rec").count(), 0 if linked else 1)
-                if linked:
-                    self.assertIn("det · CPU、rec · CPU", asked[-1])
-                # needed by the setup: the rows stay, with nothing to start them
-                self.assertEqual(stop_in_box("UHD770/det"),
-                                 ["UHD770/det", "UHD770/rec"] if linked else ["UHD770/det"])
+                # linked or not, a box stops the one service of the row and asks about no other
+                def stop_only(ident, label):
+                    self.assertEqual(stop_in_box(ident), [ident])
+                    self.assertIn(f"确认停止 {label}？", asked[-1])
+                    self.assertNotIn("、", asked[-1])
+
+                # not needed by the setup: the row leaves with its service
+                stop_only("CPU/det", "det · CPU")
+                self.assertEqual((row("CPU/det").count(), row("CPU/rec").count()), (0, 1))
+                # needed by the setup: the row stays, with nothing to start it
+                stop_only("UHD770/det", "det · " + page.evaluate("deviceName('UHD770')"))
                 self.assertIn("未启动", row("UHD770/det").inner_text())
                 self.assertIn("在 OCR 配置中操作", row("UHD770/det").inner_text())
                 self.assertTrue(row("UHD770/det").locator(".svcAct").is_hidden())
-                # other devices of the official flow are left alone
-                self.assertEqual(stop_in_box("CPU/std_det"),
-                                 ["CPU/std_det", "CPU/std_rec"] if linked else ["CPU/std_det"])
-                self.assertEqual(stop_in_box("ocr_std:CPU"), ["ocr_std:CPU"])
-                first, second = ("B70/vLLM/ocrvl", "ocr_vl:CPU") if linked else ("ocr_vl:CPU", "B70/vLLM/ocrvl")
-                self.assertEqual(stop_in_box(first), [first, second] if linked else [first])
+                self.assertEqual(row("UHD770/rec").locator(".svcAct").inner_text(), "停止")
+                for ident in ("CPU/std_det", "ocr_std:CPU", "B70/vLLM/ocrvl"):
+                    self.assertEqual(stop_in_box(ident), [ident])
+                self.assertEqual(row("ocr_vl:CPU").locator(".svcAct").inner_text(), "停止")
                 self.assertEqual(page.evaluate(setup), before)
                 browser.close()
 
