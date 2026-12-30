@@ -605,6 +605,44 @@ class OcrUi(unittest.TestCase):
             self.assertEqual(page.locator(buttons).all_inner_texts(), ["启动"])
             browser.close()
 
+    def test_live_load_fetches_only_new_points_and_survives_a_lost_request(self):
+        html = Path("index.html").read_text("utf8").replace("{{mode}}", "external")
+        html = html.replace("{{report}}", "false").replace("{{samples}}", "true")
+        asked, lost = [], [False]
+
+        def samples(r):
+            query = r.request.url.partition("?since=")[2]
+            asked.append(int(query) if query else None)
+            if lost[0]:
+                return r.abort()
+            now = 1700000000000+len(asked)*1000
+            since = asked[-1]
+            points = [dict(source="dram", ts=t, read=1, write=1, interval_ms=200)
+                      for t in range(1700000000000, now+1, 500) if since is None or t > since]
+            r.fulfill(json=dict(now=now, paused=False, since=since, points=points))
+
+        with sync_playwright() as pw:
+            browser, page, _ = self.open(pw, session_for([], []), [])
+            page.route("http://fixture/", lambda r: r.fulfill(content_type="text/html", body=html))
+            page.route("**/samples*", samples)
+            page.goto("http://fixture/")
+            page.wait_for_function("feed.now>=1700000003000")
+            self.assertEqual(asked[:2], [None, 1700000000000])
+            # what was kept and what arrived join without a hole or a repeat
+            self.assertTrue(page.evaluate("feed.points.every((p,i,a)=>!i||p.ts-a[i-1].ts===500)"))
+            count = page.evaluate("windowData.points.length")
+            lost[0] = True
+            page.wait_for_function("performance.now()-feed.at>1500")
+            self.assertGreaterEqual(page.evaluate("windowData.points.length"), count)
+            self.assertIn("DRAM 总计 2", page.text_content("#numbers"))
+            page.wait_for_function("performance.now()-feed.at>5000 && windowData.now-feed.now>3500")
+            self.assertIn("DRAM 总计 N/A", page.text_content("#numbers"))
+            self.assertGreaterEqual(page.evaluate("windowData.points.length"), count)
+            lost[0] = False
+            page.wait_for_function("performance.now()-feed.at<900")
+            self.assertIn("DRAM 总计 2", page.text_content("#numbers"))
+            browser.close()
+
     def test_pdf_handling_is_set_in_01(self):
         services = [service("CPU/rr", ["rerank"], "CPU")]
         with sync_playwright() as pw:

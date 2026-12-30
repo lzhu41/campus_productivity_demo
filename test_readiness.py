@@ -259,6 +259,21 @@ class HttpWorkflowTests(unittest.TestCase):
                 self.assertTrue(srv.samples.with_suffix(".paused").exists())
                 self.assertFalse(call("sampling", {"paused": False}, token)["paused"])
                 self.assertFalse(srv.samples.with_suffix(".paused").exists())
+                now = time.time_ns()//1000000
+                srv.samples.write_text("".join(json.dumps(dict(source=s, ts=now-ago))+"\n" for s, ago in
+                                              (("dram", 40000), ("dram", 20000), ("svc", 2000), ("npu", 1000))))
+
+                def sampled(query=""):
+                    with opener.open(f"http://127.0.0.1:{srv.server_port}/samples{query}", timeout=4) as response:
+                        data = json.loads(response.read())
+                    return data["since"], [now-p["ts"] for p in data["points"]]
+
+                self.assertEqual(sampled(), (None, [20000, 1000]))
+                self.assertEqual(sampled(f"?since={now-20000}"), (now-20000, [1000]))
+                self.assertEqual(sampled(f"?since={now-1000}"), (now-1000, []))
+                for stale in (now-31000, now+60000, "x"):  # too old, a clock that stepped back, junk
+                    self.assertEqual(sampled(f"?since={stale}"), (None, [20000, 1000]))
+                srv.samples.unlink()
                 other = call("session")["token"]
                 route = srv.catalog.baseline
                 plan = dict(route=route, kind="build", modality="sample", index=None)

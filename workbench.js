@@ -2056,14 +2056,27 @@ function resources({now,points}){
  $('#cores').replaceChildren(...(cpu?.cores||[]).map(c=>el('div',`${c.kind}[${c.ids}] ${fmt(c.percent)}% · ${fmt(c.mhz)}`)));
  plots();
 }
+// The last 30 s of samples, so that each request only brings what is new and a lost one clears nothing.
+let feed={points:[]};
+const recent=(points,now)=>points.filter(p=>p.ts>=now-30000);
 async function refresh(){
  try{
-  const r=await fetch('/samples',{signal:AbortSignal.timeout(3500)});if(!r.ok)throw Error();
+  // Asking again for the last second catches rows another collector wrote late.
+  const since=feed.points.length?feed.points.reduce((a,p)=>Math.max(a,p.ts),0)-1000:null;
+  const r=await fetch(since==null?'/samples':`/samples?since=${since}`,{signal:AbortSignal.timeout(3500)});if(!r.ok)throw Error();
   const data=await r.json();setPaused(!!data.paused);
   // The curves stay as they were while nothing is being collected.
-  if(!paused)resources(data);
+  if(!paused){
+   const kept=data.since==null?[]:feed.points.filter(p=>p.ts<=data.since);
+   feed={now:data.now,at:performance.now(),points:recent(kept.concat(data.points),data.now)};
+   resources(feed);
+  }
  }
- catch{resources({now:Date.now(),points:[]})}
+ catch{
+  // the server's clock, carried on from its last answer
+  const now=feed.at==null?Date.now():feed.now+Math.round(performance.now()-feed.at);
+  if(!paused)resources({now,points:recent(feed.points,now)});
+ }
  finally{setTimeout(refresh,paused?2000:1000)}
 }
 // The chosen length of the metrics download is remembered in this browser.

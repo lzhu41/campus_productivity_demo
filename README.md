@@ -181,7 +181,7 @@ python monitor.py --perf "$PERF" --interval 200 --gpu 0 --output ../private/host
 python web.py --mode external --port 8837 --report ../reports/report.html --samples ../private/host.jsonl
 ```
 
-`/report` 在线查看，`/download` 下载同一文件。`/samples` 只返回最近 30 秒的主机指标；请只指定本项目采集器生成的专用文件。原始点在磁盘追加保存，长期运行请监控空间并定期归档。页面每秒刷新，将最近一次请求与同机时间戳对齐。不跨机器比较绝对时钟。
+`/report` 在线查看，`/download` 下载同一文件。`/samples` 只返回最近 30 秒的主机指标；请只指定本项目采集器生成的专用文件。原始点在磁盘追加保存，长期运行请监控空间并定期归档。页面每秒刷新，将最近一次请求与同机时间戳对齐；页面自己保留 30 秒窗口，用 `/samples?since=<ts>` 只取新点（超出 30 秒或服务端时钟回退时返回全量）。单次请求失败或超时不清屏，最新点超过 3.5 秒才显示“断流”。不跨机器比较绝对时钟。
 
 Linux `/proc/stat` 差分计算逻辑线程占用，SMT 兄弟平均为物理核百分比，再按物理核计算 P/E 组均值。频率为 `scaling_cur_freq` 读数，不是标称频率。已用内存按 `MemTotal - MemAvailable`，IMC 由 perf 实际间隔换算，单位为十进制 GB、GB/s。重复 `--gpu` 可指定多个 XPU ID；每个设备通过 `xpu-smi stats -j` 约每秒独立采一次，保留工具观测窗口与采集间隔。未提供的计数器为 N/A，不用理论带宽替换。
 

@@ -290,8 +290,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(404)
         if self.path.split("?")[0] == "/metrics.zip" and self.server.samples:
             return self.export_metrics()
-        if self.path == "/samples" and self.server.samples:
+        if urlsplit(self.path).path == "/samples" and self.server.samples:
             now = time.time_ns()//1000000
+            since = parse_qs(urlsplit(self.path).query).get("since", [""])[0]
+            # outside the window (too old, or ahead of a clock that stepped back): everything again
+            since = int(since) if since.isdecimal() and now-30000 <= int(since) <= now else None
             if pause_flag(self.server.samples).exists():
                 return self.respond(200, now=now, points=[], paused=True)
             try:
@@ -301,9 +304,10 @@ class Handler(BaseHTTPRequestHandler):
                     if offset:
                         f.readline()
                     points = [json.loads(line) for line in f if line.endswith(b"\n")]
-                return self.send(200, json.dumps({"now": now, "paused": False, "points": [
+                return self.send(200, json.dumps({"now": now, "paused": False, "since": since, "points": [
                     live_point(p) for p in points
-                    if now-30000 <= p["ts"] <= now and p.get("source") != "svc"]}).encode())
+                    if now-30000 <= p["ts"] <= now and (since is None or p["ts"] > since)
+                    and p.get("source") != "svc"]}).encode())
             except FileNotFoundError:
                 return self.send(503)
         self.send(404)
