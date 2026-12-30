@@ -660,7 +660,7 @@ class Cut(unittest.TestCase):
 
 
     def test_a_record_that_names_no_cut_keeps_the_one_it_was_made_with(self):
-        self.assertEqual((library.CHUNK_MODE, library.CHUNK_SIZE, library.CHUNK_OVERLAP), ("merge", 500, 50))
+        self.assertEqual((library.CHUNK_MODE, library.CHUNK_SIZE, library.CHUNK_OVERLAP), ("merge", 450, 50))
         self.assertEqual((library.UNNAMED_SIZE, library.UNNAMED_OVERLAP), (400, 40))
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp)/"old").mkdir()

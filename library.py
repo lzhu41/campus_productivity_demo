@@ -71,7 +71,7 @@ STEP_NAMES = dict(whole="整条 OCR", std_doc_ori="文档方向分类", std_unwa
                   std_line_ori="行方向分类", std_rec="文字识别", layout="版面分析", vlrec="识别模型",
                   det="检测", rec="识别")
 CHUNK_MODES = ("paragraph", "merge")
-CHUNK_MODE, CHUNK_SIZE, CHUNK_OVERLAP = "merge", 500, 50  # of a new build; sizes in characters
+CHUNK_MODE, CHUNK_SIZE, CHUNK_OVERLAP = "merge", 450, 50  # of a new build; sizes in characters
 # What a record, a preset or a cache key that names no size was made with. It does not follow the defaults.
 UNNAMED_SIZE, UNNAMED_OVERLAP = 400, 40
 # bge-large-zh takes 512 tokens and a Chinese character is about one
