@@ -1958,18 +1958,18 @@ function plots(){
   // Capacity where it is known, otherwise the peak rounded up.
   const size=unit==='GB'?(shared?ramTotal:rows.map(total).findLast(v=>v)):null;
   // The most the figure can reach, where the machine or the product sheet says.
-  const known=detected.limits||{};
-  const clock=unit==='MHz'?(core?known.cpu_mhz?.[core]:known[hw+'_mhz']):null;
-  const band=unit==='GB/s'?(hw==='mem'?known.dram_gbs:known.dgpu_gbs):null;
-  const max=group?rows.at(-1)?.[group]?.capacity:unit==='%'?100:clock?Math.max(clock,peak()):size||(unit==='GB'?8:unit==='MHz'?1000:5)*Math.ceil(peak()/(unit==='GB'?8:unit==='MHz'?1000:5));
+  const limits=detected.limits||{};
+  const top=unit==='MHz'?(core?limits.cpu_mhz?.[core]:limits[hw+'_mhz']):null;
+  const band=unit==='GB/s'?(hw==='mem'?limits.dram_gbs:limits.dgpu_gbs):null;
+  const max=group?rows.at(-1)?.[group]?.capacity:unit==='%'?100:top?Math.max(top,peak()):size||(unit==='GB'?8:unit==='MHz'?1000:5)*Math.ceil(peak()/(unit==='GB'?8:unit==='MHz'?1000:5));
   // One line each: capacities and limits are those of all cards, like the figure beside them.
   const all=hw==='dgpu'&&many?cards.length:1;
   legend.textContent=group?`${name} Σ · ${max?'0–'+num(max)+'%':'N/A'}`:unit==='%'?name+' · 0–100%':
-   size?`${name} · 共 ${fmt(size*all)} GB`:clock?`${name} · 上限 ${fmt(clock)}`:
+   size?`${name} · 共 ${fmt(size*all)} GB`:top?`${name} · 上限 ${fmt(top)}`:
    band?`${name} ${unit} · 上限 ${fmt(band*all)}`:`${name} · ${unit}`;
   // A bandwidth caption is too long for half a column, so its chart takes the whole row.
   fig.classList.toggle('band',!!band);
-  fig.title=clock?(core?'这类核心的最高睿频（单核能达到的值，多核满载时通常低于它）':'驱动给出的最高频率'):
+  fig.title=top?(core?'这类核心的最高睿频（单核能达到的值，多核满载时通常低于它）':'驱动给出的最高频率'):
    band?(hw==='mem'?'按内存位宽 × 速率算出的理论值，读和写合计不超过它':'产品规格值（系统不提供），每卡读和写合计不超过它'+(many?'；这里是两张卡合计':'')):'';
   if(!max){reading.textContent=rows.length?'N/A':'断流';continue}
   ctx.font='10px system-ui';ctx.fillStyle='#c1d7e9';
@@ -2061,21 +2061,26 @@ let feed={points:[]};
 const recent=(points,now)=>points.filter(p=>p.ts>=now-30000);
 async function refresh(){
  try{
-  // Asking again for the last second catches rows another collector wrote late.
-  const since=feed.points.length?feed.points.reduce((a,p)=>Math.max(a,p.ts),0)-1000:null;
-  const r=await fetch(since==null?'/samples':`/samples?since=${since}`,{signal:AbortSignal.timeout(3500)});if(!r.ok)throw Error();
-  const data=await r.json();setPaused(!!data.paused);
+  let data;
+  // only a lost request is forgiven here: a fault in drawing has to show as one
+  try{
+   // Asking again for the last second catches rows another collector wrote late.
+   const since=feed.points.length?feed.points.reduce((a,p)=>Math.max(a,p.ts),0)-1000:null;
+   const r=await fetch(since==null?'/samples':`/samples?since=${since}`,{signal:AbortSignal.timeout(3500)});if(!r.ok)throw Error();
+   data=await r.json();
+  }catch{}
+  if(data)setPaused(!!data.paused);
   // The curves stay as they were while nothing is being collected.
-  if(!paused){
+  if(paused)return;
+  if(data){
    const kept=data.since==null?[]:feed.points.filter(p=>p.ts<=data.since);
    feed={now:data.now,at:performance.now(),points:recent(kept.concat(data.points),data.now)};
    resources(feed);
+  }else{
+   // the server's clock, carried on from its last answer
+   const now=feed.at==null?Date.now():feed.now+Math.round(performance.now()-feed.at);
+   resources({now,points:recent(feed.points,now)});
   }
- }
- catch{
-  // the server's clock, carried on from its last answer
-  const now=feed.at==null?Date.now():feed.now+Math.round(performance.now()-feed.at);
-  if(!paused)resources({now,points:recent(feed.points,now)});
  }
  finally{setTimeout(refresh,paused?2000:1000)}
 }

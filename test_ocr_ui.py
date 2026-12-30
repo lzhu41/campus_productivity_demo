@@ -621,6 +621,7 @@ class OcrUi(unittest.TestCase):
                       for t in range(1700000000000, now+1, 500) if since is None or t > since]
             # two cards, as on the machine whose panel names each of them
             points += [dict(source=f"GPU{i}", pci=f"0000:0{i}:00.0", ts=now, percent=5) for i in (1, 2)]
+            points.append(dict(source="cpu", ts=now, cores=[], P={}, E={}, LPE={}))
             r.fulfill(json=dict(now=now, paused=False, since=since, points=points))
 
         with sync_playwright() as pw:
@@ -646,6 +647,17 @@ class OcrUi(unittest.TestCase):
             self.assertGreaterEqual(page.evaluate("windowData.points.length"), count)
             lost[0] = False
             page.wait_for_function("performance.now()-feed.at<900")
+            self.assertIn("DRAM 总计 2", page.text_content("#numbers"))
+            # a fault in drawing is reported as one, not shown as lost signal, and the polling goes on
+            page.evaluate("() => { surface = () => { throw Error('drawing broke') } }")
+            before = len(asked)
+            with page.expect_event("pageerror") as caught:
+                pass
+            self.assertIn("drawing broke", str(caught.value))
+            page.wait_for_timeout(2500)
+            self.assertGreater(len(asked), before+1)
+            self.assertIn("更新", page.text_content("#sampleClock"))
+            self.assertNotIn("断流", page.text_content("#sampleClock"))
             self.assertIn("DRAM 总计 2", page.text_content("#numbers"))
             browser.close()
 
