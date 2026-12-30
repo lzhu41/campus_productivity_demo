@@ -282,6 +282,8 @@ main section[id]>.foldHead{min-height:49px}
 :is(#services,#flows,#library,#onlinePanel,#historyPanel,#results) h2.foldTitle{font-size:17px;font-weight:700;line-height:30px}
 :is(#services,#flows,#library,#onlinePanel,#historyPanel,#results) h2.foldTitle small{font-size:13px;font-weight:400;color:var(--muted);margin-left:8px}
 @media(min-width:981px){main{row-gap:12px}}
+#loadFold{float:right}aside.collapsed{padding:6px}aside.collapsed>:not(#loadFold){display:none}aside.collapsed>#loadFold{float:none;width:100%}
+@media(min-width:981px){main[data-load-folded]{grid-template-columns:minmax(0,1fr) 46px}aside.collapsed>#loadFold{writing-mode:vertical-rl;padding:12px 4px;letter-spacing:2px}}
 @media(min-width:981px){aside{top:calc(var(--head-top) + 8px);max-height:calc(100vh - var(--head-top) - 16px)}}
 @media(min-width:1501px){#endpoint{top:calc(var(--head-top) + 62px);max-height:calc(100vh - var(--head-top) - 72px)}}
 @media(max-width:750px){:is(#services,#flows,#library,#onlinePanel,#historyPanel,#results)>.foldHead{margin:-10px -10px 8px;padding:8px 10px 6px}:is(#services,#flows,#library,#onlinePanel,#historyPanel,#results).collapsed>.foldHead{margin:-10px}#platforms{flex-wrap:nowrap;overflow-x:auto;padding:6px 7px 2px}#platforms a{flex:none}#overview{margin:4px 7px 0}#pageHead{padding:4px 7px 0}}
@@ -461,7 +463,7 @@ main section[id]>.foldHead{min-height:49px}
 <small>单模型快测、延迟、吞吐的结果保存在本平台，重启和换浏览器后仍在；所有访问者共用。点击某一行查看详情和负载曲线。页面显示最近 200 条，CSV 含全部。</small>
 <div class="scroll"><table><thead><tr><th>时间</th><th>模型 · 精度</th><th>引擎 · 设备</th><th>配置</th><th>测试</th><th>成功 / 失败</th><th>P50 ms</th><th>P95 ms</th><th>QPS</th><th>业务吞吐</th><th>其他指标</th></tr></thead><tbody id="resultRows"></tbody></table></div></section>
 </div>
-<aside hidden><h2>实时负载 / <span data-site="name">P1</span> · 30 s</h2><small id="sampleClock">等待采样 / Waiting</small>
+<aside hidden><button id="loadFold" type="button" aria-expanded="true">收起</button><h2>实时负载 / <span data-site="name">P1</span> · 30 s</h2><small id="sampleClock">等待采样 / Waiting</small>
 <label id="loadColsBox">面板布局 <select id="loadCols"><option value="1">窄 · 1 列</option><option value="2" selected>宽 · 2 列</option><option value="3">更宽 · 3 列</option></select></label>
 <form id="metricsExport" action="/metrics.zip" method="get">下载指标 最近 <input type="number" name="minutes" min="1" max="120" step="1" value="5" required aria-label="分钟数 / Minutes"> 分钟 <button type="submit">下载 / Download</button></form>
 <div id="plots"></div>

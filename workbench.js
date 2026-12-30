@@ -1881,6 +1881,19 @@ function loadLayout(){
 }
 $('#loadCols').onchange=()=>{localStorage.loadColumns=$('#loadCols').value;loadLayout();if(windowData)plots()};
 loadLayout();
+// The whole panel folds to a strip, giving the page its width; this browser remembers it.
+function loadFold(){
+ const folded=localStorage.loadCollapsed==='1',button=$('#loadFold');
+ $('aside').classList.toggle('collapsed',folded);
+ $('main').toggleAttribute('data-load-folded',folded);
+ button.textContent=folded?'展开实时负载':'收起';
+ button.setAttribute('aria-expanded',!folded);
+}
+$('#loadFold').onclick=()=>{
+ localStorage.loadCollapsed=localStorage.loadCollapsed==='1'?'':'1';loadFold();
+ if(windowData)plots();  // a chart that was hidden has no size until now
+};
+loadFold();
 const groups=Object.fromEntries([['cpu','CPU',site.cpu_short],['mem','系统内存',''],['igpu','核显',site.igpu],['npu','NPU',''],['dgpu','独显',site.dgpu]].map(([key,title,device])=>{
  const box=el('div','','hardware'),head=el('h3',title),body=el('div','','charts');
  box.dataset.hw=key;if(device&&device!==title)head.append(el('small',device));
@@ -1935,6 +1948,7 @@ function surface(canvas,now){
  return {ctx,x,w,h};
 }
 function plots(){
+ if($('aside').classList.contains('collapsed'))return;
  const {now,points}=windowData;
  const target=cursor??now;
  const ramTotal=points.findLast(p=>p.ram_total_gb)?.ram_total_gb;

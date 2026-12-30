@@ -648,6 +648,22 @@ class OcrUi(unittest.TestCase):
             lost[0] = False
             page.wait_for_function("performance.now()-feed.at<900")
             self.assertIn("DRAM 总计 2", page.text_content("#numbers"))
+            # the panel folds to a strip that stays folded, gives the page its width and opens with curves
+            width = lambda selector: page.locator(selector).bounding_box()["width"]
+            open_width, open_main = width("aside"), width("main>div")
+            page.click("#loadFold")
+            self.assertTrue(page.is_hidden("#plots"))
+            self.assertTrue(page.is_hidden("#metricsExport"))
+            self.assertLess(width("aside"), 60)
+            self.assertGreater(width("main>div"), open_main+open_width-80)
+            page.reload()
+            page.wait_for_function("typeof feed==='object' && feed.points.length>0")
+            self.assertEqual(page.locator("#loadFold").inner_text(), "展开实时负载")
+            self.assertTrue(page.is_hidden("#plots"))
+            page.click("#loadFold")
+            self.assertEqual(page.get_attribute("#loadFold", "aria-expanded"), "true")
+            self.assertAlmostEqual(width("aside"), open_width, delta=2)
+            self.assertGreater(page.locator("#plots canvas:visible").first.evaluate("c=>c.width"), 100)
             # a fault in drawing is reported as one, not shown as lost signal, and the polling goes on
             page.evaluate("() => { surface = () => { throw Error('drawing broke') } }")
             before = len(asked)
