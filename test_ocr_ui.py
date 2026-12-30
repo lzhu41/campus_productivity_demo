@@ -569,6 +569,36 @@ class OcrUi(unittest.TestCase):
                 self.assertFalse(page.locator("#serviceStart").evaluate("e => e.hidden"))
                 browser.close()
 
+    def test_pdf_handling_is_set_in_01(self):
+        services = [service("CPU/rr", ["rerank"], "CPU")]
+        with sync_playwright() as pw:
+            browser, page, _ = self.open(pw, session_for(services, ["rerank"]), services, library=True)
+            self.library(page)
+            page.goto("http://fixture/")
+            page.wait_for_selector("#offline [data-stage=pipeline]")
+            self.assertEqual(page.locator("#ocrConfig #libPdf").count(), 1)
+            self.assertEqual(page.locator("#library select#libPdf").count(), 0)
+            locked = '#libPdf option[value="ocr"]'
+            for impl, model in (("official", "pypdfium2 渲染 + PP-OCRv5"), ("vl", "pdftoppm 渲染 + PaddleOCR-VL")):
+                page.select_option("#libImpl", impl)
+                self.assertTrue(page.is_disabled("#libPdf"))
+                self.assertIn(model, page.text_content(locked))
+                self.assertIn("当前实现每页都做 OCR", page.text_content("#libPdfNote"))
+                self.assertIn(model, page.text_content("#libPdfSummary"))
+                self.assertNotIn("在 03", page.text_content("#flows"))
+            self.assertNotIn("PP-OCRv5", page.text_content(locked))
+            page.select_option("#libImpl", "own")
+            self.assertTrue(page.is_enabled("#libPdf"))
+            page.select_option("#libPdf", "text")
+            self.assertIn("读文字层", page.text_content("#libPdfSummary"))
+            self.assertNotIn("在 03", page.text_content("#flows"))
+            for stage in ("pdftext", "render", "figures"):
+                card = page.locator(f"#offline [data-stage={stage}]")
+                self.assertIn("在 01 选择", card.text_content())
+                card.click()
+                self.assertEqual(page.evaluate("document.activeElement.id"), "libPdf")
+            browser.close()
+
     def test_an_exited_container_can_be_started(self):
         def gone(ident, roles, device, **extra):
             return service(ident, roles, device, "fault", exited=True, reason="容器已退出 / Exited (255)", **extra)

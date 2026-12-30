@@ -1050,11 +1050,11 @@ function pdfCards(){
    node.dataset.stage=stage;node.tabIndex=0;node.setAttribute('role','button');
    node.onclick=()=>{unfold($('#libPdf'));$('#libPdf').scrollIntoView({block:'center'});$('#libPdf').focus({preventScroll:true})};
    node.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();node.onclick()}};
-   node.append(el('strong',cn),el('small',en),meta,el('em',runs?'建库时执行':'跳过 skipped'),el('span','✎ 在 03 选择','nodeAction'));
+   node.append(el('strong',cn),el('small',en),meta,el('em',runs?'建库时执行':'跳过 skipped'),el('span','✎ 在 01 选择','nodeAction'));
    return node;
   });
 }
-// A card for a part of an OCR pipeline; 03 chooses it.
+// A card for a part of an OCR pipeline; 01 chooses it.
 function stageCard(stage,cn,en,lines,service,target){
  const node=el('article','','waiting'),meta=el('div','','stageMeta');
  for(const text of lines)meta.append(el('span',text));

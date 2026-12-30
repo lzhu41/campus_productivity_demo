@@ -261,6 +261,9 @@ function modelView(){
  $('#libStdBox').hidden=!role;
  $('#libPdf').disabled=impl()!=='own';
  $('#libPdf').value=impl()!=='own'?'ocr':localStorage.libraryPdf==='text'?'text':'ocr';
+ // only the official PP-OCRv5 pipeline renders with its own pypdfium2
+ text($('#libPdf option[value="ocr"]'),`全部页面做 OCR（${official()?'pypdfium2':'pdftoppm'} 渲染 + ${vl()?'PaddleOCR-VL':'PP-OCRv5'}）`);
+ text($('#libPdfSummary'),'PDF 处理：'+$('#libPdf').selectedOptions[0].text);
  ocrView();
  const steps=ocrSteps(),missing=role&&!devices.length||steps.some(o=>!o.s&&!o.pool)?'本机没有这种 OCR 服务。':'';
  $('#libImplNote').textContent=(vl()
@@ -289,7 +292,7 @@ function modelView(){
  $('#libHistory').hidden=!current||current.status==='running'||
   !['det','rec','doc','query_embedding','rerank'].some(k=>current.route?.[k]&&current.route[k]!==route()[k]);
  $('#libImageWorkers').hidden=!light;
- $('#libPdfNote').textContent=impl()!=='own'?'':pdfMode()==='ocr'
+ $('#libPdfNote').textContent=impl()!=='own'?'只有 PP-OCRv5 · 本项目流程能读文字层；当前实现每页都做 OCR':pdfMode()==='ocr'
   ?`不使用 pdftotext：pdftoppm 把每一页渲染成长边 2,000 像素的图 → PP-OCRv5 检测（整页缩到 736×960，保持比例）→ 从原图裁出文字行，长行在空白处切段 → 逐行识别 → 按空行和 ${cut().size} 字分块。`
   :'pdftotext 抽取文字层；没有文字层的页才用 pdftoppm 渲染后做 OCR；页内插图用 pdfimages 取出后做 OCR。OCR 为 PP-OCRv5 检测 + 识别。';
  chips('#libModels',used);
