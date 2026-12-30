@@ -5,6 +5,7 @@ import shutil
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
@@ -545,7 +546,7 @@ class Chunking(unittest.TestCase):
     def test_neighbouring_short_paragraphs_are_joined_up_to_one_chunk(self):
         self.assertEqual(library.merge_short("36\n\n32\n\n工单总数"), "36\n32\n工单总数")
         long = "字"*390
-        self.assertEqual(library.merge_short(f"标题\n\n{long}\n\n结尾很长的一段话超过剩余空间"),
+        self.assertEqual(library.merge_short(f"标题\n\n{long}\n\n结尾很长的一段话超过剩余空间", 400),
                          f"标题\n{long}\n\n结尾很长的一段话超过剩余空间")
 
 
@@ -558,6 +559,18 @@ class Cut(unittest.TestCase):
         self.assertEqual(parts[0][-20:], parts[1][:20])
         self.assertEqual([library.valid_cut(*cut) for cut in ((400, 40), (500, 0), (501, 40), (100, 51), (400, "40"))],
                          [True, True, False, False, False])
+
+
+    def test_a_record_that_names_no_cut_keeps_the_one_it_was_made_with(self):
+        self.assertEqual((library.CHUNK_MODE, library.CHUNK_SIZE, library.CHUNK_OVERLAP), ("merge", 500, 50))
+        self.assertEqual((library.UNNAMED_SIZE, library.UNNAMED_OVERLAP), (400, 40))
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp)/"old").mkdir()
+            manifest = dict(name="old", dirs=[], total=0, chunks=0, images=0, complete=True, updated=0,
+                            failed=0, signature={}, files={})
+            with patch.object(library.Library, "manifest", lambda self: manifest):
+                row = library.libraries(Path(tmp))[0]
+        self.assertEqual((row["chunking"], row["size"], row["overlap"]), ("paragraph", 400, 40))
 
 
 class Routes(unittest.TestCase):

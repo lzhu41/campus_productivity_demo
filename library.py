@@ -70,7 +70,9 @@ STEP_NAMES = dict(whole="整条 OCR", std_doc_ori="文档方向分类", std_unwa
                   std_line_ori="行方向分类", std_rec="文字识别", layout="版面分析", vlrec="识别模型",
                   det="检测", rec="识别")
 CHUNK_MODES = ("paragraph", "merge")
-CHUNK_SIZE, CHUNK_OVERLAP = 400, 40  # characters
+CHUNK_MODE, CHUNK_SIZE, CHUNK_OVERLAP = "merge", 500, 50  # of a new build; sizes in characters
+# What a record, a preset or a cache key that names no size was made with. It does not follow the defaults.
+UNNAMED_SIZE, UNNAMED_OVERLAP = 400, 40
 # bge-large-zh takes 512 tokens and a Chinese character is about one
 SIZES = range(100, 501)
 
@@ -535,7 +537,7 @@ class Library:
 
     async def build(self, files, skipped, dirs, signature, api, image_kind, progress, cancel, healthy,
                     reuse=False, models=None, runs=None, workers=None, config=None, pipeline="light",
-                    measure=None, pdf="text", chunking="paragraph",
+                    measure=None, pdf="text", chunking=CHUNK_MODE,
                     size=CHUNK_SIZE, overlap=CHUNK_OVERLAP, impl="own", deploy="split"):
         """signature names the models; a change redoes every file. progress is a shared dict.
 
@@ -737,7 +739,7 @@ class Library:
                            *([impl] if impl != "own" else []),
                            *(["whole"] if deploy == "whole" else []),
                            *(["merge"] if chunking == "merge" else []),
-                           *([size, overlap] if (size, overlap) != (CHUNK_SIZE, CHUNK_OVERLAP) else [])]
+                           *([size, overlap] if (size, overlap) != (UNNAMED_SIZE, UNNAMED_OVERLAP) else [])]
                     entry = self.cached(ident, key, signature) if reuse else None
                     if entry:
                         progress["reused"] += 1
@@ -993,7 +995,7 @@ def libraries(base):
                                                        "complete", "updated", "failed", "signature")},
                              files=len(manifest["files"]), pipeline=manifest.get("pipeline", "light"),
                              pdf=manifest.get("pdf", "text"), chunking=manifest.get("chunking", "paragraph"),
-                             size=manifest.get("size", CHUNK_SIZE), overlap=manifest.get("overlap", CHUNK_OVERLAP)))
+                             size=manifest.get("size", UNNAMED_SIZE), overlap=manifest.get("overlap", UNNAMED_OVERLAP)))
     return rows
 
 
@@ -1096,7 +1098,7 @@ def save_preset(path, name, config, rename=None):
                 or config.get("std", "CPU") not in ("CPU", "UHD770", "B70")
                 or config.get("deploy", "split") not in DEPLOYS
                 or config.get("chunking", "paragraph") not in CHUNK_MODES
-                or not valid_cut(config.get("size", CHUNK_SIZE), config.get("overlap", CHUNK_OVERLAP))
+                or not valid_cut(config.get("size", UNNAMED_SIZE), config.get("overlap", UNNAMED_OVERLAP))
                 or config["pipeline"] not in PIPELINES or len(route) > 20
                 or not all(isinstance(v, str) and len(v) <= 100 for v in [*route, *route.values(), config["image"]])
                 or workers is not None and not valid_workers(workers)):

@@ -748,7 +748,7 @@ $('#ocrStopAll').onclick=()=>stopAll();
 // The model chips of 03 (build and search) follow every service refresh, like the OCR rows of 01.
 afterServices=modelView;
 $('#libStd').onchange=()=>{localStorage.ocrDevice=$('#libStd').value;modelView();chipView()};
-$('#libChunk').value=localStorage.libraryChunk==='merge'?'merge':'paragraph';
+$('#libChunk').value=localStorage.libraryChunk==='paragraph'?'paragraph':'merge';
 try{[$('#libSize').value,$('#libOverlap').value]=JSON.parse(localStorage.libraryCut)}catch{}
 $('#libSize').oninput=$('#libOverlap').oninput=()=>{localStorage.libraryCut=JSON.stringify([cut().size,cut().overlap]);modelView();chipView()};
 $('#libChunk').onchange=()=>{localStorage.libraryChunk=chunking();modelView();chipView()};

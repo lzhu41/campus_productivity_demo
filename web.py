@@ -805,7 +805,7 @@ class Handler(BaseHTTPRequestHandler):
             home = srv.catalog.args.weights and srv.catalog.args.weights.resolve().parent/"official"
             if official and not whole and not (home and std_ocr.Pool.python(home).is_file()):
                 raise InputError("这台机器没有安装官方流水线 / Official pipeline not installed")
-            pdf, chunking = "ocr" if impl != "own" else data.get("pdf", "ocr"), data.get("chunking", "paragraph")
+            pdf, chunking = "ocr" if impl != "own" else data.get("pdf", "ocr"), data.get("chunking", library.CHUNK_MODE)
             if chunking not in library.CHUNK_MODES:
                 raise InputError("无效分块方式 / Unknown chunking")
             size, overlap = data.get("size", library.CHUNK_SIZE), data.get("overlap", library.CHUNK_OVERLAP)
