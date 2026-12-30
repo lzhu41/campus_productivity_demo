@@ -266,8 +266,8 @@ function setupOf(s){
  return step?{impl:'own',deploy:'split',step}:null;
 }
 function setupText(){
- const one=o=>o.s?[...o.pool?[shortModel(o.s),shortPrecision(o.s),shortEngine(o.s)]:[],deviceName(o.s.device),
-  ...choosesCard(o.s)?[cardName(cardOf(o.s))]:[]].join(' '):'无此服务';
+ const one=o=>o.s?[...o.pool?[shortModel(o.s),shortPrecision(o.s),shortEngine(o.s)]:[],
+  choosesCard(o.s)?cardName(cardOf(o.s)):deviceName(o.s.device)].join(' '):'无此服务';
  const steps=ocrSteps();
  return `${implName(impl())} · ${deployName(deploy())} · `+(whole()?one(steps[0]):steps.map(o=>`${o.name} ${one(o)}`).join('、'))
   +(impl()==='own'?` · ${pdfMode()==='ocr'?'PDF 全部 OCR':'PDF 读文字层'}`:'');
