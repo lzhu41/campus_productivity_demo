@@ -83,7 +83,7 @@ ITEMS = [
          note="B70 平台的回答模型"),
     vllm_small("vllm_embedding", "BGE-large-zh", "FP16", "bge-large-zh-v1.5", .7),
     vllm_small("vllm_rerank", "BGE-reranker-large", "FP16", "bge-reranker-large", 1.1),
-    vllm_small("vllm_ocrvl", "PaddleOCR-VL-1.8-0.9B", "BF16", "PaddleOCR-VL-1.8-0.9B", 1.9),
+    vllm_small("vllm_ocrvl", "PaddleOCR-VL-1.8-0.9B", "FP16", "PaddleOCR-VL-1.8-0.9B", 1.9),
     vllm_small("vllm_vl_embedding", "Qwen3-VL-Embedding-2B", "BF16", "Qwen3-VL-Embedding-2B", 4.3),
     vllm_small("vllm_vl_rerank", "Qwen3-VL-Reranker-2B", "BF16", "Qwen3-VL-Reranker-2B", 4.3),
     item("bline", "B70 大模型", "Qwen4-35B-A3B B-Line", "B-Line (Xenithium)", "INT4", "B70", 47,

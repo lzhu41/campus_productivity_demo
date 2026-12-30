@@ -484,7 +484,7 @@ class OcrUi(unittest.TestCase):
             page.click("#ocrStartAll")
             page.wait_for_function("!startingCombo && !working")
             self.assertEqual([(a["id"], a.get("settings")) for a in started],
-                             [("ocr_vl:CPU", None), ("B70/vLLM/ocrvl", {"card": 1})])
+                             [("B70/vLLM/ocrvl", {"card": 1}), ("ocr_vl:CPU", None)])
             # 02 has a card for each of the two, leading to its row
             self.assertEqual(page.locator("#offline [data-stage=layout], #offline [data-stage=vlrec]").count(), 2)
             page.click("#offline [data-stage=vlrec]")
@@ -569,6 +569,42 @@ class OcrUi(unittest.TestCase):
                 self.assertFalse(page.locator("#serviceStart").evaluate("e => e.hidden"))
                 browser.close()
 
+    def test_linked_ocr_services_start_and_stop_together(self):
+        services = [service("CPU/std_det", ["std_det"], "CPU"), service("CPU/std_rec", ["std_rec"], "CPU", "stopped"),
+                    service("ocr_std:CPU", ["ocr_std"], "CPU", "stopped")]
+        buttons = "#ocrRows .ocrRow button:visible"
+        with sync_playwright() as pw:
+            browser, page, _ = self.open(pw, session_for(services, []), services, library=True)
+            self.library(page)
+            started = []
+            page.route("**/service", lambda r: (started.append(r.request.post_data_json["id"]),
+                                                r.fulfill(json=dict(message="ok"))))
+            page.add_init_script("if(!localStorage.ocrDeploy)localStorage.ocrDeploy='split'")
+            page.goto("http://fixture/")
+            page.wait_for_selector('#ocrRows .ocrRow[data-step="std_rec"]', state="attached")
+            page.evaluate("document.querySelector('#ocrConfig').closest('details')?.setAttribute('open','')")
+            self.assertTrue(page.is_checked("#ocrLinked"))
+            self.assertEqual(page.locator(buttons).count(), 0)
+            page.click("#ocrStartAll")  # only what is not online
+            page.wait_for_function("!startingCombo && !working")
+            self.assertEqual(started, ["CPU/std_rec"])
+            page.uncheck("#ocrLinked")
+            self.assertEqual(page.locator(buttons).all_inner_texts(), ["停止", "启动"])
+            page.reload()
+            page.wait_for_selector(buttons)
+            self.assertFalse(page.is_checked("#ocrLinked"))
+            page.check("#ocrLinked")
+            self.assertEqual(page.locator(buttons).count(), 0)
+            page.reload()
+            page.wait_for_selector('#ocrRows .ocrRow[data-step="std_rec"]')
+            self.assertTrue(page.is_checked("#ocrLinked"))
+            self.assertEqual(page.locator(buttons).count(), 0)
+            # a whole pipeline has one row, started and stopped there
+            page.select_option("#libDeploy", "whole")
+            self.assertTrue(page.is_hidden("#ocrLinkBox"))
+            self.assertEqual(page.locator(buttons).all_inner_texts(), ["启动"])
+            browser.close()
+
     def test_pdf_handling_is_set_in_01(self):
         services = [service("CPU/rr", ["rerank"], "CPU")]
         with sync_playwright() as pw:
@@ -608,7 +644,7 @@ class OcrUi(unittest.TestCase):
         with sync_playwright() as pw:
             browser, page, _ = self.open(pw, session_for(services, ["rerank", "asr"]), services, library=True)
             self.library(page)
-            page.add_init_script("localStorage.ocrDeploy='split'")
+            page.add_init_script("localStorage.ocrDeploy='split';localStorage.ocrLinked='0'")
             started = []
 
             def action(r):

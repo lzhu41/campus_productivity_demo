@@ -193,7 +193,7 @@ Linux `/proc/stat` 差分计算逻辑线程占用，SMT 兄弟平均为物理核
 
 分块默认按空行分段、不合并，每块最多 400 字、相邻重叠 40 字（可改，100–500 字，重叠不超过一半；页面按所选模型标明输入上限：向量模型单块 512 token，重排模型问题与文本块合计 512 token），可选“同页短段落合并到 400 字”。PDF 有两种读法可选（默认全部 OCR）：“优先读文字层”（有文字层的页直接抽取，扫描页和插图做 OCR）和“全部页面做 OCR”（不读文字层，每页渲染成图后整页识别；用于评测 OCR 链路）。整页识别时检测保持页面比例，长行在空白处切段后逐段识别。在 P1 上对 40 页样本与文字层对照，字符召回 99% 以上。
 
-OCR 的部署、实现和设备在 01 模型编排顶部的“OCR 配置”里选择，02 和 03 自动跟随；“PDF 处理”（读文字层或全部页面做 OCR）也在那里选，只有 PP-OCRv5 · 本项目流程能读文字层，其他实现锁定为全部页面做 OCR，03 只读显示；那里按步骤逐行列出本配置用到的模型服务（状态、启停、全部启动 / 全部停止，点一行在下方测速）；“添加模型”下拉框不列 OCR 模型。整条部署有一个“OCR 设备”下拉；拆分部署时每一步在自己行里单独选设备（官方 PP-OCRv5 的 5 步、VL 官方的识别模型），本项目的检测、识别还可选模型、精度和框架。多卡机器上表中多一列“卡”：放在 B70 上的每个模型各自选启动在哪张卡（默认卡 0，按服务记在本浏览器），运行中的不能改（换卡先停止），状态显示“在线 · B70 #N”。默认值：整条流水线一个服务、官方流程、设备核显优先（没有则 CPU）；设备框默认为 CPU 语音（INT8）和核显文本向量；链路的语音默认用 INT8 服务；测速并发默认 4。PP-OCRv5 有两种实现。**PaddleOCR 官方流程**（默认）：PaddleOCR 3.8.0 通用 OCR 流水线的渲染、前后处理和步骤顺序原样执行（pypdfium2 放大 2 倍 → 文档方向分类 → UVDoc 扭曲矫正 → PP-OCRv5 mobile 检测 → 行方向分类 → 识别），只把推理换成对 5 个模型服务的调用（`std_ocr.py`）；不取 PDF 内嵌插图。**本项目实现**：上一段所述的做法。官方实现需要 `<根目录>/official/venv`（paddlepaddle、paddleocr 3.8.0、paddle2onnx、openvino、httpx、pyyaml）和 `std_models.py <根目录>/models_extra/official_ocr` 生成的模型，再运行 `ovms_extra.py` 建服务目录。NPU 上 UVDoc、检测、识别按官方的动态尺寸无法编译，不提供服务。
+OCR 的部署、实现和设备在 01 模型编排顶部的“OCR 配置”里选择，02 和 03 自动跟随；“PDF 处理”（读文字层或全部页面做 OCR）也在那里选，只有 PP-OCRv5 · 本项目流程能读文字层，其他实现锁定为全部页面做 OCR，03 只读显示；那里按步骤逐行列出本配置用到的模型服务（状态、启停、全部启动 / 全部停止，点一行在下方测速）。“全部启动 / 全部停止”旁的“联动启停”开关用于拆分部署（默认开启，记在本浏览器）：开启时各行没有启动 / 停止按钮，只能一起启停，“全部启动”只启动还没在线的服务（VL 拆分先识别模型、后版面），选设备和选卡仍逐行操作；关闭后每一行可单独启停。整条部署只有一行，不显示开关；“添加模型”下拉框不列 OCR 模型。整条部署有一个“OCR 设备”下拉；拆分部署时每一步在自己行里单独选设备（官方 PP-OCRv5 的 5 步、VL 官方的识别模型），本项目的检测、识别还可选模型、精度和框架。多卡机器上表中多一列“卡”：放在 B70 上的每个模型各自选启动在哪张卡（默认卡 0，按服务记在本浏览器），运行中的不能改（换卡先停止），状态显示“在线 · B70 #N”。默认值：整条流水线一个服务、官方流程、设备核显优先（没有则 CPU）；设备框默认为 CPU 语音（INT8）和核显文本向量；链路的语音默认用 INT8 服务；测速并发默认 4。PP-OCRv5 有两种实现。**PaddleOCR 官方流程**（默认）：PaddleOCR 3.8.0 通用 OCR 流水线的渲染、前后处理和步骤顺序原样执行（pypdfium2 放大 2 倍 → 文档方向分类 → UVDoc 扭曲矫正 → PP-OCRv5 mobile 检测 → 行方向分类 → 识别），只把推理换成对 5 个模型服务的调用（`std_ocr.py`）；不取 PDF 内嵌插图。**本项目实现**：上一段所述的做法。官方实现需要 `<根目录>/official/venv`（paddlepaddle、paddleocr 3.8.0、paddle2onnx、openvino、httpx、pyyaml）和 `std_models.py <根目录>/models_extra/official_ocr` 生成的模型，再运行 `ovms_extra.py` 建服务目录。NPU 上 UVDoc、检测、识别按官方的动态尺寸无法编译，不提供服务。
 
 ### OCR 部署方式
 
@@ -223,7 +223,7 @@ OCR 的部署、实现和设备在 01 模型编排顶部的“OCR 配置”里�
 
 | 实现 | 部署方式与服务 | 版面模型（CPU） | 识别模型 PaddleOCR-VL-1.8-0.9B |
 |---|---|---|---|
-| PaddleOCR 官方流程（PaddleOCRVL v1.8） | 拆分：`ocr_vl:CPU`（版面与流程）＋识别模型 `B70/vLLM/ocrvl`（有 B70）或 `ocrvl_ov:UHD770`；无 B70 时还可整条 `ocr_vl:UHD770` | PP-DocLayoutV4 | B70：vLLM XPU 0.35.0，BF16，占显存 25%；核显：OpenVINO FP16。没有 CPU 版 |
+| PaddleOCR 官方流程（PaddleOCRVL v1.8） | 拆分：`ocr_vl:CPU`（版面与流程）＋识别模型 `B70/vLLM/ocrvl`（有 B70）或 `ocrvl_ov:UHD770`；无 B70 时还可整条 `ocr_vl:UHD770` | PP-DocLayoutV4 | B70：vLLM XPU 0.35.0，FP16，占显存 25%；核显：OpenVINO FP16。没有 CPU 版 |
 | OpenVINO 优化流程（[zhaohb/paddleocr_vl_ov](https://github.com/zhaohb/paddleocr_vl_ov)，每批 8 个区域） | 只有整条：`ocr_vlov` | PP-DocLayoutV3（OpenVINO） | 核显或 B70：OpenVINO FP16 |
 
 拆分时 `ocr_vl:CPU` 进程内有一个只监听本机的转发代理，识别请求的地址和并发（vLLM 16、OpenVINO 1）随每个请求带入，所以换识别服务不用重启版面服务；先启动两个服务再建库。原 `ocr_vl:B70` 已退役。两者版面模型不同，识别结果会有差别。带 B70 的机器不提供核显版：它们的 UHD770 跑 VL 流水线会在推理时崩溃。OpenVINO GenAI 尚不支持该模型，模型类来自上述仓库（固定 commit `598857c`）。部署：`<根目录>/private/paddleocr-vl/` 下放 `ov_repo`（该仓库）和 `venv`（CPU 版 torch、paddlepaddle 3.3.1、`paddleocr[doc-parser]==3.8.0`、openvino 2026.5.1、transformers 4.54.0）；`<根目录>/models/paddleocr-vl/` 下放 `base`（OpenVINO IR）、`PP-DocLayoutV4`、`PP-DoclayoutV3-ov`；有 B70 的机器再放 `<根目录>/models/vllm/PaddleOCR-VL-1.8-0.9B`。模型都在 cifa 的 model_barn。

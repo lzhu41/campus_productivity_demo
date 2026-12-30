@@ -154,15 +154,17 @@ function ocrView(){
  $('#ocrStartAll').disabled=!fresh||working||!!startingCombo||!ocrNeeded.some(s=>startable(s)&&s.managed);
  $('#ocrStartAll').textContent=startingCombo||'全部启动';
  $('#ocrStopAll').disabled=!fresh||working||!!startingCombo||!ocrNeeded.some(s=>s.state!=='stopped'&&s.managed);
+ $('#ocrLinkBox').hidden=whole();
+ $('#ocrLinked').checked=localStorage.ocrLinked!=='0';
  const root=$('#ocrRows');
  if(root.contains(document.activeElement)&&document.activeElement.tagName==='SELECT')return;
- const signature=JSON.stringify([fresh,working,endpointId,steps.map(({name,s,pool,device,devices})=>[name,device,devices,s?.id,s?.state,s?.exited,s?.busy,s&&actionBlock(s),s&&failures.get(s.id),pool?.length,s?.card,s?.cards,s&&cardOf(s)])]);
+ const signature=JSON.stringify([fresh,working,endpointId,linked(),steps.map(({name,s,pool,device,devices})=>[name,device,devices,s?.id,s?.state,s?.exited,s?.busy,s&&actionBlock(s),s&&failures.get(s.id),pool?.length,s?.card,s?.cards,s&&cardOf(s)])]);
  if(signature===ocrShown)return;
  ocrShown=signature;
  const head=el('div','','ocrRow head');
  const cards=ocrNeeded.some(choosesCard);
  root.classList.toggle('ocrCards',cards);
- head.append(...['步骤','模型','精度','框架','设备',...cards?['卡']:[],'状态','操作'].map(t=>el('span',t)));
+ head.append(...['步骤','模型','精度','框架','设备',...cards?['卡']:[],'状态',linked()?'':'操作'].map(t=>el('span',t)));
  root.replaceChildren(head,...steps.map(({step,name,s,pool,role,device,devices})=>{
   const row=el('div','','ocrRow');
   row.dataset.step=step;
@@ -181,7 +183,7 @@ function ocrView(){
   if(!s){row.append(el('span','无此服务'),el('span',''));return row}
   row.dataset.state=s.state;row.toggleAttribute('data-selected',s.id===endpointId);
   const act=el('button',actionOf(s)==='start'?'启动':'停止'),blocked=actionBlock(s);
-  act.type='button';act.disabled=!!blocked;act.title=blocked;act.style.visibility=s.managed?'':'hidden';
+  act.type='button';act.disabled=!!blocked;act.title=blocked;act.style.visibility=s.managed&&!linked()?'':'hidden';
   act.onclick=()=>{endpointId=s.id;serviceView();serviceAction(actionOf(s),ocrCard(s))};
   const state=el('span',serviceStates[s.state]+(s.card!=null?` · ${cardName(s.card)}`:''),'ocrState');state.dataset.state=s.state;
   row.append(state,act);
@@ -234,6 +236,8 @@ function cardSelect(name,s){
  select.onchange=()=>{ocrCards[s.id]=+select.value;localStorage.ocrCards=JSON.stringify(ocrCards);select.blur();ocrView()};
  return select;
 }
+// Linked, the services of a split pipeline start and stop together and their rows have no buttons.
+const linked=()=>!whole()&&localStorage.ocrLinked!=='0';
 async function stopAll(){
  const running=ocrNeeded.filter(s=>s.state!=='stopped'&&s.managed);
  if(!confirm(`确认停止 ${running.length} 个 OCR 服务？所有正在使用它们的人都会受影响。`))return;
@@ -268,7 +272,7 @@ function modelView(){
  const steps=ocrSteps(),missing=role&&!devices.length||steps.some(o=>!o.s&&!o.pool)?'本机没有这种 OCR 服务。':'';
  $('#libImplNote').textContent=(vl()
   ?(impl()==='vl'?'PaddleOCR 官方 PaddleOCRVL 流水线（v1.8）：版面模型 PP-DocLayoutV4 在 CPU 上找出各区域，PaddleOCR-VL-1.8 识别正文、表格和公式，输出 Markdown；版面里的图和图表区域裁出来进图像索引。'
-     +(whole()?'整条部署时版面和识别（OpenVINO，FP16）在同一个进程，只支持核显。':'识别模型单独一个服务：B70 上用 vLLM（BF16），核显上用 OpenVINO（FP16），没有 CPU 版。')
+     +(whole()?'整条部署时版面和识别（OpenVINO，FP16）在同一个进程，只支持核显。':'识别模型单独一个服务：B70 上用 vLLM（FP16），核显上用 OpenVINO（FP16），没有 CPU 版。')
     :'zhaohb/paddleocr_vl_ov 的整条 OpenVINO 流水线：同一页的区域成批识别（每批 8 个）；版面模型是它的 PP-DocLayoutV3（OpenVINO），不是官方的 V4，结果会有差别。')+'PDF 每页渲染后整页识别。'
   :official()
   ?`PaddleOCR 3.8.0 通用 OCR 流水线原样执行：pypdfium2 放大 2 倍渲染 → 方向分类 → 扭曲矫正 → PP-OCRv5 mobile 检测 → 行方向分类 → 识别；${whole()?'全部在一个服务进程内执行':'只有推理交给模型服务'}。不取 PDF 内嵌插图，图像向量只处理图片文件。`
@@ -672,7 +676,9 @@ $('#libPdf').value=localStorage.libraryPdf==='text'?'text':'ocr';
 $('#libImpl').value=implNames[localStorage.ocrImpl]?localStorage.ocrImpl:'official';
 $('#libDeploy').onchange=()=>{localStorage.ocrDeploy=$('#libDeploy').value;modelView();chipView()};
 $('#libImpl').onchange=()=>{localStorage.ocrImpl=impl();modelView();chipView()};
-$('#ocrStartAll').onclick=async()=>{await startAll(ocrNeeded.filter(s=>startable(s)&&s.managed),ocrCard);ocrView()};
+// The recogniser of the split VL pipeline is started before the layout service that calls it.
+$('#ocrStartAll').onclick=async()=>{await startAll((vl()&&!whole()?[...ocrNeeded].reverse():ocrNeeded).filter(s=>startable(s)&&s.managed),ocrCard);ocrView()};
+$('#ocrLinked').onchange=()=>{localStorage.ocrLinked=$('#ocrLinked').checked?'1':'0';ocrView()};
 $('#ocrStopAll').onclick=()=>stopAll();
 // The model chips of 03 (build and search) follow every service refresh, like the OCR rows of 01.
 afterServices=modelView;
