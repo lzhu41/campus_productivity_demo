@@ -815,7 +815,8 @@ function serviceProbe(metric){
 }
 function requestPlan(side){
  const isOffline=side==='offline',modality=$(isOffline?'#offlineKind':'#onlineMode').value;
- const plan={route:route(),kind:isOffline?'build':$('#onlineKind').value,modality,index:isOffline?null:$('#index').value};
+ const plan={route:route(),kind:isOffline?'build':$('#onlineKind').value,
+  modality:modality==='ocr'&&window.ocrImpl?.()==='none'?'text':modality,index:isOffline?null:$('#index').value};
  // a multimodal library is searched with the multimodal models picked in 02
  if(!isOffline&&vlIndex(plan.index)&&vlChoice())plan.vl=vlChoice();
  return plan;
@@ -968,6 +969,7 @@ function lampState(node){
  const k=node.dataset.stage,side=node.parentNode.id;
  let used;
  let stage=k;
+ if(k==='ocr'&&side==='offline'&&buildState.impl==='none')return 'grey';
  if(k==='image')used=[buildState.image];
  else if(k==='doc'&&side==='offline'&&buildState.vl!==undefined)used=[buildState.vl];
  else if(k==='pipeline'){used=[buildState.service];stage='ocr'}
@@ -1006,7 +1008,7 @@ errorView();
 // Faults of the services the draft or the picked record uses.
 function faultWatch(){
  if(!info||!fresh)return;
- const used=new Set(Object.keys(info.options).map(k=>current?endpointFor(k,current.route[k]):effective(k)));
+ const used=new Set(Object.keys(info.options).filter(k=>!(buildState.impl==='none'&&ocrRoles.includes(k))).map(k=>current?endpointFor(k,current.route[k]):effective(k)));
  used.add(buildState.image);used.add(buildState.vl);
  for(const s of used){
   if(!s||s.state!=='fault'||faulty.has(s.id))continue;
@@ -1044,10 +1046,13 @@ function lamps(){
 // The PDF tools a build runs, as cards of their own: [stage, name, English, what runs, whether it does].
 function pdfCards(){
  const ocr=buildState.pdf==='ocr',light=buildState.image!==undefined,layout=buildState.impl==='vl'||buildState.impl==='vlov';
- return [['pdftext','文字层抽取','PDF text layer','pdftotext · CPU',!ocr,ocr?'全部 OCR 时不执行':'有文字层的页'],
-  ['render','页面渲染','Render page','pdftoppm · CPU',true,`把页面变成图片给 OCR：${ocr?'每一页':'仅无文字层的页'}`],
-  ['figures','插图提取','PDF figures',layout?'按版面区域裁剪 · CPU':'pdfimages · CPU',!ocr||light,
-   layout?light?'裁出版面分析找到的图和图表：给图像向量':'本次不需要':`取出 PDF 里嵌的图片：${!ocr?light?'给 OCR 和图像向量':'给 OCR':light?'给图像向量':'本次不需要'}`]]
+ const none=buildState.impl==='none';
+ return [['pdftext','文字层抽取','PDF text layer','pdftotext · CPU',!ocr,ocr?'全部 OCR 时不执行':none&&!light?'有文字层的页；无文字层的页跳过':'有文字层的页'],
+  none?['render','扫描页渲染（给图像向量）','Render scanned page','pdftoppm · CPU',light,light?'仅无文字层的页':'本次不需要']
+   :['render','页面渲染','Render page','pdftoppm · CPU',true,`把页面变成图片给 OCR：${ocr?'每一页':'仅无文字层的页'}`],
+  ['figures','插图提取','PDF figures',layout?'按版面区域裁剪 · CPU':'pdfimages · CPU',none?light:!ocr||light,
+   none?light?'取出 PDF 里嵌的图片：给图像向量':'本次不需要'
+   :layout?light?'裁出版面分析找到的图和图表：给图像向量':'本次不需要':`取出 PDF 里嵌的图片：${!ocr?light?'给 OCR 和图像向量':'给 OCR':light?'给图像向量':'本次不需要'}`]]
   .map(([stage,cn,en,tool,runs,when])=>{
    const node=el('article','',runs?'waiting':'skipped'),meta=el('div','','stageMeta');
    meta.append(el('span',tool),el('span',when));
@@ -1074,6 +1079,16 @@ function stageCard(stage,cn,en,lines,service,target){
  };
  node.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();node.onclick()}};
  node.append(el('strong',cn),el('small',en),meta,el('em',buildState.active.includes('ocr')?'运行 running':'建库时执行'),el('span','✎ 在 01 选择','nodeAction'));
+ return node;
+}
+// Stands where OCR would, when the build reads the text layer only.
+function noOcrCard(){
+ const node=el('article','','skipped'),meta=el('div','','stageMeta');
+ meta.append(el('span','只读文本文件和 PDF 文字层'));
+ node.dataset.stage='ocr';node.tabIndex=0;node.setAttribute('role','button');
+ node.onclick=()=>{unfold($('#ocrConfig'));$('#ocrConfig').scrollIntoView({block:'center'});$('#libImpl').focus({preventScroll:true})};
+ node.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();node.onclick()}};
+ node.append(el('strong','不使用 OCR'),el('small','No OCR'),meta,el('em','跳过 skipped'),el('span','✎ 在 01 选择','nodeAction'));
  return node;
 }
 // The whole OCR pipeline behind one service.
@@ -1177,7 +1192,8 @@ function flow(list,nodes={},reuse=false){
   const at=offlineSteps.indexOf('ocr'),whole=buildState.deploy==='whole';
   if(buildState.impl==='official')cards.splice(at,1,...whole?[wholeCard()]:officialCards());
   else{
-   if(whole)cards.splice(at,1,wholeCard());
+   if(buildState.impl==='none')cards.splice(at,1,noOcrCard());
+   else if(whole)cards.splice(at,1,wholeCard());
    else if(buildState.impl==='vl')cards.splice(at,1,...vlCards());
    cards.splice(offlineSteps.indexOf('parse')+1,0,...pdfCards());
   }

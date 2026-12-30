@@ -489,6 +489,92 @@ class PdfModes(unittest.TestCase):
         self.assertEqual({k: len(v) for k, v in trace.spans.items() if k not in ("det", "rec")}, {"render": 2, "ocr": 2, "figures": 2})
 
 
+class NoOcr(unittest.TestCase):
+    """Without OCR only text files and the text layer give text; pictures serve the picture index alone."""
+
+    def test_setup_has_nothing_to_deploy(self):
+        setup = library.ocr_setup(dict(ocr=dict(impl="none", deploy="split", steps=dict(det=dict(device="CPU")))))
+        self.assertEqual(setup, dict(impl="none", deploy=None, steps={}))
+        self.assertEqual(library.ocr_setup(dict(impl="none")), setup)
+        self.assertEqual(library.ocr_services(setup), {})
+
+    def extract(self, name, illustrations):
+        import cv2
+        import numpy as np
+        calls, warnings = [], []
+
+        def poppler(work, *cmd):
+            calls.append(cmd[0])
+            if cmd[0] == "pdfinfo":
+                return b"Pages: 2"
+            if cmd[0] == "pdftoppm":
+                cv2.imwrite(str(work/"scan.png"), np.full((20, 20, 3), 255, np.uint8))
+            if cmd[0] == "pdftotext":
+                return b"a text layer long enough to count" if cmd[2] == "1" else b""
+            return b"h\nh\n"
+
+        def read_text(*a):
+            raise AssertionError("OCR was called")
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(library, "poppler", poppler), \
+                mock.patch.object(library, "read_text", read_text):
+            source = Path(tmp)/name
+            source.write_bytes(library.encode(np.full((40, 60, 3), 255, np.uint8), 64))
+            trace = library.Timed()
+            texts, pictures = library.extract(source, Path(tmp), None, lambda: None, warnings.append, trace,
+                                              illustrations=illustrations, ocr=False)
+        return texts, [(page, origin) for page, origin, _ in pictures], trace.counts, calls, warnings
+
+    @unittest.skipUnless(VISION, "needs numpy and OpenCV")
+    def test_text_pipeline_skips_scans_and_pictures(self):
+        texts, pictures, counts, calls, warnings = self.extract("a.pdf", False)
+        self.assertEqual(([page for page, _ in texts], pictures), ([1], []))
+        self.assertEqual((counts["no_text_pages"], "page_ocr" in counts), (1, False))
+        self.assertNotIn("pdftoppm", calls)
+        self.assertIn("无文字层", warnings[0])
+        self.assertEqual(self.extract("a.png", False)[:2], ([], []))
+
+    @unittest.skipUnless(VISION, "needs numpy and OpenCV")
+    def test_picture_index_takes_scans_and_pictures_unread(self):
+        texts, pictures, counts, calls, _ = self.extract("a.pdf", True)
+        self.assertEqual(([page for page, _ in texts], pictures), ([1], [(2, "scan")]))
+        self.assertEqual((counts["scan_pages"], "page_ocr" in counts, "no_text_pages" in counts), (1, False, False))
+        self.assertEqual(self.extract("a.png", True)[:2], ([], [(1, "file")]))
+
+
+@unittest.skipUnless(VISION, "needs numpy and OpenCV")
+class NoOcrBuild(Folders):
+    def build(self, pipeline):
+        import numpy as np
+        (self.data/"b"/"photo.png").write_bytes(library.encode(np.full((40, 60, 3), 255, np.uint8), 64))
+        files, skipped = library.scan(self.data, ["datasets"])
+        target = library.Library(self.root/"libraries", "demo")
+
+        async def healthy():
+            pass
+        api, progress = Api(), {}
+        api.config = {}  # a build without OCR has no use for the settings of one
+        signature = {key: value for key, value in SIGNATURE.items() if key not in ("det", "rec")}
+        status = asyncio.run(target.build(files, skipped, ["datasets"], signature, api, "siglip", progress,
+                                          threading.Event(), healthy, True, {}, self.root/"runs.jsonl",
+                                          None, None, pipeline, impl="none", deploy=None))
+        return status, target, progress, len(skipped)
+
+    def test_a_skipped_picture_still_counts_as_done(self):
+        status, target, progress, scanned = self.build("text")
+        self.assertEqual((status, progress["done"], progress["total"], progress["failed"]), ("done", 4, 4, []))
+        self.assertEqual(progress["skipped_count"], scanned+1)
+        self.assertIn("未使用 OCR：图片", progress["skipped"][-1]["reason"])
+        record = library.runs(self.root/"runs.jsonl")[0]
+        self.assertEqual((record["skipped"], record["files"], record["no_text_pages"]), (scanned+1, 4, 0))
+        self.assertEqual(target.manifest()["skipped_count"], scanned+1)
+
+    def test_the_picture_index_keeps_the_picture(self):
+        status, target, progress, _ = self.build("light")
+        self.assertEqual((status, progress["images"], progress["chunks"]), ("done", 1, 3))
+        self.assertNotIn("ocr", {row["key"] for row in progress["stages"]})
+
+
 class Official(unittest.TestCase):
     @unittest.skipUnless(VISION, "needs numpy and OpenCV")
     def test_the_picture_goes_to_the_official_pipeline_and_its_text_is_kept_whole(self):
@@ -540,6 +626,18 @@ class Presets(unittest.TestCase):
             with self.assertRaises(InputError):
                 library.save_preset(path, "c", None, "b")
             self.assertEqual([r["name"] for r in library.save_preset(path, "c", None)], ["b"])
+
+    def test_no_ocr_is_kept_and_refused_for_the_multimodal_pipeline(self):
+        config = dict(route=dict(doc="CPU"), image="", workers=None, pipeline="text", pdf="text",
+                      impl="none", deploy=None, ocr=dict(impl="none", deploy=None, steps={}))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"presets.json"
+            rows = library.save_preset(path, "a", config)
+            self.assertEqual((rows[0]["ocr"], rows[0]["deploy"]), (config["ocr"], None))
+            with self.assertRaises(InputError):
+                library.save_preset(path, "b", dict(config, pipeline="multimodal"))
+            with self.assertRaises(InputError):
+                library.save_preset(path, "b", dict(config, impl="own", ocr=dict(impl="own")))
 
 
 class Chunking(unittest.TestCase):

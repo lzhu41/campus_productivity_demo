@@ -796,6 +796,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise InputError("无效流水线 / Unknown pipeline")
             setup = library.ocr_setup(data)
             impl, deploy = setup["impl"], setup["deploy"]
+            library.check_ocr(pipeline, impl)
+            ocr = impl != "none"
             official = impl == "official"
             whole = library.WHOLE[impl] if deploy == "whole" else None
             # the service that is called with a whole picture, if the pipeline is not run here
@@ -805,7 +807,8 @@ class Handler(BaseHTTPRequestHandler):
             home = srv.catalog.args.weights and srv.catalog.args.weights.resolve().parent/"official"
             if official and not whole and not (home and std_ocr.Pool.python(home).is_file()):
                 raise InputError("这台机器没有安装官方流水线 / Official pipeline not installed")
-            pdf, chunking = "ocr" if impl != "own" else data.get("pdf", "ocr"), data.get("chunking", library.CHUNK_MODE)
+            pdf = data.get("pdf", "ocr") if impl == "own" else "ocr" if ocr else "text"
+            chunking = data.get("chunking", library.CHUNK_MODE)
             if chunking not in library.CHUNK_MODES:
                 raise InputError("无效分块方式 / Unknown chunking")
             size, overlap = data.get("size", library.CHUNK_SIZE), data.get("overlap", library.CHUNK_OVERLAP)
@@ -813,8 +816,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise InputError("每块 100–500 字，重叠 0 到每块的一半 / Invalid chunk size")
             if pdf not in library.PDF_MODES:
                 raise InputError("无效 PDF 处理方式 / Unknown PDF mode")
-            services, config, metadata, ids, instances, bound, kind = self.library_services(
-                data, library.PIPELINES[pipeline]["build"], swap)
+            keys = tuple(key for key in library.PIPELINES[pipeline]["build"] if ocr or key not in ("det", "rec"))
+            services, config, metadata, ids, instances, bound, kind = self.library_services(data, keys, swap)
             if impl == "own" and deploy == "split":
                 steps = {role: (role, ids[role]) for role in ("det", "rec") if role in ids}
             missing = [library.STEP_NAMES[step] for step, (_, ident) in steps.items() if ident not in instances]

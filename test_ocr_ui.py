@@ -832,6 +832,60 @@ class OcrUi(unittest.TestCase):
                 self.assertEqual(page.evaluate("document.activeElement.id"), "libPdf")
             browser.close()
 
+    def test_building_without_ocr(self):
+        services = [service("CPU/rr", ["rerank"], "CPU"), service("CPU/det", ["det"], "CPU"),
+                    service("CPU/rec", ["rec"], "CPU", "stopped"),
+                    service("CPU/doc", ["doc"], "CPU"),
+                    service("B70/vl", ["vllm_vl_embedding", "vl_embedding"], "B70"),
+                    service("B70/rank", ["vl_rerank"], "B70", pictures=True)]
+        with sync_playwright() as pw:
+            browser, page, _ = self.open(pw, session_for(services, ["rerank", "det", "rec", "doc"]),
+                                         services, board=[], library=True)
+            posts = self.library(page)
+            page.goto("http://fixture/")
+            page.wait_for_selector("#offline [data-stage=pipeline]")
+            page.select_option("#libImpl", "own")
+            page.select_option("#libDeploy", "split")
+            page.evaluate("document.querySelector('#offlineKind').value='ocr'")
+            box = lambda ident: page.locator(f'#serviceList .svcRow:has([data-endpoint="{ident}"])')
+            self.assertEqual((box("CPU/det").count(), box("CPU/rec").count()), (1, 1))
+            page.select_option("#libImpl", "none")
+            # a running OCR service stays in the boxes, one the setup merely needed is gone
+            self.assertEqual((box("CPU/det").count(), box("CPU/rec").count()), (1, 0))
+            for hidden in ("#libDeployBox", "#ocrRows", "#ocrConfig .ocrActs"):
+                self.assertTrue(page.is_hidden(hidden), hidden)
+            self.assertTrue(page.is_disabled("#libPdf"))
+            self.assertIn("只读文字层", page.text_content("#libPdfSummary"))
+            self.assertIn("不使用", page.text_content("#libOcrSummary"))
+            self.assertIn("不提取图中文字", page.text_content("#libImplNote"))
+            self.assertEqual(page.input_value("#offlineKind"), "text")
+            card = page.locator("#offline [data-stage=ocr]")
+            self.assertIn("不使用 OCR", card.text_content())
+            self.assertEqual(page.locator("#offline [data-stage=det], #offline [data-stage=pipeline]").count(), 0)
+            self.assertEqual(page.locator("#offline [data-stage=render] strong").text_content(), "扫描页渲染（给图像向量）")
+            card.click()
+            self.assertEqual(page.evaluate("document.activeElement.id"), "libImpl")
+
+            page.select_option("#libPipeline", "multimodal")
+            self.assertEqual(page.input_value("#libImpl"), "own")  # the last one used
+            self.assertIn("多模态流水线需要 OCR，已切换为", page.text_content("#ocrForced"))
+            self.assertTrue(page.is_disabled('#libImpl option[value="none"]'))
+            page.select_option("#libPipeline", "text")
+            self.assertTrue(page.is_hidden("#ocrForced"))
+            page.select_option("#libImpl", "none")
+            self.assertEqual(page.locator("#offline [data-stage=render]").get_attribute("class"), "skipped")
+
+            page.wait_for_selector("#libFolders input")
+            page.check("#libFolders input")
+            page.fill("#libName", "plain")
+            page.wait_for_selector("#libBuild:enabled")
+            page.click("#libBuild")
+            page.wait_for_function("() => true")
+            page.wait_for_timeout(300)
+            build = [p for p in posts if p.get("action") == "build"][-1]
+            self.assertEqual((build["ocr"], build["pdf"]), (dict(impl="none", deploy=None, steps={}), "text"))
+            browser.close()
+
     def test_a_stopped_container_can_be_started(self):
         services = [service("CPU/rr", ["rerank"], "CPU", "stopped"),
                     service("std_det:B70", ["std_det"], "B70", "stopped", cards=2, card=0),

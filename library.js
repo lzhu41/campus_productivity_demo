@@ -10,14 +10,15 @@ const vlEmbed=()=>chainService('vl_embedding'),vlRank=()=>chainService('vl_reran
 const imagePick=()=>chainService('image');
 let multimodalLabel='';
 const pdfMode=()=>$('#libPdf').value;
-const pdfName=r=>r.pdf==='ocr'?'全部 OCR':'优先文字层';
+const pdfName=r=>r.impl==='none'?'只读文字层':r.pdf==='ocr'?'全部 OCR':'优先文字层';
 const chunking=()=>$('#libChunk').value;
 const chunkName=r=>r.chunking==='merge'?'合并短段落':'不合并';
 const sizeOf=r=>[r.size??400,r.overlap??40];
 const cutName=r=>sizeOf(r).join(' / ');
 const stdKinds=[['std_doc_ori','文档方向分类','Doc orientation'],['std_unwarp','扭曲矫正','Unwarping'],['std_det','文字检测','Detection'],['std_line_ori','行方向分类','Line orientation'],['std_rec','文字识别','Recognition']];
 const impl=()=>$('#libImpl').value,official=()=>impl()==='official';
-const implNames={official:'PP-OCRv5 · PaddleOCR 官方流程',own:'PP-OCRv5 · 本项目流程',vl:'PaddleOCR-VL 1.8 · PaddleOCR 官方流程',vlov:'PaddleOCR-VL 1.8 · OpenVINO 优化流程（zhaohb）'};
+const implNames={official:'PP-OCRv5 · PaddleOCR 官方流程',own:'PP-OCRv5 · 本项目流程',vl:'PaddleOCR-VL 1.8 · PaddleOCR 官方流程',vlov:'PaddleOCR-VL 1.8 · OpenVINO 优化流程（zhaohb）',none:'不使用 OCR'};
+const noOcr=()=>impl()==='none';
 const implName=v=>implNames[v]||implNames.own;
 const isVl=v=>v==='vl'||v==='vlov',vl=()=>isVl(impl());
 const wholeRoles={official:'ocr_std',own:'ocr_own',vl:'ocr_vl',vlov:'ocr_vlov'};
@@ -25,14 +26,15 @@ const stdService=(kind,device)=>services.find(s=>s.roles.includes(kind)&&s.devic
 // How an implementation can be deployed on this machine. The official VL pipeline is one process only on
 // an integrated GPU; zhaohb's calls its models in-process and cannot be split.
 function deployModes(){
+ if(noOcr())return [];
  if(impl()==='vlov')return ['whole'];
  if(!vl())return ['whole','split'];
  const one=stdService('ocr_vl','UHD770');
  return [...one?['whole']:[],...stdService('ocr_vl','CPU')||!one?['split']:[]];
 }
-const deploy=()=>{const modes=deployModes();return modes.includes(localStorage.ocrDeploy)?localStorage.ocrDeploy:modes[0]};
+const deploy=()=>{const modes=deployModes();return modes.includes(localStorage.ocrDeploy)?localStorage.ocrDeploy:modes[0]??null};
 const whole=()=>deploy()==='whole',ownSplit=()=>impl()==='own'&&!whole();
-const deployName=v=>v==='whole'?'整条一个服务':'拆分多个模型服务';
+const deployName=v=>v===null?'—':v==='whole'?'整条一个服务':'拆分多个模型服务';
 const deployLabels={whole:'整条流水线一个服务',split:'拆分成多个模型服务'};
 const wholeRole=()=>wholeRoles[impl()];
 // The role whose services offer the one device of a whole pipeline.
@@ -92,6 +94,7 @@ const fieldText=(field,s)=>({model:shortModel(s),precision:shortPrecision(s),fra
 // One entry per step: {step, name, s: its service, device, devices: where it may move}. This demo's own
 // det and rec have instead a pool of services of every model and precision (role, picked in the route).
 function ocrSteps(){
+ if(noOcr())return [];
  if(whole()){const std=$('#libStd').value;return [{step:'whole',name:'整条 OCR',s:stdService(wholeRole(),std),device:std}]}
  if(official())return stdKinds.map(([kind,name])=>{
   const devices=services.filter(s=>s.roles.includes(kind)).map(s=>s.device),device=pickDevice(kind,devices,['UHD770','CPU']);
@@ -147,6 +150,8 @@ function ocrView(){
  const steps=ocrSteps();
  ocrNeeded=steps.map(o=>o.s).filter(Boolean);
  moveOldCard();
+ for(const node of [$('#libDeployBox'),$('#ocrRows'),$('#ocrConfig .ocrActs')])node.hidden=noOcr();
+ if(noOcr()){ocrShown='';$('#libOcrSummary').textContent='OCR：不使用';$('#ocrRows').replaceChildren();deployedView();return}
  const where=steps.map(o=>o.s?deviceName(o.s.device):'无');
  $('#libOcrSummary').textContent=`OCR：${deployName(deploy())} · ${implName(impl())} · `
   +(whole()?deviceName($('#libStd').value)||'无此服务':official()&&new Set(where).size===1?where[0]
@@ -266,6 +271,7 @@ function setupOf(s){
  return step?{impl:'own',deploy:'split',step}:null;
 }
 function setupText(){
+ if(noOcr())return implName('none');
  const one=o=>o.s?[...o.pool?[shortModel(o.s),shortPrecision(o.s),shortEngine(o.s)]:[],
   choosesCard(o.s)?cardName(cardOf(o.s)):deviceName(o.s.device)].join(' '):'无此服务';
  const steps=ocrSteps();
@@ -274,6 +280,7 @@ function setupText(){
 }
 function forgetJump(){jumped=null;$('#ocrJumped').hidden=true}
 window.ocrUsed=forgetJump;
+window.ocrImpl=impl;
 // Saves as the dropdowns do, without the change events that mark a change made by hand.
 function switchTo(s,to){
  const pick=(selector,value)=>{if($(selector).value!==value){$(selector).value=value;$(selector).onchange()}};
@@ -314,8 +321,29 @@ function restore(){
 }
 $('#ocrJumped button').onclick=restore;
 $('#ocrConfig').addEventListener('change',e=>{if(e.target.id!=='ocrLinked')forgetJump()},true);
+// The multimodal pipeline cannot do without OCR: whatever leads there takes back the last implementation used.
+function enforceOcr(){
+ // A machine without Qwen3-VL services that read pictures cannot run the multimodal pipeline.
+ const able=!services.length||!!(chainPool('vl_embedding').length&&chainPool('vl_rerank').length),  // unknown until the services are listed
+      option=$('#libPipeline option[value="multimodal"]');
+ multimodalLabel||=option.textContent;
+ option.disabled=!able;text(option,able?multimodalLabel:'多模态 · 本机没有能处理图片的 Qwen3-VL 向量和重排模型');
+ if(!able&&services.length&&pipeline()==='multimodal')$('#libPipeline').value='light';
+ const multimodal=pipeline()==='multimodal',none=$('#libImpl option[value="none"]');
+ none.disabled=multimodal;text(none,multimodal?'不使用 OCR · 多模态流水线需要 OCR':implNames.none);
+ if(multimodal&&noOcr()){
+  const last=localStorage.ocrImplLast;
+  $('#libImpl').value=localStorage.ocrImpl=implNames[last]&&last!=='none'?last:'official';
+  stdSeen='';forgetJump();
+  $('#ocrForced').textContent=`多模态流水线需要 OCR，已切换为 ${implName(impl())}`;
+  $('#ocrForced').hidden=false;
+ }
+ if(!multimodal||noOcr())$('#ocrForced').hidden=true;
+ if(!noOcr())localStorage.ocrImplLast=impl();
+}
 function modelView(){
  if(!info)return;
+ enforceOcr();
  const picture=imagePick();
  const modes=deployModes(),deploys=$('#libDeploy');
  if(deploys.dataset.modes!==String(modes)){deploys.dataset.modes=modes;deploys.replaceChildren(...modes.map(m=>new Option(deployLabels[m],m)))}
@@ -329,13 +357,18 @@ function modelView(){
  }
  $('#libStdBox').hidden=!role;
  $('#libPdf').disabled=impl()!=='own';
- $('#libPdf').value=impl()!=='own'?'ocr':localStorage.libraryPdf==='text'?'text':'ocr';
+ $('#libPdf').value=noOcr()?'text':impl()!=='own'?'ocr':localStorage.libraryPdf==='text'?'text':'ocr';
+ text($('#libPdf option[value="text"]'),noOcr()?'只读文字层（pdftotext）':'读文字层（pdftotext），扫描页和插图做 OCR');
+ const sample=$('#offlineKind option[value="ocr"]');
+ sample.disabled=noOcr();
+ if(noOcr()&&$('#offlineKind').value==='ocr'){$('#offlineKind').value='text';syncSteps()}
  // only the official PP-OCRv5 pipeline renders with its own pypdfium2
  text($('#libPdf option[value="ocr"]'),`全部页面做 OCR（${official()?'pypdfium2':'pdftoppm'} 渲染 + ${vl()?'PaddleOCR-VL':'PP-OCRv5'}）`);
  text($('#libPdfSummary'),'PDF 处理：'+$('#libPdf').selectedOptions[0].text);
  ocrView();
  const steps=ocrSteps(),missing=role&&!devices.length||steps.some(o=>!o.s&&!o.pool)?'本机没有这种 OCR 服务。':'';
- $('#libImplNote').textContent=(vl()
+ $('#libImplNote').textContent=noOcr()?(pipeline()==='text'?'只读文本文件和 PDF 文字层；扫描页和图片跳过'
+   :'文字来自文本文件和 PDF 文字层；扫描页、插图和图片只做图像向量，不提取图中文字'):(vl()
   ?(impl()==='vl'?'PaddleOCR 官方 PaddleOCRVL 流水线（v1.8）：版面模型 PP-DocLayoutV4 在 CPU 上找出各区域，PaddleOCR-VL-1.8 识别正文、表格和公式，输出 Markdown；版面里的图和图表区域裁出来进图像索引。'
      +(whole()?'整条部署时版面和识别（OpenVINO，FP16）在同一个进程，只支持核显。':'识别模型单独一个服务：B70 上用 vLLM（FP16），核显上用 OpenVINO（FP16），没有 CPU 版。')
     :'zhaohb/paddleocr_vl_ov 的整条 OpenVINO 流水线：同一页的区域成批识别（每批 8 个）；版面模型是它的 PP-DocLayoutV3（OpenVINO），不是官方的 V4，结果会有差别。')+'PDF 每页渲染后整页识别。'
@@ -344,12 +377,6 @@ function modelView(){
   :`本项目实现：固定尺寸输入、长行切段、pdftoppm 渲染、pdfimages 取插图。${whole()?'检测、识别和前后处理在一个服务进程内；渲染和插图提取仍在建库程序内。':''}`)+missing;
  const used=(ownSplit()?buildRoles:['doc']).map(k=>[labels[k].replace('↳ ',''),effective(k),k]);
  if(!ownSplit())used.unshift(...steps.map(o=>[whole()?'OCR 服务':o.name,o.s]));
- // A machine without Qwen3-VL services that read pictures cannot run the multimodal pipeline.
- const able=!services.length||!!(chainPool('vl_embedding').length&&chainPool('vl_rerank').length),  // unknown until the services are listed
-      option=$('#libPipeline option[value="multimodal"]');
- multimodalLabel||=option.textContent;
- option.disabled=!able;text(option,able?multimodalLabel:'多模态 · 本机没有能处理图片的 Qwen3-VL 向量和重排模型');
- if(!able&&services.length&&pipeline()==='multimodal')$('#libPipeline').value='light';
  text($('#libPipelineName'),'流水线：'+pipelineNames[pipeline()]);
  const multimodal=pipeline()==='multimodal',light=pipeline()!=='text';
  if(multimodal){
@@ -361,7 +388,7 @@ function modelView(){
  $('#libHistory').hidden=!current||current.status==='running'||
   !['det','rec','doc','query_embedding','rerank'].some(k=>current.route?.[k]&&current.route[k]!==route()[k]);
  $('#libImageWorkers').hidden=!light;
- $('#libPdfNote').textContent=impl()!=='own'?'只有 PP-OCRv5 · 本项目流程能读文字层；当前实现每页都做 OCR':pdfMode()==='ocr'
+ $('#libPdfNote').textContent=noOcr()?'':impl()!=='own'?'只有 PP-OCRv5 · 本项目流程能读文字层；当前实现每页都做 OCR':pdfMode()==='ocr'
   ?`不使用 pdftotext：pdftoppm 把每一页渲染成长边 2,000 像素的图 → PP-OCRv5 检测（整页缩到 736×960，保持比例）→ 从原图裁出文字行，长行在空白处切段 → 逐行识别 → 按空行和 ${cut().size} 字分块。`
   :'pdftotext 抽取文字层；没有文字层的页才用 pdftoppm 渲染后做 OCR；页内插图用 pdfimages 取出后做 OCR。OCR 为 PP-OCRv5 检测 + 识别。';
  chips('#libModels',used);
@@ -441,7 +468,7 @@ function jobView(){
  const states={running:'建库中 / Building',done:'建库完成 / Built',stopped:'已取消，已处理的文件保留 / Cancelled',failed:'建库失败 / Failed'};
  $('#libState').textContent=states[job.status]?`${job.name} · ${states[job.status]}`:'';
  $('#libSummary').textContent=job.status==='idle'?'':
-  `文件 ${count(job.done)} / ${count(job.total)}（沿用缓存 ${count(job.reused||0)}）· 文本 ${count(job.chunks||0)} 块 · 图片 ${count(job.images||0)} 张`
+  `文件 ${count(job.done)} / ${count(job.total)}（沿用缓存 ${count(job.reused||0)}）· 文本 ${count(job.chunks||0)} 块 · 图片 ${count(job.images||0)} 张`+noText(job)
   +(running&&job.elapsed_s!=null?` · 已用 ${num(job.elapsed_s)} s`:'')+(running&&job.current?` · ${job.current}`:'')+(job.message?` · ${job.message}`:'');
  const rows=[...(job.failed||[]).map(r=>['失败',r]),...(job.warnings||[]).map(r=>['提示',r]),...(job.skipped||[]).map(r=>['跳过',r])];
  const box=$('#libProblems');box.hidden=!rows.length;
@@ -450,8 +477,9 @@ function jobView(){
 }
 const active=r=>r.busy_ms??r.ms;
 const rate=(stages,key)=>{const row=stages.find(r=>r.key===key);return row&&active(row)?num(row.count*1000/active(row)):'—'};
-const modeName=r=>r.mode==='parallel'?`并行（OCR ${r.workers.ocr} · 文本 ${r.workers.doc}${r.pipeline==='text'?'':` · 图像 ${r.workers.image}`}）`:'串行';
-const pipelineName=r=>pipelineNames[r.pipeline||'light']+(r.pdf==='ocr'?' · PDF 全部 OCR':'')+(r.chunking==='merge'?' · 合并短段落':'')+(cutName(r)==='400 / 40'?'':` · ${cutName(r)} 字`);
+const noText=r=>r.no_text_pages?` · 跳过 ${count(r.no_text_pages)} 页无文字层`:'';
+const modeName=r=>r.mode==='parallel'?`并行（${r.impl==='none'?'解析':'OCR'} ${r.workers.ocr} · 文本 ${r.workers.doc}${r.pipeline==='text'?'':` · 图像 ${r.workers.image}`}）`:'串行';
+const pipelineName=r=>pipelineNames[r.pipeline||'light']+(r.impl==='none'?' · 不使用 OCR':'')+(r.pdf==='ocr'?' · PDF 全部 OCR':'')+(r.chunking==='merge'?' · 合并短段落':'')+(cutName(r)==='400 / 40'?'':` · ${cutName(r)} 字`);
 const workers=()=>$('#libMode').value==='serial'?null:Object.fromEntries([...document.querySelectorAll('[data-stage-workers]')].map(s=>[s.dataset.stageWorkers,+s.value]));
 // Stage times of the running build, else of the latest recorded one.
 function perfView(){
@@ -461,7 +489,7 @@ function perfView(){
  $('#libPerfBox').hidden=!run?.stages.length;
  if(run?.stages.length)reportView(live?{...run,kinds:job.kinds}:run);
  if(!run?.stages.length)return;
- $('#libPerfOf').textContent=`${run.name} · ${pipelineName(run)} · ${modeName(run)} · 总耗时（不含预热）${num(run.seconds||0)} s${live?'（进行中）':` · ${count(run.files)} 个文件${run.reused?`，沿用缓存 ${count(run.reused)}`:''}`}`;
+ $('#libPerfOf').textContent=`${run.name} · ${pipelineName(run)} · ${modeName(run)} · 总耗时（不含预热）${num(run.seconds||0)} s${live?'（进行中）':` · ${count(run.files)} 个文件${run.reused?`，沿用缓存 ${count(run.reused)}`:''}`}`+noText(run);
  const total=(run.seconds||0)*1000;
  const rows=[...run.stages],spent=rows.filter(r=>!['warmup','doc_ori','unwarp','det','line_ori','rec'].includes(r.key)).reduce((a,r)=>a+active(r),0);
  // Stages overlap in a parallel build, so only a serial one has a remainder.
@@ -544,15 +572,15 @@ function compareView(){
 // What one recorded build ran: its pipeline step by step, with the model and device of each.
 const opened=new Set();
 function runDetail(r){
- const official=r.impl==='official',whole=r.deploy==='whole',light=(r.pipeline||'light')!=='text',multimodal=r.pipeline==='multimodal';
+ const official=r.impl==='official',none=r.impl==='none',whole=r.deploy==='whole',light=(r.pipeline||'light')!=='text',multimodal=r.pipeline==='multimodal';
  const model=(name,key)=>{const [m,precision,device]=(r.models[key]||'').split(' · ');return [name,m||'未记录',precision||'—',device||'—']};
  const tool=(name,what)=>[name,what,'—','CPU'];
- const ocr=whole?[...r.models?.vllm_ocrvl?[model('识别模型（vLLM）','vllm_ocrvl')]:[],model('整条 OCR 服务（含前后处理）',wholeRoles[r.impl||'own'])]
+ const ocr=none?[]:whole?[...r.models?.vllm_ocrvl?[model('识别模型（vLLM）','vllm_ocrvl')]:[],model('整条 OCR 服务（含前后处理）',wholeRoles[r.impl||'own'])]
   :official?stdKinds.map(([kind,name])=>model(name,kind))
   :r.impl==='vl'?[model('版面分析与流程服务','ocr_vl'),r.models.vllm_ocrvl?model('识别模型（vLLM）','vllm_ocrvl'):model('识别模型（OpenVINO）','ocrvl_ov')]
   :[model('文字检测','det'),model('文字识别','rec')];
  const steps=[tool('文件解析','Python / pdfinfo'),
-  ...official?whole?[]:[tool('页面渲染','pypdfium2 放大 2 倍')]:isVl(r.impl)?[tool('页面渲染','pdftoppm'),...light?[tool('插图与图表裁剪','按版面分析区域')]:[]]:[...r.pdf==='ocr'?[]:[tool('文字层抽取','pdftotext')],tool('页面渲染','pdftoppm'),...r.pdf!=='ocr'||light?[tool('插图提取','pdfimages')]:[]],
+  ...none?[tool('文字层抽取','pdftotext'),...light?[tool('插图提取','pdfimages'),tool('扫描页渲染（给图像向量）','pdftoppm')]:[]]:official?whole?[]:[tool('页面渲染','pypdfium2 放大 2 倍')]:isVl(r.impl)?[tool('页面渲染','pdftoppm'),...light?[tool('插图与图表裁剪','按版面分析区域')]:[]]:[...r.pdf==='ocr'?[]:[tool('文字层抽取','pdftotext')],tool('页面渲染','pdftoppm'),...r.pdf!=='ocr'||light?[tool('插图提取','pdfimages')]:[]],
   ...ocr,tool('分块',`${chunkName(r)} · 每块 ${sizeOf(r)[0]} 字 · 重叠 ${sizeOf(r)[1]} 字`),
   multimodal?model('多模态向量（文字与图片）','vllm_vl_embedding'):model('文本向量','doc'),...light?[model('图像向量','image')]:[],tool('索引与元数据','FAISS + JSON')];
  const box=el('div','','run-detail');
@@ -629,7 +657,8 @@ function csv(){
 const currentConfig=()=>({route:route(),image:pipeline()!=='text'?imagePick()?.id||'':'',workers:workers(),pipeline:pipeline(),pdf:pdfMode(),chunking:chunking(),...cut(),impl:impl(),deploy:deploy(),ocr:ocrSetup()});
 const configKey=c=>{
  const kind=c.pipeline||'light',light=kind!=='text',ocr=normalOcr(c);
- return JSON.stringify([kind,c.route.det,c.route.rec,c.route.doc,light&&c.image,
+ const [det,rec]=ocr.impl==='none'?[]:[c.route.det,c.route.rec];
+ return JSON.stringify([kind,det,rec,c.route.doc,light&&c.image,
   c.workers&&[c.workers.ocr,c.workers.doc,light&&c.workers.image],c.pdf||'text',c.chunking||'paragraph',...sizeOf(c),ocr.impl,ocr.deploy,Object.keys(ocr.steps).sort().map(step=>[step,ocr.steps[step].device])]);
 };
 function chipView(){
@@ -639,7 +668,7 @@ function chipView(){
   const chip=el('span','','lib-chip'),use=el('button',p.name),drop=el('button','×');
   const over=el('button','覆盖'),rename=el('button','改名');over.type=rename.type='button';
   const run=data.runs.find(r=>r.status==='done'&&!r.reused&&r.config&&configKey(r.config)===configKey(p));
-  const wire=route(),same=configKey(p)===now&&Object.entries(p.route).every(([k,v])=>wire[k]===v);
+  const wire=route(),same=configKey(p)===now&&Object.entries(p.route).every(([k,v])=>wire[k]===v||noOcr()&&(k==='det'||k==='rec'));
   use.type=drop.type='button';use.setAttribute('aria-pressed',same);
   use.append(el('small',run?`${num(run.seconds)} s / ${count(run.files)} 文件`:'未实测'));
   use.title=run?`最近实测 ${new Date(run.ts).toLocaleString()} · ${run.dirs.join('、')}`:'用此配置建库后显示耗时';
@@ -656,7 +685,7 @@ function chipView(){
 function applyPreset(p){
  fail();forgetJump();
  $('#libPipeline').value=localStorage.libraryPipeline=p.pipeline||'light';
- $('#libPdf').value=localStorage.libraryPdf=p.pdf||'text';
+ if(normalOcr(p).impl!=='none')$('#libPdf').value=localStorage.libraryPdf=p.pdf||'text';
  $('#libChunk').value=localStorage.libraryChunk=p.chunking||'paragraph';
  [$('#libSize').value,$('#libOverlap').value]=sizeOf(p);localStorage.libraryCut=JSON.stringify(sizeOf(p));
  $('#libMode').value=p.workers?'parallel':'serial';$('#libWorkers').hidden=!p.workers;
@@ -674,7 +703,7 @@ function savePreset(){
  const roles=ownSplit()?buildRoles:['doc'];
  const used=roles.map(effective).concat(Object.values(config.ocr.steps),config.image?imagePick():[]);
  const how=w?`并行 ${w.ocr}/${w.doc}${config.pipeline!=='text'?`/${w.image}`:''}`:'串行';
- const name=prompt('配置名称',`${pipelineNames[config.pipeline]}${config.pdf==='ocr'?' · PDF 全部 OCR':''}${config.chunking==='merge'?' · 合并短段落':''}${cutName(config)==='400 / 40'?'':` · ${cutName(config)} 字`} · ${how} · ${[...new Set(used.map(s=>s?.device&&deviceName(s.device)).filter(Boolean))].join('+')}`);
+ const name=prompt('配置名称',`${pipelineNames[config.pipeline]}${noOcr()?' · 不使用 OCR':''}${config.pdf==='ocr'?' · PDF 全部 OCR':''}${config.chunking==='merge'?' · 合并短段落':''}${cutName(config)==='400 / 40'?'':` · ${cutName(config)} 字`} · ${how} · ${[...new Set(used.map(s=>s?.device&&deviceName(s.device)).filter(Boolean))].join('+')}`);
  if(name?.trim())storePreset(name.trim(),config);
 }
 // The online chain offers each library as an index.
@@ -740,7 +769,7 @@ $('#libPipeline').value=['text','multimodal'].includes(localStorage.libraryPipel
 $('#libPdf').value=localStorage.libraryPdf==='text'?'text':'ocr';
 $('#libImpl').value=implNames[localStorage.ocrImpl]?localStorage.ocrImpl:'official';
 $('#libDeploy').onchange=()=>{localStorage.ocrDeploy=$('#libDeploy').value;modelView();chipView()};
-$('#libImpl').onchange=()=>{localStorage.ocrImpl=impl();modelView();chipView()};
+$('#libImpl').onchange=()=>{localStorage.ocrImpl=impl();$('#ocrForced').hidden=true;modelView();chipView()};
 // The recogniser of the split VL pipeline is started before the layout service that calls it.
 $('#ocrStartAll').onclick=async()=>{await startAll((vl()&&!whole()?[...ocrNeeded].reverse():ocrNeeded).filter(s=>startable(s)&&s.managed),ocrCard);ocrView()};
 $('#ocrLinked').onchange=()=>{localStorage.ocrLinked=$('#ocrLinked').checked?'1':'0';ocrView()};
