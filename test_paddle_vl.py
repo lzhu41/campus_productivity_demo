@@ -124,7 +124,7 @@ class SetupTests(unittest.TestCase):
             library.ocr_setup(dict(impl="vl", std="CPU"))
 
     def test_a_saved_configuration_keeps_its_steps(self):
-        config = dict(route=dict(doc="CPU"), image="", workers=None, pipeline="text",
+        config = dict(route=dict(doc="CPU"), image="", workers=None, pipeline="textpdf",
                       ocr=dict(impl="own", deploy="split", steps={}))
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)/"presets.json"

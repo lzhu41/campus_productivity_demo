@@ -213,7 +213,7 @@ main[data-load-cols="3"] #plots .charts:has(>:nth-child(4 of figure:not([hidden]
 #results tr[hidden]{display:none}#results .resultDetail>td{background:var(--paper);white-space:normal}
 .lib-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;margin-top:8px}
 @media(max-width:750px){.lib-grid{grid-template-columns:minmax(0,1fr)}}
-.ocrConfig{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;border:1px solid var(--line);border-radius:8px;padding:6px 10px;margin:6px 0;font-size:13px}.ocrConfig>small,.ocrConfig>#ocrRows{flex-basis:100%}.pipelinePick{display:inline-flex;gap:6px;align-items:center;margin:0 0 6px;font-size:13px}.pipelinePick select{max-width:100%}.ocrActs{margin-left:auto}.ocrRow{display:grid;grid-template-columns:7em minmax(0,3fr) minmax(0,1.2fr) minmax(0,1.6fr) minmax(0,1.4fr) 5em 4.5em;gap:4px 8px;align-items:center;padding:3px 4px;border-top:1px solid var(--line);cursor:pointer}.ocrCards .ocrRow{grid-template-columns:7em minmax(0,3fr) minmax(0,1.2fr) minmax(0,1.6fr) minmax(0,1.4fr) 10.5em 5em 4.5em}.ocrRow.head{color:var(--muted);cursor:default;border-top:0}.ocrRow[data-selected]{background:var(--tint)}.ocrRow[data-flash]{animation:ocrFlash .8s ease-in-out 2}@keyframes ocrFlash{50%{background:#fde68a}}#ocrJumped button{margin:0;padding:1px 10px}.ocrRow[data-state=online] .ocrState{color:#16a34a}.ocrRow[data-state=fault] .ocrState{color:var(--alert)}.ocrRow select,.ocrRow button{width:100%;margin:0;padding:3px 6px}.ocrRow>*{min-width:0;overflow-wrap:anywhere}.ocrRow>small{grid-column:2/-1;color:var(--alert)}@media(max-width:750px){.ocrRow,.ocrCards .ocrRow{grid-template-columns:1fr 1fr}.ocrRow.head{display:none}.ocrRow>small{grid-column:1/-1}}.ocrConfig>[hidden]{display:none}#libPdf{max-width:100%}#ocrForced{color:#b45309}
+.ocrConfig{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;border:1px solid var(--line);border-radius:8px;padding:6px 10px;margin:6px 0;font-size:13px}.ocrConfig>small,.ocrConfig>#ocrRows{flex-basis:100%}.pipelinePick select{flex:1 1 0;width:0;min-width:0;max-width:34em}.pipelinePick{display:flex;gap:6px;align-items:center;margin:0 0 6px;font-size:13px}.pipelinePick select{max-width:100%}.ocrActs{margin-left:auto}.ocrRow{display:grid;grid-template-columns:7em minmax(0,3fr) minmax(0,1.2fr) minmax(0,1.6fr) minmax(0,1.4fr) 5em 4.5em;gap:4px 8px;align-items:center;padding:3px 4px;border-top:1px solid var(--line);cursor:pointer}.ocrCards .ocrRow{grid-template-columns:7em minmax(0,3fr) minmax(0,1.2fr) minmax(0,1.6fr) minmax(0,1.4fr) 10.5em 5em 4.5em}.ocrRow.head{color:var(--muted);cursor:default;border-top:0}.ocrRow[data-selected]{background:var(--tint)}.ocrRow[data-flash]{animation:ocrFlash .8s ease-in-out 2}@keyframes ocrFlash{50%{background:#fde68a}}#ocrJumped button{margin:0;padding:1px 10px}.ocrRow[data-state=online] .ocrState{color:#16a34a}.ocrRow[data-state=fault] .ocrState{color:var(--alert)}.ocrRow select,.ocrRow button{width:100%;margin:0;padding:3px 6px}.ocrRow>*{min-width:0;overflow-wrap:anywhere}.ocrRow>small{grid-column:2/-1;color:var(--alert)}@media(max-width:750px){.ocrRow,.ocrCards .ocrRow{grid-template-columns:1fr 1fr}.ocrRow.head{display:none}.ocrRow>small{grid-column:1/-1}}.ocrConfig>[hidden]{display:none}#libPdf{max-width:100%}#ocrForced{color:#b45309}
 .run-open{border:0;background:none;color:var(--accent);padding:0;margin:0;cursor:pointer;text-align:left}.run-detail{text-align:left;max-width:70em;padding:4px 0 8px}.run-detail p{margin:4px 0 8px}.run-step{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,3fr) minmax(0,1fr) minmax(0,1.6fr);gap:2px 12px;padding:2px 0;border-top:1px solid var(--line)}.run-step.head{color:var(--muted);border-top:0}.run-step>span{overflow-wrap:anywhere}
 .lib-grid>div{min-width:0}.lib-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;align-content:start}.lib-form>*{grid-column:1/-1;margin:0;min-width:0}.lib-form>.half{grid-column:span 1}.lib-form>.field{display:flex;flex-direction:column;justify-content:flex-end;gap:2px}.lib-form>.field>select,.lib-form>.field>input{width:100%;box-sizing:border-box;margin:0}.lib-form>[hidden]{display:none}@media(max-width:600px){.lib-form>.half{grid-column:1/-1}}#libImage{max-width:100%}
 #libFolders{max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:6px 8px;margin-bottom:8px}
@@ -325,12 +325,14 @@ main section[id]>.foldHead{min-height:49px}
 <div id="ocrConfig" class="ocrConfig" aria-label="OCR 配置 / OCR setup">
 <small id="ocrJumped" role="status" hidden><span></span> · <button type="button">恢复</button></small>
 <b>OCR 配置</b>
+<small id="ocrPlain" role="status" hidden>纯文本流水线不使用 OCR</small>
 <label id="libDeployBox" title="整条：整条 OCR 流水线起一个服务；拆分：每个模型单独起服务">OCR 部署 <select id="libDeploy"><option value="whole" selected>整条流水线一个服务</option><option value="split">拆分成多个模型服务</option></select></label>
-<label title="官方：PaddleOCR 通用 OCR 流水线的渲染、前后处理和步骤；本项目：此前自行实现的 OCR；PaddleOCR-VL：版面分析 + 多模态识别，输出 Markdown">OCR 实现 <select id="libImpl"><option value="official" selected>PP-OCRv5 · PaddleOCR 官方流程</option><option value="own">PP-OCRv5 · 本项目流程</option><option value="vl">PaddleOCR-VL 1.8 · PaddleOCR 官方流程</option><option value="vlov">PaddleOCR-VL 1.8 · OpenVINO 优化流程（zhaohb）</option><option value="none">不使用 OCR</option></select></label>
-<label title="用于比较两种读法：直接读 PDF 文字层，或把每页渲染成图做 OCR">PDF 处理 <select id="libPdf"><option value="ocr" selected>全部页面做 OCR（pdftoppm 渲染 + PP-OCRv5）</option><option value="text">读文字层（pdftotext），扫描页和插图做 OCR</option></select></label>
+<label id="libImplBox" title="官方：PaddleOCR 通用 OCR 流水线的渲染、前后处理和步骤；本项目：此前自行实现的 OCR；PaddleOCR-VL：版面分析 + 多模态识别，输出 Markdown">OCR 实现 <select id="libImpl"><option value="official" selected>PP-OCRv5 · PaddleOCR 官方流程</option><option value="own">PP-OCRv5 · 本项目流程</option><option value="vl">PaddleOCR-VL 1.8 · PaddleOCR 官方流程</option><option value="vlov">PaddleOCR-VL 1.8 · OpenVINO 优化流程（zhaohb）</option></select></label>
+<label id="libPdfBox" title="用于比较两种读法：直接读 PDF 文字层，或把每页渲染成图做 OCR">PDF 处理 <select id="libPdf"><option value="ocr" selected>全部页面做 OCR（pdftoppm 渲染 + PP-OCRv5）</option><option value="text">读文字层（pdftotext），扫描页做 OCR</option></select></label>
 <label id="libStdBox">OCR 设备 <select id="libStd"></select></label>
 <div class="ocrActs"><label id="ocrLinkBox" title="开启时拆分部署的各个服务只能一起启动和停止；关闭后每一行可单独启停"><input type="checkbox" id="ocrLinked" checked> 联动启停</label> <button type="button" id="ocrStartAll">全部启动</button><button type="button" id="ocrStopAll">全部停止</button></div>
 <small id="ocrForced" role="status" hidden></small>
+<small id="ocrUnused" role="status" hidden>本次输入无 PDF，不使用 OCR</small>
 <small id="libPdfNote"></small>
 <div id="ocrRows" role="table" aria-label="OCR 各步骤的模型服务"></div>
 <small id="libImplNote"></small></div>
@@ -368,7 +370,7 @@ main section[id]>.foldHead{min-height:49px}
 <span class="legend"><span><i class="lamp" data-lamp="green"></i>运行中</span><span><i class="lamp" data-lamp="yellow"></i>待命</span><span><i class="lamp" data-lamp="grey"></i>未启动</span><span><i class="lamp" data-lamp="loading"></i>加载中</span><span><i class="lamp" data-lamp="red"></i>错误</span></span></div>
 <details id="errorBox" hidden><summary></summary><ul id="errorList"></ul><button type="button" id="errorClear">清除记录</button></details>
 <div><h2>离线建库 / Offline <small id="offProgress"></small></h2>
-<label class="pipelinePick">建库流水线 <select id="libPipeline"><option value="text">文本型 · OCR + 文本向量（检索时重排）</option><option value="light" selected>轻量多模态 · 文本向量 + SigLIP2 图像向量</option><option value="multimodal">多模态 · 图文同一向量 + SigLIP2 + 多模态重排</option></select></label>
+<label class="pipelinePick">建库流水线 <select id="libPipeline"><option value="plain">纯文本 · 只读 TXT / MD（检索时重排）</option><option value="textpdf">文本 PDF · TXT / MD + PDF 文字（PP-OCRv5，检索时重排）</option><option value="multimodal" selected>多模态 · PaddleOCR-VL + 图文同一向量 + SigLIP2 + 多模态重排</option></select></label>
 <div class="chain" id="offline"></div></div>
 <div><h2>在线问答 / Online <small id="onProgress"></small></h2><div class="chain" id="online"></div></div>
 <details id="optNotes"><summary>优化点说明 / Optimizations：各环节在官方做法之外做了什么</summary>
@@ -377,14 +379,14 @@ main section[id]>.foldHead{min-height:49px}
 <tr><td>模型精度</td><td>官方</td><td>权重用 FP32；核显指定 f32 推理。这是还原官方精度，不是加速。</td><td>核显默认 FP16 时扭曲矫正明显退化（相似度 93.7%，f32 为 99.86%）。</td></tr>
 <tr><td>推理引擎</td><td>官方</td><td>推理由 Paddle 换成 OpenVINO，渲染、前后处理和步骤顺序仍是官方代码。</td><td>P1 CPU、9 页，与原生 PaddleOCR 文字相似度平均 99.8%。</td></tr>
 <tr><td>OCR 全程</td><td>本项目</td><td>pdftoppm 渲染；检测固定 736×960、识别固定 48×320；长行在空白处切段；逐行识别；pdfimages 取插图；模型用 FP16。</td><td>结果与官方流水线不完全相同。</td></tr>
-<tr><td>分块</td><td>两种</td><td>短段落合并可选，默认不合并。</td><td>合并后块数变少，向量化和检索的量随之变化。</td></tr>
+<tr><td>分块</td><td>两种</td><td>短段落合并可选，默认合并。</td><td>合并后块数变少，向量化和检索的量随之变化。</td></tr>
 <tr><td>文本向量</td><td>两种</td><td>每批 8 块一起请求；精度（FP16 / INT8）在 02 选模型时决定。</td><td>影响建库耗时。</td></tr>
 <tr><td>建库执行</td><td>两种</td><td>并行执行、沿用缓存可选，默认串行、不沿用缓存；预热不计入吞吐。</td><td>比较性能时保持默认。</td></tr>
 </tbody></table></details>
 </section>
 <section id="library">
 <div class="toolbar"><h2><i>03</i>建库与检索 / Build &amp; search <small>目录建库 · 文搜文、文搜图、图搜图</small></h2><span id="libState" role="status"></span><button id="libReload" type="button">刷新目录 / Rescan</button></div>
-<small>勾选测试机上的目录（可多选，含子目录）；自有数据请复制到 <code id="libRoot"></code>。系统按内容分流：TXT/MD 和 PDF 文字页直接分块；图片、PDF 扫描页和插图做 OCR；轻量多模态流水线还给图片做图像向量。多模态流水线把文字和图片放进同一个向量空间（Qwen3-VL-Embedding）：文字能搜到图片，以图搜图再加 SigLIP2 一路，结果由 Qwen3-VL-Reranker 重排；04 在线问答选这种资料库时，查询向量和重排也用这两个 Qwen3-VL 模型；大模型只拿到文字证据，不看图片。</small>
+<small>勾选测试机上的目录（可多选，含子目录）；自有数据请复制到 <code id="libRoot"></code>。读哪些文件由流水线决定：纯文本只读 TXT/MD；文本 PDF 再读 PDF 里的文字（扫描页做 OCR）；多模态读全部类型：PDF 页用 PaddleOCR-VL，图片文件、插图和扫描页不做 OCR、直接做图像向量。多模态流水线把文字和图片放进同一个向量空间（Qwen3-VL-Embedding）：文字能搜到图片，以图搜图再加 SigLIP2 一路，结果由 Qwen3-VL-Reranker 重排；04 在线问答选这种资料库时，查询向量和重排也用这两个 Qwen3-VL 模型；大模型只拿到文字证据，不看图片。</small>
 <div id="libError" role="alert"></div>
 <div class="lib-grid">
 <div class="lib-form"><h3>建库 / Build</h3>

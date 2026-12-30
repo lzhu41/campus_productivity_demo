@@ -791,7 +791,7 @@ class Handler(BaseHTTPRequestHandler):
         transferred = False
         try:
             target = library.Library(srv.libraries, data.get("name"))
-            pipeline = data.get("pipeline", "light")
+            pipeline = data.get("pipeline", "textpdf")
             if pipeline not in library.PIPELINES:
                 raise InputError("无效流水线 / Unknown pipeline")
             setup = library.ocr_setup(data)
@@ -805,6 +805,11 @@ class Handler(BaseHTTPRequestHandler):
             steps = library.ocr_services(setup)
             swap = dict(steps.values())
             home = srv.catalog.args.weights and srv.catalog.args.weights.resolve().parent/"official"
+            files, skipped = library.scan(srv.datasets, data.get("dirs"))
+            # without a PDF among the files there is no page for OCR to read, and none of it is needed
+            need_ocr = ocr and any(library.TYPES[path.suffix.lower()] == "pdf" for path in files.values())
+            if not need_ocr:
+                official, whole, service_role, steps, swap = False, None, None, {}, {}
             if official and not whole and not (home and std_ocr.Pool.python(home).is_file()):
                 raise InputError("这台机器没有安装官方流水线 / Official pipeline not installed")
             pdf = data.get("pdf", "ocr") if impl == "own" else "ocr" if ocr else "text"
@@ -816,9 +821,9 @@ class Handler(BaseHTTPRequestHandler):
                 raise InputError("每块 100–500 字，重叠 0 到每块的一半 / Invalid chunk size")
             if pdf not in library.PDF_MODES:
                 raise InputError("无效 PDF 处理方式 / Unknown PDF mode")
-            keys = tuple(key for key in library.PIPELINES[pipeline]["build"] if ocr or key not in ("det", "rec"))
+            keys = tuple(key for key in library.PIPELINES[pipeline]["build"] if need_ocr or key not in ("det", "rec"))
             services, config, metadata, ids, instances, bound, kind = self.library_services(data, keys, swap)
-            if impl == "own" and deploy == "split":
+            if need_ocr and impl == "own" and deploy == "split":
                 steps = {role: (role, ids[role]) for role in ("det", "rec") if role in ids}
             missing = [library.STEP_NAMES[step] for step, (_, ident) in steps.items() if ident not in instances]
             if missing:
@@ -829,7 +834,6 @@ class Handler(BaseHTTPRequestHandler):
             workers = data.get("workers")
             if workers is not None and not library.valid_workers(workers):
                 raise InputError("并发须为 1、2 或 4 / Invalid concurrency")
-            files, skipped = library.scan(srv.datasets, data.get("dirs"))
             signature = {key: " · ".join(metadata[key][:2]) for key in ids}
             dirs, reuse = data["dirs"], data.get("reuse") is True
             # what a saved configuration holds, so the page can match it to measured times
@@ -866,7 +870,7 @@ class Handler(BaseHTTPRequestHandler):
                     return await target.build(files, skipped, dirs, signature, api, kind,
                                               progress, cancel, healthy, reuse, models, runs,
                                               workers, used, pipeline, measure, pdf, chunking,
-                                              size, overlap, impl, deploy)
+                                              size, overlap, impl, deploy, need_ocr)
                 return asyncio.run(office(srv.mode, config, operation))
 
             def finish():
@@ -879,7 +883,8 @@ class Handler(BaseHTTPRequestHandler):
 
             srv.builder.start(target.name, work, finish, pipeline=pipeline,
                               mode="parallel" if workers else "serial", workers=workers, pdf=pdf, chunking=chunking,
-                              size=size, overlap=overlap, impl=impl, deploy=deploy, ocr=setup)
+                              size=size, overlap=overlap, impl=impl, deploy=deploy, ocr=setup,
+                              ocr_used=need_ocr)
             transferred = True
         finally:
             if not transferred:
@@ -897,7 +902,7 @@ class Handler(BaseHTTPRequestHandler):
             query = query.strip()
         chunks, text_matrix, pictures, image_matrix = target.load()
         manifest = target.manifest()
-        spec, built = library.PIPELINES[manifest.get("pipeline", "light")], manifest["signature"]
+        spec, built = library.ALL_PIPELINES[manifest.get("pipeline", "light")], manifest["signature"]
         if picture is not None:
             if not spec["picture"]:
                 raise InputError("该资料库没有图像索引，不支持以图搜图 / No picture index")

@@ -629,6 +629,7 @@ function fillRow(row,s){
  act.disabled=!!blocked;act.title=blocked;
  text(act,actionOf(s)==='start'?'启动':'停止');
  act.hidden=tools.hidden=ocr;row.lastChild.hidden=!ocr;
+ if(ocr)text(row.lastChild,window.ocrSkips?.(s)?'OCR · 本次输入无 PDF，不使用':'OCR · 在 OCR 配置中操作');
  tools.children[0].hidden=!outside;
  tools.children[1].hidden=isRunning(s);
  const why=!ocr&&startable(s)?failures.get(s.id)||'':'';
@@ -969,7 +970,6 @@ function lampState(node){
  const k=node.dataset.stage,side=node.parentNode.id;
  let used;
  let stage=k;
- if(k==='ocr'&&side==='offline'&&buildState.impl==='none')return 'grey';
  if(k==='image')used=[buildState.image];
  else if(k==='doc'&&side==='offline'&&buildState.vl!==undefined)used=[buildState.vl];
  else if(k==='pipeline'){used=[buildState.service];stage='ocr'}
@@ -1046,13 +1046,10 @@ function lamps(){
 // The PDF tools a build runs, as cards of their own: [stage, name, English, what runs, whether it does].
 function pdfCards(){
  const ocr=buildState.pdf==='ocr',light=buildState.image!==undefined,layout=buildState.impl==='vl'||buildState.impl==='vlov';
- const none=buildState.impl==='none';
- return [['pdftext','文字层抽取','PDF text layer','pdftotext · CPU',!ocr,ocr?'全部 OCR 时不执行':none&&!light?'有文字层的页；无文字层的页跳过':'有文字层的页'],
-  none?['render','扫描页渲染（给图像向量）','Render scanned page','pdftoppm · CPU',light,light?'仅无文字层的页':'本次不需要']
-   :['render','页面渲染','Render page','pdftoppm · CPU',true,`把页面变成图片给 OCR：${ocr?'每一页':'仅无文字层的页'}`],
-  ['figures','插图提取','PDF figures',layout?'按版面区域裁剪 · CPU':'pdfimages · CPU',none?light:!ocr||light,
-   none?light?'取出 PDF 里嵌的图片：给图像向量':'本次不需要'
-   :layout?light?'裁出版面分析找到的图和图表：给图像向量':'本次不需要':`取出 PDF 里嵌的图片：${!ocr?light?'给 OCR 和图像向量':'给 OCR':light?'给图像向量':'本次不需要'}`]]
+ return [['pdftext','文字层抽取','PDF text layer','pdftotext · CPU',!ocr||light,ocr?light?'判断哪些页是扫描页':'全部 OCR 时不执行':'有文字层的页'],
+  ['render','页面渲染','Render page','pdftoppm · CPU',true,`把页面变成图片给 OCR：${ocr?'每一页':'仅无文字层的页'}${light?'；扫描页另给图像向量':''}`],
+  ['figures','插图提取','PDF figures',layout?'按版面区域裁剪 · CPU':'pdfimages · CPU',light,
+   !light?'本次不需要':layout?'裁出版面分析找到的图和图表：给图像向量':'取出 PDF 里嵌的图片：给图像向量']]
   .map(([stage,cn,en,tool,runs,when])=>{
    const node=el('article','',runs?'waiting':'skipped'),meta=el('div','','stageMeta');
    meta.append(el('span',tool),el('span',when));
@@ -1079,16 +1076,6 @@ function stageCard(stage,cn,en,lines,service,target){
  };
  node.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();node.onclick()}};
  node.append(el('strong',cn),el('small',en),meta,el('em',buildState.active.includes('ocr')?'运行 running':'建库时执行'),el('span','✎ 在 01 选择','nodeAction'));
- return node;
-}
-// Stands where OCR would, when the build reads the text layer only.
-function noOcrCard(){
- const node=el('article','','skipped'),meta=el('div','','stageMeta');
- meta.append(el('span','只读文本文件和 PDF 文字层'));
- node.dataset.stage='ocr';node.tabIndex=0;node.setAttribute('role','button');
- node.onclick=()=>{unfold($('#ocrConfig'));$('#ocrConfig').scrollIntoView({block:'center'});$('#libImpl').focus({preventScroll:true})};
- node.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();node.onclick()}};
- node.append(el('strong','不使用 OCR'),el('small','No OCR'),meta,el('em','跳过 skipped'),el('span','✎ 在 01 选择','nodeAction'));
  return node;
 }
 // The whole OCR pipeline behind one service.
@@ -1166,7 +1153,7 @@ function flow(list,nodes={},reuse=false){
   // With the PDF tools on cards of their own, parsing is what is left of it.
   if(k==='parse'&&!net&&buildState.pdf!==undefined){
    meta=el('div','','stageMeta');
-   meta.append(el('span','读文件、按类型分流'),el('span','TXT / MD 直读 · pdfinfo 读页数'),el('b','CPU'));
+   meta.append(el('span','读文件、按类型分流'),el('span',buildState.impl==='none'?'TXT / MD 直读':'TXT / MD 直读 · pdfinfo 读页数'),el('b','CPU'));
   }
   if(k==='chunk'&&!net&&buildState.chunk!==undefined){
    meta=el('div','','stageMeta');
@@ -1192,10 +1179,12 @@ function flow(list,nodes={},reuse=false){
   const at=offlineSteps.indexOf('ocr'),whole=buildState.deploy==='whole';
   if(buildState.impl==='official')cards.splice(at,1,...whole?[wholeCard()]:officialCards());
   else{
-   if(buildState.impl==='none')cards.splice(at,1,noOcrCard());
-   else if(whole)cards.splice(at,1,wholeCard());
-   else if(buildState.impl==='vl')cards.splice(at,1,...vlCards());
-   cards.splice(offlineSteps.indexOf('parse')+1,0,...pdfCards());
+   if(buildState.impl==='none')cards.splice(at,1);  // text files only: no OCR and no PDF tools
+   else{
+    if(whole)cards.splice(at,1,wholeCard());
+    else if(buildState.impl==='vl')cards.splice(at,1,...vlCards());
+    cards.splice(offlineSteps.indexOf('parse')+1,0,...pdfCards());
+   }
   }
  }
  const root=$(net?'#online':'#offline'),focused=document.activeElement.dataset.stage;

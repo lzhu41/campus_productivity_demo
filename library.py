@@ -1,13 +1,13 @@
 """Dataset libraries built from folders on the test machine.
 
-One pipeline, routed by content: text is chunked; PDF pages give their text or, when
-scanned, go through OCR; pictures (files, scanned pages, figures inside PDFs) go to OCR
-and to the image model. Two indexes come out: text vectors (the document embedding
-model) and image vectors (SigLIP2), which live in different spaces.
+Three pipelines, by what they read:
 
-The multimodal pipeline embeds text and pictures with one model (Qwen3-VL-Embedding), so
-that words find pictures too, keeps the SigLIP2 vectors as a second way to find a picture by
-a picture, and lets Qwen3-VL-Reranker order what was found.
+  plain       text files only; no OCR.
+  textpdf     text files and the words of PDFs; scanned pages go through OCR (PP-OCRv5).
+  multimodal  everything. PaddleOCR-VL reads PDF pages. Text and pictures (files, scanned
+              pages, figures) are embedded with one model (Qwen3-VL-Embedding), so that words
+              find pictures too; the pictures also get SigLIP2 vectors as a second way to find
+              a picture by a picture, and Qwen3-VL-Reranker orders what was found.
 
 Every file is cached on its own, so a cancelled or repeated build redoes only what is
 new or changed.
@@ -45,14 +45,26 @@ TOP_TEXT, TOP_IMAGES = 8, 12
 IMAGE_KINDS = ("siglip", "siglip_int8")
 WARMUP = "预热 warmup"
 RERANK_CANDIDATES = 10
-# What each pipeline loads to build, which branches a file goes through, and how it is searched.
+# What each pipeline loads to build, which branches a file goes through, and how it is searched;
+# the file types it reads, the OCR implementations it may use (none: no OCR), whether pictures are
+# read by OCR, and what it says about a file it does not read.
 PIPELINES = {
-    "text": dict(build=("det", "rec", "doc"), branches=("doc",), words=("query_embedding", "rerank"), picture=()),
-    "light": dict(build=("det", "rec", "doc", "image"), branches=("doc", "image"),
-                  words=("query_embedding", "image"), picture=("image",)),
+    "plain": dict(build=("doc",), branches=("doc",), words=("query_embedding", "rerank"), picture=(),
+                  types=("text",), ocr=(), ocr_pictures=False,
+                  refused="纯文本流水线不处理 PDF / 图片 / Text files only"),
+    "textpdf": dict(build=("det", "rec", "doc"), branches=("doc",), words=("query_embedding", "rerank"), picture=(),
+                    types=("text", "pdf"), ocr=("official", "own"), ocr_pictures=False,
+                    refused="文本 PDF 流水线不处理图片 / No pictures in this pipeline"),
     "multimodal": dict(build=("det", "rec", "vllm_vl_embedding", "image"), branches=("vl", "image"),
                        words=("vllm_vl_embedding", "vllm_vl_rerank"),
-                       picture=("vllm_vl_embedding", "image", "vllm_vl_rerank")),
+                       picture=("vllm_vl_embedding", "image", "vllm_vl_rerank"),
+                       types=("text", "pdf", "image"), ocr=("vl", "vlov"), ocr_pictures=False, refused=""),
+}
+# Libraries built before still search the way they were built; no new one is built like this.
+ALL_PIPELINES = {
+    "text": dict(words=("query_embedding", "rerank"), picture=()),
+    "light": dict(words=("query_embedding", "image"), picture=("image",)),
+    **PIPELINES,
 }
 VL_EMBED, VL_RERANK = "vllm_vl_embedding", "vllm_vl_rerank"
 VL_SIDE = 768  # pixels of the copy of a picture that the multimodal models are given
@@ -60,7 +72,7 @@ VL_SIDE = 768  # pixels of the copy of a picture that the multimodal models are 
 PDF_MODES = ("text", "ocr")
 # "official" is PaddleOCR's own pipeline (std_ocr.py); "own" is this demo's OCR with its PDF handling
 # "vl" and "vlov" are PaddleOCR-VL (paddle_vl.py), the official and zhaohb's pipeline; both are one service
-# "none" reads text files and the text layer of PDFs only; it has no deployment and no steps
+# "none" is for a pipeline without OCR; it has no deployment and no steps
 IMPLS = ("official", "own", "vl", "vlov", "none")
 # the service that is a whole pipeline of each
 WHOLE = dict(official="ocr_std", own="ocr_own", vl="ocr_vl", vlov="ocr_vlov")
@@ -127,8 +139,11 @@ def ocr_setup(config):
 
 
 def check_ocr(pipeline, impl):
-    if pipeline == "multimodal" and impl == "none":
-        raise InputError("多模态流水线需要 OCR / Multimodal needs OCR")
+    allowed = PIPELINES[pipeline]["ocr"]
+    if impl not in (allowed or ("none",)):
+        names = dict(plain="纯文本流水线不使用 OCR", textpdf="文本 PDF 流水线用 PP-OCRv5",
+                     multimodal="多模态流水线用 PaddleOCR-VL")
+        raise InputError(names[pipeline]+" / This pipeline does not take that OCR")
 
 
 def ocr_services(setup):
@@ -354,15 +369,16 @@ def crops(image, boxes):
 
 
 def extract(path, work, ocr_config, check, warn, trace=None, lit=lambda key: nullcontext(), pdf="text",
-            illustrations=True, ocr=True):
+            illustrations=True, ocr=True, types=("text", "pdf", "image"), ocr_pictures=True, refused=""):
     """One file -> ([(page, text)], [(page, origin, picture as BGR array)]).
 
     pdf="text" reads a page's text layer and runs OCR only on scanned pages and pictures;
-    pdf="ocr" never reads the text layer: every page is rendered and recognised. Without
-    illustrations the pictures inside PDF pages are not fetched. lit(stage) marks a stage at work.
+    pdf="ocr" takes all words from OCR: every page is rendered and recognised. lit(stage) marks a
+    stage at work. A file that is not of one of the types raises Skipped(refused).
 
-    Without ocr nothing is recognised: only text files and the text layer give text. illustrations
-    then says whether there is a picture index, which alone takes picture files, figures and scans.
+    illustrations says that there is a picture index: it takes picture files, the figures of pages
+    and whole scanned pages (a page without a text layer). ocr_pictures says whether picture files
+    and figures are read by OCR too. Without ocr nothing is recognised.
     """
     texts, pictures = [], []
     trace = Trace() if trace is None else trace
@@ -371,6 +387,10 @@ def extract(path, work, ocr_config, check, warn, trace=None, lit=lambda key: nul
         pdf, illustrations = "ocr", False
     if not ocr:
         pdf = "text"
+
+    kind = TYPES[path.suffix.lower()]
+    if kind not in types:
+        raise Skipped(refused)
 
     def recognise(page, image, layout=None):
         start = time.perf_counter()
@@ -400,7 +420,6 @@ def extract(path, work, ocr_config, check, warn, trace=None, lit=lambda key: nul
                 trace.spans.setdefault(key, []).append((start, time.perf_counter()))
             trace.counts[key] = trace.counts.get(key, 0)+1
 
-    kind = TYPES[path.suffix.lower()]
     if kind == "text":
         try:
             text = path.read_bytes().decode("utf-8-sig").replace("\r\n", "\n").strip()
@@ -410,10 +429,10 @@ def extract(path, work, ocr_config, check, warn, trace=None, lit=lambda key: nul
             raise InputError("空白或非文本 / No readable text")
         texts.append((1, text))
     elif kind == "image":
-        if ocr or illustrations:
+        if illustrations or ocr and ocr_pictures:
             image = decode(path)
             pictures.append((1, "file", image))
-            if ocr:
+            if ocr and ocr_pictures:
                 recognise(1, image)
     else:
         info = poppler(work, "pdfinfo", str(path))
@@ -439,11 +458,20 @@ def extract(path, work, ocr_config, check, warn, trace=None, lit=lambda key: nul
                 with step("figures"):
                     return [decode(figure) for figure in figures(path, page, work)]
 
+            def words():
+                with step("pdftext"):
+                    out = poppler(work, "pdftotext", *bounds, "-enc", "UTF-8", str(path), "-")
+                return out.decode("utf-8", "replace").strip()
+
             if pdf == "ocr":
+                # a picture index takes a scanned page whole, and of any other page only its figures
+                scanned = illustrations and not words()
                 image = render()
                 layout = []
                 recognise(page, image, layout)  # its figures are part of the page that was just read
-                if illustrations and layout:  # cut out what the layout model saw, drawn charts included
+                if scanned:
+                    pictures.append((page, "scan", image))
+                elif illustrations and layout and layout[0]:  # what the layout model saw, drawn charts included
                     pictures += [(page, "figure", crop) for crop in crops(image, layout[0])]
                 elif illustrations:
                     try:
@@ -451,15 +479,14 @@ def extract(path, work, ocr_config, check, warn, trace=None, lit=lambda key: nul
                     except InputError as exc:
                         warn(f"第 {page} 页插图未提取 / Figures skipped: {exc}")
                 continue
-            with step("pdftext"):
-                text = poppler(work, "pdftotext", *bounds, "-enc", "UTF-8", str(path), "-").decode("utf-8", "replace").strip()
+            text = words()
             if text:
                 texts.append((page, text))
-                if ocr or illustrations:
+                if illustrations:
                     try:
                         for image in embedded():
                             pictures.append((page, "figure", image))
-                            if ocr:
+                            if ocr and ocr_pictures:
                                 recognise(page, image)
                     except InputError as exc:
                         warn(f"第 {page} 页插图未提取 / Figures skipped: {exc}")
@@ -530,11 +557,7 @@ class Stopped(Exception):
 
 
 class Skipped(InputError):
-    """A file that a build without OCR has nothing to index of."""
-
-    def __init__(self, message, stats):
-        super().__init__(message)
-        self.stats = stats
+    """A file that the pipeline does not read."""
 
 
 PAGE_STATS = ("no_text_pages", "scan_pages")  # counted for files taken from the cache too
@@ -568,9 +591,9 @@ class Library:
         return entry if complete and entry["key"] == key and entry["signature"] == signature else None
 
     async def build(self, files, skipped, dirs, signature, api, image_kind, progress, cancel, healthy,
-                    reuse=False, models=None, runs=None, workers=None, config=None, pipeline="light",
+                    reuse=False, models=None, runs=None, workers=None, config=None, pipeline="textpdf",
                     measure=None, pdf="text", chunking=CHUNK_MODE,
-                    size=CHUNK_SIZE, overlap=CHUNK_OVERLAP, impl="own", deploy="split"):
+                    size=CHUNK_SIZE, overlap=CHUNK_OVERLAP, impl="own", deploy="split", need_ocr=None):
         """signature names the models; a change redoes every file. progress is a shared dict.
 
         Without workers the files go through the chain one at a time. With workers =
@@ -578,12 +601,14 @@ class Library:
         many calls, and a file's text and pictures are embedded side by side.
         Without reuse every file runs through the whole chain, which is what a performance
         measurement wants. The stage times of a build are kept in the runs file.
+        need_ocr=False leaves the OCR of impl alone: these files have no page for it to read.
         """
         import numpy as np
-        branches = PIPELINES[pipeline]["branches"]
+        spec = PIPELINES[pipeline]
+        branches = spec["branches"]
         for sub in ("cache", "thumbs"):
             (self.path/sub).mkdir(parents=True, exist_ok=True)
-        ocr = impl != "none"
+        ocr = impl != "none" and need_ocr is not False
         ocr_config = api.config.get("ocr", {}) if ocr else None
         done, failed, today, broken = {}, [], date.today().isoformat(), []
         progress.update(total=len(files), done=0, reused=0, chunks=0, images=0, failed=failed,
@@ -657,9 +682,9 @@ class Library:
                     with lit("parse"):
                         texts, pictures = await asyncio.to_thread(extract, path, work, ocr_config, check,
                                                                   warnings.append, trace,
-                                                                  lit, pdf,
-                                                                  "image" in branches or ocr and pdf != "ocr",
-                                                                  ocr)
+                                                                  lit, pdf, "image" in branches, ocr,
+                                                                  spec["types"], spec["ocr_pictures"],
+                                                                  spec["refused"])
                 finally:
                     end = time.perf_counter()
                     tools = ("pdftext", "render", "figures", "ocr")
@@ -690,10 +715,6 @@ class Library:
                 if not chunks:  # a picture without writing has nothing for a text index
                     warnings.append("图片中没有文字，本流水线不索引 / No text in the picture")
             elif not chunks and not pictures:
-                if not ocr:
-                    why = {"image": "图片", "pdf": "全部为扫描页"}.get(TYPES[path.suffix.lower()], "没有文字")
-                    raise Skipped(f"未使用 OCR：{why}，文本型不索引 / Not indexed without OCR",
-                                  {key: trace.counts.get(key, 0) for key in PAGE_STATS})
                 raise InputError("没有可索引的内容 / Nothing to index")
             text_rows, image_rows, vl_rows, images = [], [], [], []
 
@@ -776,7 +797,9 @@ class Library:
                 try:
                     info = path.stat()
                     # the way PDFs were read is part of what a cached file is
-                    key = [info.st_size, info.st_mtime_ns, *(["ocr"] if pdf == "ocr" else []),
+                    key = [info.st_size, info.st_mtime_ns, pipeline,
+                           *([] if spec["ocr_pictures"] else ["no-pic-ocr"]),
+                           *(["ocr"] if pdf == "ocr" else []),
                            *([impl] if impl != "own" else []),
                            *(["whole"] if deploy == "whole" else []),
                            *(["merge"] if chunking == "merge" else []),
@@ -796,8 +819,6 @@ class Library:
                 except Skipped as exc:
                     progress["skipped_count"] += 1
                     progress["skipped"] = [*progress["skipped"], dict(file=shown, reason=str(exc))][:200]
-                    for name in PAGE_STATS:
-                        progress[name] += exc.stats[name]
                 except Exception as exc:  # one bad file must not end the batch
                     try:
                         await healthy()  # but a service that went away must
@@ -831,19 +852,25 @@ class Library:
                 status = "done" if progress["done"] == len(files) else "stopped"
             done = dict(sorted(done.items(), key=lambda item: item[1]))
             manifest = dict(name=self.name, pipeline=pipeline, impl=impl, deploy=deploy, pdf=pdf, chunking=chunking, size=size, overlap=overlap,
+                            ocr_used=ocr,
                             dirs=dirs, signature=signature, files=done,
                             total=len(files),
                             chunks=progress["chunks"], images=progress["images"], failed=failed[:200],
                             skipped_count=progress["skipped_count"], complete=status == "done",
                             updated=int(time.time()*1000), doc_model=list((models or {}).get("doc_model", [])))
             start = time.perf_counter()
-            with lit("index"):
-                self.index(done, api.model if hasattr(api, "model") else "", today)
-            with lit("save"):
-                self.write(self.path/"manifest.json", json.dumps(manifest, ensure_ascii=False).encode())
-            if status == "done":
-                self.prune(done)
-            add("save", start, len(done))
+            if status == "done" and not done and not failed:  # nothing this pipeline reads: nothing changes
+                progress["note"] = "0 个可索引文件：所选目录没有本流水线能处理的文件 / Nothing this pipeline reads"
+                if not self.manifest():
+                    shutil.rmtree(self.path, ignore_errors=True)
+            else:
+                with lit("index"):
+                    self.index(done, api.model if hasattr(api, "model") else "", today)
+                with lit("save"):
+                    self.write(self.path/"manifest.json", json.dumps(manifest, ensure_ascii=False).encode())
+                if status == "done":
+                    self.prune(done)
+                add("save", start, len(done))
             progress["stages"] = table()
             return status
         finally:
@@ -855,6 +882,7 @@ class Library:
                               images=progress["images"], seconds=round(time.monotonic()-started, 3),
                               errors=list(progress.get("error_log", [])), kinds=progress["kinds"],
                               pipeline=pipeline, impl=impl, deploy=deploy, pdf=pdf, chunking=chunking, size=size, overlap=overlap, mode="parallel" if workers else "serial",
+                              ocr_used=ocr, note=progress.get("note", ""),
                               workers=workers, config=config,
                               models={k: v for k, v in (models or {}).items() if k != "doc_model"},
                               stages=table(), timeline=timeline(spans, zero))
@@ -1043,7 +1071,7 @@ def libraries(base):
             rows.append(dict({k: manifest[k] for k in ("name", "dirs", "total", "chunks", "images",
                                                        "complete", "updated", "failed", "signature")},
                              files=len(manifest["files"]), pipeline=manifest.get("pipeline", "light"),
-                             impl=manifest.get("impl", "own"),
+                             impl=manifest.get("impl", "own"), ocr_used=manifest.get("ocr_used", True),
                              pdf=manifest.get("pdf", "text"), chunking=manifest.get("chunking", "paragraph"),
                              size=manifest.get("size", UNNAMED_SIZE), overlap=manifest.get("overlap", UNNAMED_OVERLAP)))
     return rows
@@ -1147,20 +1175,22 @@ def save_preset(path, name, config, rename=None):
                 or config.get("impl", "own") not in IMPLS
                 or config.get("std", "CPU") not in ("CPU", "UHD770", "B70")
                 or config.get("deploy", "split") not in DEPLOYS
-                and not (config.get("impl") == "none" and config["deploy"] is None)
+                and not (config.get("impl") == "none" and config.get("deploy") is None)
                 or config.get("chunking", "paragraph") not in CHUNK_MODES
                 or not valid_cut(config.get("size", UNNAMED_SIZE), config.get("overlap", UNNAMED_OVERLAP))
                 or config["pipeline"] not in PIPELINES or len(route) > 20
                 or not all(isinstance(v, str) and len(v) <= 100 for v in [*route, *route.values(), config["image"]])
                 or workers is not None and not valid_workers(workers)):
             raise InputError("配置无效 / Invalid configuration")
-        setup = ocr_setup(config) if "ocr" in config else dict(impl=config.get("impl"))
+        setup = ocr_setup(config) if "ocr" in config else dict(impl=config.get("impl", "official"))
         check_ocr(config["pipeline"], setup["impl"])
     rows = presets(path)
     if rename is not None:
         row = next((row for row in rows if row["name"] == name), None)
         if row is None or not isinstance(rename, str) or not 0 < len(rename.strip()) <= 60:
             raise InputError("配置不存在或名称无效 / Invalid rename")
+        if row.get("pipeline") not in PIPELINES:
+            raise InputError("旧配置只能删除 / An old configuration can only be deleted")
         if any(other["name"] == rename.strip() for other in rows if other is not row):
             raise InputError("已有同名配置 / Name already used")
         row["name"] = rename.strip()  # it keeps its place and settings

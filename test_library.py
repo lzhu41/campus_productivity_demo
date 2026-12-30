@@ -83,7 +83,7 @@ class Folders(unittest.TestCase):
 @unittest.skipUnless(importlib.util.find_spec("numpy"), "numpy required")
 class Build(Folders):
     def build(self, api, dirs=("datasets",), signature=SIGNATURE, cancel=None, progress=None, reuse=True,
-              workers=None, pipeline="light"):
+              workers=None, pipeline="textpdf"):
         files, skipped = library.scan(self.data, list(dirs))
         target = library.Library(self.root/"libraries", "demo")
         progress = {} if progress is None else progress
@@ -177,7 +177,9 @@ class Build(Folders):
 
             async def embed(self, role, texts):
                 raise AssertionError("the text model takes no part")
-        with mock.patch("library.read_text", lambda *a: ""):
+        def read_text(*a):
+            raise AssertionError("picture files are not read by OCR")
+        with mock.patch("library.read_text", read_text):
             status, target, progress = self.build(Multimodal(), ["datasets/b"], pipeline="multimodal",
                                                   signature=dict(det="d", rec="r", vllm_vl_embedding="v", image="s"))
         self.assertEqual((status, progress["images"], progress["chunks"], progress["failed"]), ("done", 2, 1, []))
@@ -296,26 +298,6 @@ class Build(Folders):
         cut = library.crops(np.zeros((500, 900, 3), np.uint8), boxes)
         self.assertEqual([c.shape for c in cut], [(300, 400, 3)], "small decorations are dropped")
 
-    @unittest.skipUnless(VISION, "OpenCV required")
-    def test_text_pipeline_keeps_words_only(self):
-        import cv2
-        import numpy as np
-        for name in ("words.png", "scene.png"):
-            cv2.imwrite(str(self.data/"b"/name), np.full((300, 400, 3), 128, np.uint8))
-
-        class NoPictures(Api):
-            def __init__(self):
-                super().__init__()
-                self.native = {}
-        replies = iter(["warm", "", "图书馆借书须知"])  # warm-up, then scene.png and words.png
-        with mock.patch("library.read_text", lambda image, work, config, trace=None: next(replies)):
-            status, target, progress = self.build(NoPictures(), ["datasets/b"], pipeline="text")
-        self.assertEqual((status, progress["images"], progress["failed"]), ("done", 0, []))
-        self.assertEqual([r["file"] for r in progress["warnings"]], ["datasets/b/scene.png"])
-        self.assertEqual(target.manifest()["pipeline"], "text")
-        self.assertEqual(library.libraries(self.root/"libraries")[0]["pipeline"], "text")
-        self.assertNotIn("image", {row["key"] for row in progress["stages"]})
-
     def test_reranker_scores_follow_its_order(self):
         from services import External
 
@@ -337,6 +319,13 @@ class Build(Folders):
         self.assertEqual(library.libraries(self.root/"libraries"), [])
         self.assertEqual(len(library.runs(self.root/"runs.jsonl")), 1)
         self.assertTrue((self.data/"a"/"one.md").is_file())
+
+    def test_every_library_ever_built_can_still_be_searched(self):
+        for name in ("text", "light", "plain", "textpdf", "multimodal"):
+            spec = library.ALL_PIPELINES[name]
+            self.assertTrue(spec["words"])
+            self.assertEqual(bool(spec["picture"]), name in ("light", "multimodal"))
+        self.assertEqual(set(library.PIPELINES), {"plain", "textpdf", "multimodal"})
 
     @unittest.skipUnless(importlib.util.find_spec("faiss"), "faiss required")
     def test_online_chain_can_search_a_library(self):
@@ -383,21 +372,6 @@ class Build(Folders):
         self.assertFalse(target.manifest()["complete"])
         status, _, progress = self.build(Api())
         self.assertEqual((status, progress["reused"]), ("done", len(target.manifest()["files"])-2))
-
-    @unittest.skipUnless(VISION, "OpenCV required")
-    def test_pictures_go_to_ocr_and_to_the_picture_index(self):
-        import cv2
-        import numpy as np
-        cv2.imwrite(str(self.data/"b"/"photo.png"), np.full((300, 400, 3), 128, np.uint8))
-        with mock.patch("library.read_text", return_value="T\n图书馆借书须知\n-"):
-            status, target, progress = self.build(Api(), ["datasets/b"])
-        self.assertEqual((progress["images"], progress["chunks"]), (1, 2))
-        self.assertIn("图书馆借书须知", [c["text"] for c in target.load()[0]])
-        _, _, pictures, images = target.load()
-        hit = library.nearest(pictures, images, [0.6, 0.8], 1)[0]
-        self.assertEqual((hit["file"], hit["origin"], hit["score"]), ("datasets/b/photo.png", "file", 1.0))
-        self.assertTrue(library.thumbnail(self.root/"libraries", "demo", hit["thumb"]).startswith(b"\xff\xd8"))
-        self.assertIsNone(library.thumbnail(self.root/"libraries", "demo", "../manifest"))
 
     @unittest.skipUnless(VISION and POPPLER, "Poppler and OpenCV required")
     def test_sample_pdfs_split_into_text_scans_and_figures(self):
@@ -482,11 +456,37 @@ class PdfModes(unittest.TestCase):
                 mock.patch.object(library, "read_text", lambda *a: "recognised words"):
             trace = library.Timed()
             texts, pictures = library.extract(Path(tmp)/"a.pdf", Path(tmp), {}, lambda: None, self.fail,
-                                              trace, pdf="ocr")
+                                              trace, pdf="ocr", illustrations=False)
         self.assertEqual(texts, [(1, "recognised words"), (2, "recognised words")])
         self.assertNotIn("pdftotext", calls)
         self.assertEqual((trace.counts["pages"], trace.counts["page_ocr"], pictures), (2, 2, []))
-        self.assertEqual({k: len(v) for k, v in trace.spans.items() if k not in ("det", "rec")}, {"render": 2, "ocr": 2, "figures": 2})
+        self.assertEqual({k: len(v) for k, v in trace.spans.items() if k not in ("det", "rec")}, {"render": 2, "ocr": 2})
+
+    @unittest.skipUnless(VISION, "needs numpy and OpenCV")
+    def test_a_picture_index_takes_a_scanned_page_whole_and_of_other_pages_the_figures(self):
+        import cv2
+        import numpy as np
+
+        def poppler(work, *cmd):
+            if cmd[0] == "pdfinfo":
+                return b"Pages: 2"
+            if cmd[0] == "pdftoppm":
+                cv2.imwrite(str(work/"scan.png"), np.full((300, 300, 3), 255, np.uint8))
+            if cmd[0] == "pdftotext":
+                return b"" if cmd[2] == "2" else b"text layer"
+            return b"h\nh\n"
+
+        def read_text(image, work, config, trace=None, layout=None):
+            layout.append([[0, 0, 200, 150]])
+            return "recognised words"
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(library, "poppler", poppler), \
+                mock.patch.object(library, "read_text", read_text):
+            texts, pictures = library.extract(Path(tmp)/"a.pdf", Path(tmp), {}, lambda: None, self.fail,
+                                              pdf="ocr", ocr_pictures=False)
+        self.assertEqual([page for page, _ in texts], [1, 2])
+        self.assertEqual([(page, origin, image.shape[:2]) for page, origin, image in pictures],
+                         [(1, "figure", (150, 200)), (2, "scan", (300, 300))])
 
 
 class NoOcr(unittest.TestCase):
@@ -543,36 +543,87 @@ class NoOcr(unittest.TestCase):
 
 
 @unittest.skipUnless(VISION, "needs numpy and OpenCV")
-class NoOcrBuild(Folders):
-    def build(self, pipeline):
+class PipelineBuild(Folders):
+    """What each pipeline reads of a folder with text files, a PDF and a picture."""
+
+    def build(self, pipeline, dirs=("datasets",), need_ocr=None, name="demo", pdf=True):
         import numpy as np
         (self.data/"b"/"photo.png").write_bytes(library.encode(np.full((40, 60, 3), 255, np.uint8), 64))
-        files, skipped = library.scan(self.data, ["datasets"])
-        target = library.Library(self.root/"libraries", "demo")
+        if pdf:
+            (self.data/"b"/"doc.pdf").write_bytes(b"%PDF")
+        files, skipped = library.scan(self.data, list(dirs))
+        target = library.Library(self.root/"libraries", name)
+
+        class Embed:
+            async def infer(self, inputs):
+                return [vector(i) if isinstance(i, str) else [0.0, 0.0, 0.0, 1.0] for i in inputs]
+
+        def poppler(work, *cmd):
+            if cmd[0] == "pdfinfo":
+                return b"Pages: 1"
+            return "图书馆文字层".encode() if cmd[0] == "pdftotext" else b"h\nh\n"
+
+        def read_text(*a):
+            raise AssertionError("OCR was called")
 
         async def healthy():
             pass
         api, progress = Api(), {}
-        api.config = {}  # a build without OCR has no use for the settings of one
-        signature = {key: value for key, value in SIGNATURE.items() if key not in ("det", "rec")}
-        status = asyncio.run(target.build(files, skipped, ["datasets"], signature, api, "siglip", progress,
-                                          threading.Event(), healthy, True, {}, self.root/"runs.jsonl",
-                                          None, None, pipeline, impl="none", deploy=None))
+        api.config = {}  # a build that reads no page has no use for the settings of OCR
+        api.native[library.VL_EMBED] = Embed()
+        impl = library.PIPELINES[pipeline]["ocr"]
+        with mock.patch.object(library, "poppler", poppler), mock.patch.object(library, "read_text", read_text):
+            status = asyncio.run(target.build(
+                files, skipped, list(dirs), dict(doc="e", image="s"), api, "siglip", progress, threading.Event(),
+                healthy, True, {}, self.root/"runs.jsonl", None, None, pipeline, impl=impl[0] if impl else "none",
+                deploy="split" if impl else None, need_ocr=need_ocr))
         return status, target, progress, len(skipped)
 
-    def test_a_skipped_picture_still_counts_as_done(self):
-        status, target, progress, scanned = self.build("text")
-        self.assertEqual((status, progress["done"], progress["total"], progress["failed"]), ("done", 4, 4, []))
-        self.assertEqual(progress["skipped_count"], scanned+1)
-        self.assertIn("未使用 OCR：图片", progress["skipped"][-1]["reason"])
-        record = library.runs(self.root/"runs.jsonl")[0]
-        self.assertEqual((record["skipped"], record["files"], record["no_text_pages"]), (scanned+1, 4, 0))
-        self.assertEqual(target.manifest()["skipped_count"], scanned+1)
+    def reasons(self, progress, scanned):
+        return sorted((row["file"].rsplit("/")[-1], row["reason"].split(" / ")[0])
+                      for row in progress["skipped"][scanned:])
 
-    def test_the_picture_index_keeps_the_picture(self):
-        status, target, progress, _ = self.build("light")
-        self.assertEqual((status, progress["images"], progress["chunks"]), ("done", 1, 3))
-        self.assertNotIn("ocr", {row["key"] for row in progress["stages"]})
+    def test_plain_reads_text_files_only(self):
+        status, target, progress, scanned = self.build("plain")
+        self.assertEqual((status, progress["done"], progress["total"], progress["failed"]), ("done", 5, 5, []))
+        self.assertEqual(self.reasons(progress, scanned), [("doc.pdf", "纯文本流水线不处理 PDF"),
+                                                           ("photo.png", "纯文本流水线不处理 PDF")])
+        self.assertEqual((progress["chunks"], progress["images"], progress["skipped_count"]), (3, 0, scanned+2))
+        record = library.runs(self.root/"runs.jsonl")[0]
+        self.assertEqual((record["ocr_used"], record["skipped"]), (False, scanned+2))
+
+    def test_text_and_pdf_leaves_pictures_and_takes_no_figures(self):
+        status, target, progress, scanned = self.build("textpdf")  # the PDF has a text layer
+        self.assertEqual((status, progress["failed"], progress["chunks"], progress["images"]), ("done", [], 4, 0))
+        self.assertEqual(self.reasons(progress, scanned), [("photo.png", "文本 PDF 流水线不处理图片")])
+        self.assertNotIn("figures", {row["key"] for row in progress["stages"]})
+
+    def test_multimodal_without_a_pdf_needs_no_ocr_and_embeds_pictures_twice(self):
+        status, target, progress, _ = self.build("multimodal", ["datasets/b"], need_ocr=False, pdf=False)
+        self.assertEqual((status, progress["failed"], progress["chunks"], progress["images"]), ("done", [], 1, 1))
+        _, _, pictures, siglip = target.load()
+        self.assertEqual((siglip.shape[0], target.vl_vectors().shape[0], pictures[0]["origin"]), (1, 1, "file"))
+        self.assertFalse(target.manifest()["ocr_used"])
+        self.assertFalse(library.libraries(self.root/"libraries")[0]["ocr_used"])
+
+    def test_nothing_the_pipeline_reads_publishes_nothing_and_keeps_what_was_there(self):
+        only = self.data/"c"
+        only.mkdir()
+        (only/"doc.pdf").write_bytes(b"%PDF")
+        status, target, progress, _ = self.build("plain", ["datasets/c"], name="empty")
+        self.assertEqual((status, progress["done"]), ("done", 1))
+        self.assertIn("0 个可索引文件", progress["note"])
+        self.assertFalse(target.path.exists())
+        self.assertIn("0 个可索引文件", library.runs(self.root/"runs.jsonl")[0]["note"])
+        self.build("plain", ["datasets/a"])
+        before = self.root.joinpath("libraries", "demo", "manifest.json").read_bytes()
+        self.build("plain", ["datasets/c"])
+        self.assertEqual(self.root.joinpath("libraries", "demo", "manifest.json").read_bytes(), before)
+
+    def test_what_another_pipeline_cached_is_not_reused(self):
+        self.build("plain", ["datasets/a"])
+        self.assertEqual(self.build("plain", ["datasets/a"])[2]["reused"], 2)
+        self.assertEqual(self.build("textpdf", ["datasets/a"])[2]["reused"], 0)
 
 
 class Official(unittest.TestCase):
@@ -616,7 +667,7 @@ class LongLines(unittest.TestCase):
 
 class Presets(unittest.TestCase):
     def test_rename_keeps_place_and_settings(self):
-        config = dict(route=dict(doc="CPU"), image="", workers=None, pipeline="text", pdf="ocr")
+        config = dict(route=dict(doc="CPU"), image="", workers=None, pipeline="textpdf", pdf="ocr")
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)/"presets.json"
             library.save_preset(path, "a", config)
@@ -627,17 +678,36 @@ class Presets(unittest.TestCase):
                 library.save_preset(path, "c", None, "b")
             self.assertEqual([r["name"] for r in library.save_preset(path, "c", None)], ["b"])
 
-    def test_no_ocr_is_kept_and_refused_for_the_multimodal_pipeline(self):
-        config = dict(route=dict(doc="CPU"), image="", workers=None, pipeline="text", pdf="text",
-                      impl="none", deploy=None, ocr=dict(impl="none", deploy=None, steps={}))
+    def test_each_pipeline_takes_its_own_ocr(self):
+        def config(pipeline, impl):
+            deploy = None if impl == "none" else "whole" if impl == "vlov" else "split"
+            steps = (dict(whole=dict(device="UHD770")) if impl == "vlov" else
+                     dict(layout=dict(device="CPU"), vlrec=dict(device="B70")) if impl == "vl" else {})
+            impl_steps = dict(impl=impl, deploy=deploy, steps=steps)
+            return dict(route=dict(doc="CPU"), image="", workers=None, pipeline=pipeline, pdf="text",
+                        impl=impl, deploy=deploy, ocr=impl_steps)
+        allowed = dict(plain=("none",), textpdf=("own",), multimodal=("vl", "vlov"))
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)/"presets.json"
-            rows = library.save_preset(path, "a", config)
-            self.assertEqual((rows[0]["ocr"], rows[0]["deploy"]), (config["ocr"], None))
+            for pipeline, impls in allowed.items():
+                for impl in ("none", "own", "vl", "vlov"):
+                    with self.subTest(pipeline=pipeline, impl=impl):
+                        if impl in impls:
+                            library.save_preset(path, pipeline+impl, config(pipeline, impl))
+                        else:
+                            with self.assertRaises(InputError):
+                                library.save_preset(path, pipeline+impl, config(pipeline, impl))
+            for old in ("light", "text"):
+                with self.assertRaises(InputError):
+                    library.save_preset(path, old, config(old, "own"))
+
+    def test_a_configuration_of_an_old_pipeline_can_only_be_deleted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"presets.json"
+            path.write_text(json.dumps([dict(name="old", pipeline="light", route={})]), "utf-8")
             with self.assertRaises(InputError):
-                library.save_preset(path, "b", dict(config, pipeline="multimodal"))
-            with self.assertRaises(InputError):
-                library.save_preset(path, "b", dict(config, impl="own", ocr=dict(impl="own")))
+                library.save_preset(path, "old", None, "new")
+            self.assertEqual(library.save_preset(path, "old", None), [])
 
 
 class Chunking(unittest.TestCase):
@@ -705,7 +775,7 @@ class Routes(unittest.TestCase):
                     self.assertEqual(call("/library", {"action": "cancel"}, page=False)[0], 403)
                     self.assertEqual(call("/library", {"action": "cancel"})[0], 200)
                     self.assertEqual(json.loads(call("/library", {"action": "clear"})[1]), {"removed": 0})
-                    config = dict(route=dict(det="CPU"), image="siglip:CPU", workers=None, pipeline="light")
+                    config = dict(route=dict(det="CPU"), image="siglip:CPU", workers=None, pipeline="textpdf")
                     save = lambda **kw: call("/library", dict(action="preset", **kw))
                     self.assertEqual(save(name="a", config=config)[0], 200)
                     self.assertEqual(save(name="a", config=dict(config, image="siglip:B70"))[0], 200)
