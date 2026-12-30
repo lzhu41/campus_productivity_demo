@@ -127,6 +127,67 @@ class BrokerTests(unittest.TestCase):
         self.assertNotIn("case1-b70-35-39127", self.containers)
         self.assertEqual(len(self.containers), 20)
 
+    def in_thread(self, **request):
+        replies = []
+        thread = threading.Thread(target=lambda: replies.append(self.broker.request(request)), daemon=True)
+        thread.start()
+        return thread, replies
+
+    def hold_probe(self, key):
+        """The probe of one unit waits, which keeps a listing under way."""
+        entered, release, probes = threading.Event(), threading.Event(), []
+
+        def probe(unit, headers=None):
+            probes.append(unit)
+            if unit == self.broker.units[key]:
+                entered.set()
+                release.wait(5)
+            return True
+
+        self.ready.side_effect = probe
+        return entered, release, probes
+
+    def test_listings_at_the_same_time_share_one_survey(self):
+        for unit in self.broker.units.values():
+            self.add(unit)
+        entered, release, probes = self.hold_probe("B70/llm")
+        first, one = self.in_thread(action="list")
+        self.assertTrue(entered.wait(5))
+        second, two = self.in_thread(action="list")
+        second.join(.2)
+        release.set()
+        for thread in (first, second):
+            thread.join(5)
+        for reply in (one[0], two[0]):
+            self.assertEqual({v["state"] for v in reply["items"].values()}, {"online"})
+        self.assertEqual(len(probes), len(self.broker.units))
+
+    def test_a_listing_taken_before_a_change_is_not_shared(self):
+        for unit in self.broker.units.values():
+            self.add(unit)
+        entered, release, _ = self.hold_probe("B70/llm")
+        changing, finish = threading.Event(), threading.Event()
+
+        def change(unit, action, settings):
+            changing.set()
+            finish.wait(5)
+
+        with patch.object(self.broker, "change", side_effect=change):
+            first, one = self.in_thread(action="list")
+            self.assertTrue(entered.wait(5))
+            stop, _ = self.in_thread(action="stop", id="CPU/doc", confirm=True, settings=defaults("CPU"))
+            self.assertTrue(changing.wait(5))  # CPU/doc had been looked at already
+            second, two = self.in_thread(action="list")
+            second.join(.2)
+            release.set()
+            first.join(5)
+            second.join(5)
+            finish.set()
+            stop.join(5)
+        self.assertEqual(one[0]["items"]["CPU/doc"]["state"], "online")
+        self.assertEqual(two[0]["items"]["CPU/doc"]["state"], "loading")
+        self.assertEqual(two[0]["items"]["CPU/rerank"]["state"], "online")
+
     def test_small_models_share_the_card_with_the_large_model(self):
         self.assertFalse(self.call(key="B70/doc")["ok"])  # The operator has not allowed the card.
         self.broker.allow_b70 = True

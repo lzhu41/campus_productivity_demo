@@ -5,7 +5,7 @@ device all match this project's definition, so containers started by deploy.sh a
 recognized, a restarted broker loses nothing and foreign containers are never touched.
 """
 import argparse
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import http.client
@@ -448,6 +448,8 @@ class Broker:
         self.start_ms = {}
         self.answered = {}  # container that last passed the probe, per unit
         self.changed = {}  # when the broker last started or stopped each unit
+        self.listing = threading.Lock()
+        self.flight = None  # (result, time taken) of the listing under way
 
     def folder(self, unit):
         return base_dir(self.root, unit)
@@ -663,6 +665,29 @@ class Broker:
         return item
 
     def list_units(self):
+        """Requests that arrive during a listing share it. Two listings at once would find the unit
+        locks held by each other and report every unit as loading. A listing taken before a start
+        or stop is not shared: the request waits and takes a new one."""
+        while True:
+            with self.listing:
+                if self.flight is None:
+                    result, taken = self.flight = Future(), time.monotonic()
+                    break
+                other, taken = self.flight
+                current = max(list(self.changed.values()), default=-1) < taken
+            if current:
+                return other.result()
+            other.exception()  # only wait for it to end
+        try:
+            result.set_result(self.survey())
+        except BaseException as exc:
+            result.set_exception(exc)
+        finally:
+            with self.listing:
+                self.flight = None
+        return result.result()
+
+    def survey(self):
         """Status of every unit. One docker process per unit made a CPU spike on every refresh."""
         taken = time.monotonic()
         try:
@@ -694,6 +719,7 @@ class Broker:
             settings = validate_settings(kind(unit), data["settings"])
             require(self.mutation.acquire(False), "Broker busy")
             try:
+                self.changed[unit] = time.monotonic()
                 with self.locks[unit]:
                     try:
                         self.change(unit, data["action"], settings)
