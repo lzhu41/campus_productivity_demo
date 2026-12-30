@@ -597,7 +597,10 @@ function modelRow(key){
  const select=()=>{endpointId=pick.dataset.endpoint;serviceView()};
  pick.onclick=select;
  row.onclick=e=>{if(!e.target.closest('button'))select()};
- act.onclick=()=>{select();serviceAction(act.dataset.action)};
+ act.onclick=()=>{
+  select();const s=selectedService();
+  serviceAction(act.dataset.action,null,isOcr(s)?window.ocrSiblings?.(s):[]);
+ };
  add.onclick=()=>changeBoard({action:'add',id:pick.dataset.endpoint});
  remove.onclick=()=>{
   const id=pick.dataset.endpoint;kept.delete(id);failures.delete(id);
@@ -606,7 +609,7 @@ function modelRow(key){
  serviceRows.set(key,row);return row;
 }
 function fillRow(row,s){
- const [name,precision,engine,params,weight,held,pick,act,tools,note]=row.children,blocked=actionBlock(s);
+ const [name,precision,engine,params,weight,held,pick,act,tools,note]=row.children;
  const ocr=isOcr(s),outside=!ocr&&!!board.active&&!board.list.includes(s.id);
  text(name.firstChild,shortModel(s));
  text(name.lastChild,groupName(s).split(' ')[0]+(outside?' · 组合外':'')+(npuPictureRisk(s)?' · ⚠ 图文未验证':''));
@@ -619,11 +622,14 @@ function fillRow(row,s){
  pick.setAttribute('aria-pressed',s.id===endpointId);
  pick.setAttribute('aria-label',`${s.model} ${deviceName(s.device)} ${serviceStates[s.state]}`);
  text(pick,`${serviceStates[s.state]}${s.card!=null?` · ${cardName(s.card)}`:''}${s.busy?' · 占用':''}`);
+ // A box stops an OCR service that runs; starting one is for the OCR setup.
+ const stoppable=ocr&&s.managed&&['online','loading'].includes(s.state);
+ const blocked=[s,...stoppable?window.ocrSiblings?.(s)||[]:[]].map(actionBlock).find(Boolean)||'';
  act.dataset.action=actionOf(s);
  act.style.visibility=s.managed?'':'hidden';
  act.disabled=!!blocked;act.title=blocked;
  text(act,actionOf(s)==='start'?'启动':'停止');
- act.hidden=tools.hidden=ocr;row.lastChild.hidden=!ocr;
+ act.hidden=ocr&&!stoppable;tools.hidden=ocr;row.lastChild.hidden=!ocr||stoppable;
  tools.children[0].hidden=!outside;
  tools.children[1].hidden=isRunning(s);
  const why=!ocr&&startable(s)?failures.get(s.id)||'':'';
@@ -785,24 +791,29 @@ async function refreshServices(){
 function say(id,text,bad=false){
  messages.set(id,text);badMessages[bad?'add':'delete'](id);
 }
-async function serviceAction(action,settings=null){
- const s=selectedService();
+// `others` are stopped along with the picked service.
+async function serviceAction(action,settings=null,others=[]){
+ const s=selectedService(),all=[s,...others||[]];
  // an OCR model on a B70 starts on the card picked in the OCR setup, wherever it is started from
  if(!settings)settings=ocrPlace(s);
  const restart=s.device==='B70'&&s.roles.includes('plan')?(site.llm_local?'大模型重新加载需要一些时间。':'B70 大模型重新加载需要数分钟。'):'';
- if(action==='stop'&&!window.confirm(`确认停止 ${s.model} · ${deviceName(s.device)}？\n所有正在使用它的人都会受影响。${restart}`))return;
- say(s.id,{start:'启动中 / Starting…',warm:'预热中 / Warming…',stop:'停止中 / Stopping…'}[action]);
+ const named=all.map(x=>`${x.model} · ${deviceName(x.device)}`).join('、');
+ if(action==='stop'&&!window.confirm(`确认停止 ${named}？\n所有正在使用${all.length>1?'它们':'它'}的人都会受影响。${restart}`))return;
+ for(const x of all)say(x.id,{start:'启动中 / Starting…',warm:'预热中 / Warming…',stop:'停止中 / Stopping…'}[action]);
  busy(true);$('#stop').disabled=true;serviceView();
  try{
-  const result=await post('service',action==='warm'?{id:s.id,action}:{id:s.id,action,confirm:true,...settings&&action==='start'?{settings}:{}});
-  if(action!=='warm')for(const [side,step] of Object.entries(steps)){
-   if(step.preview?.services.some(item=>item.id===s.id)){
-    step.prepared=null;$('#'+side+'Prep').textContent='服务变更 · 请重新预热 / Warm again';
-   }
+  for(const {id} of all){
+   try{
+    const result=await post('service',action==='warm'?{id,action}:{id,action,confirm:true,...settings&&action==='start'?{settings}:{}});
+    if(action!=='warm')for(const [side,step] of Object.entries(steps)){
+     if(step.preview?.services.some(item=>item.id===id)){
+      step.prepared=null;$('#'+side+'Prep').textContent='服务变更 · 请重新预热 / Warm again';
+     }
+    }
+    say(id,result.message);
+   }catch(e){say(id,e.message,true);if(id!==s.id)error(e)}
   }
-  say(s.id,result.message);
- }catch(e){say(s.id,e.message,true)}
- finally{busy(false);await refreshServices()}
+ }finally{busy(false);await refreshServices()}
 }
 function serviceProbe(metric){
  const s=selectedService();

@@ -569,6 +569,74 @@ class OcrUi(unittest.TestCase):
                 self.assertFalse(page.locator("#serviceStart").evaluate("e => e.hidden"))
                 browser.close()
 
+    def test_a_device_box_stops_an_ocr_service_and_leaves_the_setup_alone(self):
+        def fresh():
+            return [service("CPU/det", ["det"], "CPU", model="det"), service("CPU/rec", ["rec"], "CPU", "loading", model="rec"),
+                    service("UHD770/det", ["det"], "UHD770", model="det"), service("UHD770/rec", ["rec"], "UHD770", model="rec"),
+                    service("CPU/std_det", ["std_det"], "CPU"), service("CPU/std_rec", ["std_rec"], "CPU"),
+                    service("UHD770/std_det", ["std_det"], "UHD770"),
+                    service("ocr_vl:CPU", ["ocr_vl"], "CPU"), service("B70/vLLM/ocrvl", ["vllm_ocrvl"], "B70"),
+                    service("ocr_std:CPU", ["ocr_std"], "CPU"), service("CPU/rr", ["rerank"], "CPU", "stopped")]
+
+        with sync_playwright() as pw:
+            for linked in (True, False):
+                services = fresh()
+                browser, page, _ = self.open(pw, session_for(services, ["det", "rec", "rerank"]), services,
+                                             board=["CPU/rr"], library=True)
+                self.library(page)
+                stopped, asked = [], []
+
+                def stop(r):
+                    data = r.request.post_data_json
+                    stopped.append((data["id"], data["action"]))
+                    next(s for s in services if s["id"] == data["id"])["state"] = "stopped"
+                    r.fulfill(json=dict(message="ok"))
+
+                page.route("**/service", stop)
+                page.on("dialog", lambda d: (asked.append(d.message), d.accept()))
+                page.add_init_script(f"localStorage.ocrDeploy='split';localStorage.ocrLinked='{int(linked)}';"
+                                     "localStorage.libraryImpl='own'")
+                page.goto("http://fixture/")
+                page.wait_for_selector("#serviceList .svcRow")
+                page.select_option("#libImpl", "own")
+                # the setup runs on the iGPU
+                page.evaluate("preset({...draftRoute,det:'UHD770',rec:'UHD770'});serviceView();afterServices()")
+                setup = ("[$('#libImpl').value,$('#libDeploy').value,draftRoute.det,draftRoute.rec,"
+                         "[...document.querySelectorAll('#ocrRows select')].map(s=>s.value)]")
+                before = page.evaluate(setup)
+                row = lambda ident: page.locator("#serviceList .svcRow", has=page.locator(f'[data-endpoint="{ident}"]'))
+
+                def stop_in_box(ident):
+                    stopped.clear()
+                    row(ident).locator(".svcAct").click()
+                    page.wait_for_function("!working")
+                    page.wait_for_function("id => services.find(s=>s.id===id).state==='stopped'", arg=ident)
+                    return [i for i, action in stopped if action == "stop"]
+
+                for ident in ("CPU/det", "CPU/rec", "ocr_std:CPU"):
+                    self.assertEqual(row(ident).locator("button:visible").all_inner_texts()[-1], "停止")
+                    self.assertNotIn("在 OCR 配置中操作", row(ident).inner_text())
+                # not needed by the setup: the rows leave with their services
+                self.assertEqual(stop_in_box("CPU/det"), ["CPU/det", "CPU/rec"] if linked else ["CPU/det"])
+                self.assertEqual(row("CPU/det").count(), 0)
+                self.assertEqual(row("CPU/rec").count(), 0 if linked else 1)
+                if linked:
+                    self.assertIn("det · CPU、rec · CPU", asked[-1])
+                # needed by the setup: the rows stay, with nothing to start them
+                self.assertEqual(stop_in_box("UHD770/det"),
+                                 ["UHD770/det", "UHD770/rec"] if linked else ["UHD770/det"])
+                self.assertIn("未启动", row("UHD770/det").inner_text())
+                self.assertIn("在 OCR 配置中操作", row("UHD770/det").inner_text())
+                self.assertTrue(row("UHD770/det").locator(".svcAct").is_hidden())
+                # other devices of the official flow are left alone
+                self.assertEqual(stop_in_box("CPU/std_det"),
+                                 ["CPU/std_det", "CPU/std_rec"] if linked else ["CPU/std_det"])
+                self.assertEqual(stop_in_box("ocr_std:CPU"), ["ocr_std:CPU"])
+                first, second = ("B70/vLLM/ocrvl", "ocr_vl:CPU") if linked else ("ocr_vl:CPU", "B70/vLLM/ocrvl")
+                self.assertEqual(stop_in_box(first), [first, second] if linked else [first])
+                self.assertEqual(page.evaluate(setup), before)
+                browser.close()
+
     def test_linked_ocr_services_start_and_stop_together(self):
         services = [service("CPU/std_det", ["std_det"], "CPU"), service("CPU/std_rec", ["std_rec"], "CPU", "stopped"),
                     service("ocr_std:CPU", ["ocr_std"], "CPU", "stopped")]
