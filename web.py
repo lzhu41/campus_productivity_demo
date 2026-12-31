@@ -847,10 +847,6 @@ class Handler(BaseHTTPRequestHandler):
             swap = dict(steps.values())
             home = srv.catalog.args.weights and srv.catalog.args.weights.resolve().parent/"official"
             files, skipped = library.scan(srv.datasets, data.get("dirs"))
-            # without a PDF among the files there is no page for OCR to read, and none of it is needed
-            need_ocr = ocr and any(library.TYPES[path.suffix.lower()] == "pdf" for path in files.values())
-            if not need_ocr:
-                official, whole, service_role, steps, swap = False, None, None, {}, {}
             if official and not whole and not (home and std_ocr.Pool.python(home).is_file()):
                 raise InputError("这台机器没有安装官方流水线 / Official pipeline not installed")
             pdf = data.get("pdf", "ocr") if impl == "own" else "ocr" if ocr else "text"
@@ -862,13 +858,13 @@ class Handler(BaseHTTPRequestHandler):
                 raise InputError("每块 100–500 字，重叠 0 到每块的一半 / Invalid chunk size")
             if pdf not in library.PDF_MODES:
                 raise InputError("无效 PDF 处理方式 / Unknown PDF mode")
-            keys = tuple(key for key in library.PIPELINES[pipeline]["build"] if need_ocr or key not in ("det", "rec"))
+            keys = library.PIPELINES[pipeline]["build"]
             services, config, metadata, ids, instances, bound, kind, placed = self.library_services(data, keys, swap)
-            if need_ocr and impl == "own" and deploy == "split":
+            if impl == "own" and deploy == "split":
                 steps = {role: (role, ids[role]) for role in ("det", "rec") if role in ids}
             missing = [library.STEP_NAMES[step] for step, (_, ident) in steps.items() if ident not in instances]
             if missing:
-                raise InputError(f"OCR 配置中 {'、'.join(missing)} 未启动 / OCR service not running")
+                raise InputError(f"OCR 未启动：{'、'.join(missing)} / OCR service not running")
             offline = sorted({ident for ident in ids.values() if ident not in instances})
             if offline:
                 raise InputError("请先启动服务 / Start first: "+", ".join(offline))
@@ -914,7 +910,7 @@ class Handler(BaseHTTPRequestHandler):
                     return await target.build(files, skipped, dirs, signature, api, kind,
                                               progress, cancel, healthy, reuse, models, runs,
                                               workers, used, pipeline, measure, pdf, chunking,
-                                              size, overlap, impl, deploy, need_ocr)
+                                              size, overlap, impl, deploy)
                 return asyncio.run(office(srv.mode, config, operation))
 
             def finish():
@@ -929,8 +925,7 @@ class Handler(BaseHTTPRequestHandler):
 
             srv.builder.start(target.name, work, finish, pipeline=pipeline,
                               mode="parallel" if workers else "serial", workers=workers, pdf=pdf, chunking=chunking,
-                              size=size, overlap=overlap, impl=impl, deploy=deploy, ocr=setup,
-                              ocr_used=need_ocr)
+                              size=size, overlap=overlap, impl=impl, deploy=deploy, ocr=setup, dirs=dirs)
             transferred = True
         finally:
             if not transferred:

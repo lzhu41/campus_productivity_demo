@@ -178,30 +178,33 @@ STAGES = (("warmup", "次"), ("parse", "文件"), ("pdftext", "页"), ("render",
 # so that calls shorter than the page's polling interval are still seen.
 LAMPS = ("parse", "pdftext", "render", "figures", "ocr", "chunk", "doc", "image", "index", "save")
 LAMP_HOLD = 1.5
+FILE_KINDS = ("text", "pdf", "image")  # each has a branch of its own in the diagram: "pdf/chunk"
 
 
 @contextmanager
-def lamp(progress, lock, key):
+def lamp(progress, lock, key, branch=None):
     """Mark a stage as at work; a failing service or model call marks it as broken."""
-    entry = progress["activity"][key]
+    keys = [key, *([f"{branch}/{key}"] if branch else [])]
+    entries = [progress["activity"][k] for k in keys]
     with lock:
-        entry[0] += 1
+        for entry in entries:
+            entry[0] += 1
     try:
         yield
     except (Stopped, InputError):  # a cancel or a bad input file is not the stage's fault
         raise
     except Exception as exc:
         with lock:
-            if key not in progress["errors"]:
-                progress["errors"].append(key)
+            progress["errors"].extend(k for k in keys if k not in progress["errors"])
             log = progress.setdefault("error_log", [])
             if len(log) < 20:  # the page shows what went wrong, also after the file went through
                 log.append(dict(stage=key, ts=int(time.time()*1000), message=(str(exc) or type(exc).__name__)[:300]))
         raise
     finally:
         with lock:
-            entry[0] -= 1
-            entry[1] = time.monotonic()
+            for entry in entries:
+                entry[0] -= 1
+                entry[1] = time.monotonic()
 
 
 def merge_short(text, size=CHUNK_SIZE):
@@ -390,9 +393,9 @@ def extract(path, work, ocr_config, check, warn, trace=None, lit=lambda key: nul
     pdf="ocr" takes all words from OCR: every page is rendered and recognised. lit(stage) marks a
     stage at work. A file that is not of one of the types raises Skipped(refused).
 
-    illustrations says that there is a picture index: it takes picture files, the figures of pages
-    and whole scanned pages (a page without a text layer). ocr_pictures says whether picture files
-    and figures are read by OCR too. Without ocr nothing is recognised.
+    illustrations says that there is a picture index: it takes picture files and the figures of
+    pages. With pdf="ocr" those are only the regions the layout analysis boxed. ocr_pictures says
+    whether picture files and figures are read by OCR too. Without ocr nothing is recognised.
     """
     texts, pictures = [], []
     trace = Trace() if trace is None else trace
@@ -408,6 +411,7 @@ def extract(path, work, ocr_config, check, warn, trace=None, lit=lambda key: nul
 
     def recognise(page, image, layout=None):
         start = time.perf_counter()
+        trace.counts["ocr_called"] = 1
         try:
             with lit("ocr"):
                 text = read_text(image, work, ocr_config, trace, *([] if layout is None else [layout])).strip()
@@ -421,6 +425,7 @@ def extract(path, work, ocr_config, check, warn, trace=None, lit=lambda key: nul
             text = "\n".join(line for line in text.splitlines() if sum(c.isalnum() for c in line) >= 2)
         if text:
             texts.append((page, text))
+        return True
 
     @contextmanager
     def step(key):
@@ -478,20 +483,15 @@ def extract(path, work, ocr_config, check, warn, trace=None, lit=lambda key: nul
                 return out.decode("utf-8", "replace").strip()
 
             if pdf == "ocr":
-                # a picture index takes a scanned page whole, and of any other page only its figures
-                scanned = illustrations and not words()
                 image = render()
                 layout = []
-                recognise(page, image, layout)  # its figures are part of the page that was just read
-                if scanned:
-                    pictures.append((page, "scan", image))
-                elif illustrations and layout and layout[0]:  # what the layout model saw, drawn charts included
-                    pictures += [(page, "figure", crop) for crop in crops(image, layout[0])]
-                elif illustrations:
-                    try:
-                        pictures += [(page, "figure", image) for image in embedded()]
-                    except InputError as exc:
-                        warn(f"第 {page} 页插图未提取 / Figures skipped: {exc}")
+                read = recognise(page, image, layout)  # its figures are part of the page that was just read
+                # a picture index takes what the layout model boxed, drawn charts included, and nothing else
+                if illustrations and layout and layout[0] is not None:
+                    with step("figures"):
+                        pictures += [(page, "figure", crop) for crop in crops(image, layout[0])]
+                elif illustrations and read:
+                    warn(f"第 {page} 页没有版面信息，未取图片和图表 / No layout, figures skipped")
                 continue
             text = words()
             if text:
@@ -641,7 +641,7 @@ class Library:
     async def build(self, files, skipped, dirs, signature, api, image_kind, progress, cancel, healthy,
                     reuse=False, models=None, runs=None, workers=None, config=None, pipeline="textpdf",
                     measure=None, pdf="text", chunking=CHUNK_MODE,
-                    size=CHUNK_SIZE, overlap=CHUNK_OVERLAP, impl="own", deploy="split", need_ocr=None):
+                    size=CHUNK_SIZE, overlap=CHUNK_OVERLAP, impl="own", deploy="split"):
         """signature names the models; a change redoes every file. progress is a shared dict.
 
         Without workers the files go through the chain one at a time. With workers =
@@ -649,7 +649,6 @@ class Library:
         many calls, and a file's text and pictures are embedded side by side.
         Without reuse every file runs through the whole chain, which is what a performance
         measurement wants. The stage times of a build are kept in the runs file.
-        need_ocr=False leaves the OCR of impl alone: these files have no page for it to read.
         """
         import numpy as np
         spec = PIPELINES[pipeline]
@@ -661,7 +660,8 @@ class Library:
         prior = published != "never"
         sources = [Library(self.base, self.name, gen) for gen in (previous, pending) if gen] if reuse else []
         out, published = None, False
-        ocr = impl != "none" and need_ocr is not False
+        ocr = impl != "none"
+        called, read = [], []  # OCR was called by this build; files that were read with OCR
         ocr_config = api.config.get("ocr", {}) if ocr else None
         done, failed, today, broken = {}, [], date.today().isoformat(), []
         progress.update(total=len(files), done=0, reused=0, chunks=0, images=0, failed=failed,
@@ -669,7 +669,8 @@ class Library:
                         **dict.fromkeys(PAGE_STATS, 0))
         counts, spans = {}, {}
         lock = threading.Lock()
-        progress.update(activity={key: [0, float("-inf")] for key in LAMPS}, errors=[])
+        progress.update(errors=[], activity={key: [0, float("-inf")] for key in
+                                             (*LAMPS, *(f"{b}/{k}" for b in FILE_KINDS for k in LAMPS))})
         lit = functools.partial(lamp, progress, lock)
         limits = {key: asyncio.Semaphore((workers or {}).get(key, 1)) for key in ("ocr", "doc", "image")}
         inflight = workers["ocr"]+max(workers["doc"], workers["image"]) if workers else 1
@@ -717,7 +718,7 @@ class Library:
                     with lit("image"):
                         await api.native[image_kind].infer([], [base64.b64encode(encode(image, 224)).decode()])
                 if "vl" in branches:
-                    with lit("image"):
+                    with lit("doc"):
                         await api.native[VL_EMBED].infer([dict(image=base64.b64encode(encode(image, 224)).decode())])
             except Exception:
                 pass  # a broken service shows up, with its message, on the first file
@@ -725,6 +726,7 @@ class Library:
 
         async def one(shown, path, ident, key, work):
             warnings, trace = [], Timed()
+            here = functools.partial(lit, branch=TYPES[path.suffix.lower()])
             spent = dict(parse_ms=0.0, pdftext_ms=0.0, render_ms=0.0, figures_ms=0.0, ocr_ms=0.0, doc_ms=0.0,
                          image_ms=0.0)
             begun = time.perf_counter()
@@ -732,13 +734,15 @@ class Library:
                 check()
                 start = time.perf_counter()
                 try:
-                    with lit("parse"):
+                    with here("parse"):
                         texts, pictures = await asyncio.to_thread(extract, path, work, ocr_config, check,
                                                                   warnings.append, trace,
-                                                                  lit, pdf, "image" in branches, ocr,
+                                                                  here, pdf, "image" in branches, ocr,
                                                                   spec["types"], spec["ocr_pictures"],
                                                                   spec["refused"])
                 finally:
+                    if trace.counts.get("ocr_called"):
+                        called.append(True)
                     end = time.perf_counter()
                     tools = ("pdftext", "render", "figures", "ocr")
                     holes = [span for tool in tools for span in trace.spans.get(tool, [])]
@@ -750,7 +754,7 @@ class Library:
                         add(stage, start, trace.counts.get(stage, 0), trace.spans.get(stage, []))
             start = time.perf_counter()
             chunks = []
-            with lit("chunk"):
+            with here("chunk"):
                 if chunking == "merge":  # per page, so that a chunk still names its page
                     pages = {}
                     for page, text in texts:
@@ -777,7 +781,7 @@ class Library:
                     async with limits["doc"]:
                         check()
                         start = time.perf_counter()
-                        with lit("doc"):
+                        with here("doc"):
                             text_rows.extend(await (api.native[VL_EMBED].infer(batch) if "vl" in branches
                                                     else api.embed("doc", batch)))
                         add("doc", start, len(batch))
@@ -790,7 +794,7 @@ class Library:
                     async with limits["image"]:
                         check()
                         start = time.perf_counter()
-                        with lit("image"):
+                        with here("image"):
                             image_rows.extend((await api.native[image_kind].infer([], data))["image"])
                         add("image", start, len(batch))
                         spent["image_ms"] += (time.perf_counter()-start)*1000
@@ -809,7 +813,7 @@ class Library:
                     async with limits["doc"]:  # the same service as the text
                         check()
                         start = time.perf_counter()
-                        with lit("image"):
+                        with here("doc"):
                             vl_rows.extend(await api.native[VL_EMBED].infer(batch))
                         add("vlimage", start, len(batch))
                         spent["image_ms"] += (time.perf_counter()-start)*1000
@@ -824,6 +828,7 @@ class Library:
                 for branch in branches:
                     await steps[branch]()
             entry = dict(file=shown, key=key, signature=signature, chunks=chunks, images=images, warnings=warnings,
+                         ocr_used="ocr_called" in trace.counts,
                          **{name: trace.counts.get(name, 0) for name in PAGE_STATS})
             with lit("save"):
                 packed = io.BytesIO()
@@ -855,6 +860,7 @@ class Library:
                     key = [info.st_size, info.st_mtime_ns, pipeline,
                            *([] if spec["ocr_pictures"] else ["no-pic-ocr"]),
                            *(["ocr"] if pdf == "ocr" else []),
+                           *(["layout-figures"] if "image" in branches else []),
                            *([impl] if impl != "own" else []),
                            *(["whole"] if deploy == "whole" else []),
                            *(["merge"] if chunking == "merge" else []),
@@ -893,6 +899,9 @@ class Library:
                     failed.append(dict(file=shown, reason=str(exc)[:200] or type(exc).__name__))
                 else:
                     done[ident] = shown
+                    # an entry cached before it said so: a PDF was read with OCR if there was one
+                    if entry.get("ocr_used", ocr and TYPES[path.suffix.lower()] == "pdf"):
+                        read.append(ident)
                     for name in PAGE_STATS:
                         progress[name] += entry.get(name, 0)
                     progress["chunks"] += len(entry["chunks"])
@@ -927,7 +936,8 @@ class Library:
 
         def manifest(complete):
             return dict(name=self.name, pipeline=pipeline, impl=impl, deploy=deploy, pdf=pdf, chunking=chunking,
-                        size=size, overlap=overlap, ocr_used=ocr, dirs=dirs, signature=signature,
+                        size=size, overlap=overlap, ocr_used=bool(set(read) & set(done)),
+                        dirs=dirs, signature=signature,
                         files=dict(sorted(done.items(), key=lambda item: item[1])), total=len(files),
                         chunks=progress["chunks"], images=progress["images"], failed=failed[:200],
                         skipped_count=progress["skipped_count"], complete=complete,
@@ -999,6 +1009,7 @@ class Library:
                     progress["warnings"].append(dict(file="", reason="新的断点未保存 / Checkpoint not saved"))
             STORE.end(root)
             progress["published"] = published
+            progress["ocr_used"] = bool(called)
             if not published and state != "done":
                 resumable = status(root)[2]
                 said = ["已取消"] if state == "stopped" else []
@@ -1015,7 +1026,7 @@ class Library:
                               images=progress["images"], seconds=round(time.monotonic()-started, 3),
                               errors=list(progress.get("error_log", [])), kinds=progress["kinds"],
                               pipeline=pipeline, impl=impl, deploy=deploy, pdf=pdf, chunking=chunking, size=size, overlap=overlap, mode="parallel" if workers else "serial",
-                              ocr_used=ocr, note=progress.get("note", ""),
+                              ocr_used=bool(called), note=progress.get("note", ""),
                               workers=workers, config=config,
                               models={k: v for k, v in (models or {}).items() if k != "doc_model"},
                               stages=table(), timeline=timeline(spans, zero))
@@ -1203,6 +1214,7 @@ class Builder:
         # also just after the end: writing the index is the last and a very short step
         state["active"] = [k for k, (calls, last) in activity.items() if calls or now-last < LAMP_HOLD]
         state.pop("started", None)
+        state["ran"] = [k for k, (_, last) in activity.items() if last > float("-inf")]  # for the diagram
         return state
 
     def lists(self, collect):

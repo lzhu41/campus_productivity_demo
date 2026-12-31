@@ -630,7 +630,7 @@ function fillRow(row,s){
  act.disabled=!!blocked;act.title=blocked;
  text(act,actionOf(s)==='start'?'启动':'停止');
  act.hidden=tools.hidden=ocr;row.lastChild.hidden=!ocr;
- if(ocr)text(row.lastChild,window.ocrSkips?.(s)?'OCR · 本次输入无 PDF，不使用':'OCR · 在 OCR 配置中操作');
+ if(ocr)text(row.lastChild,'OCR · 在 OCR 配置中操作');
  tools.children[0].hidden=!outside;
  tools.children[1].hidden=isRunning(s);
  const why=!ocr&&startable(s)?failures.get(s.id)||'':'';
@@ -974,21 +974,40 @@ function stageMeta(k,profile,nodes,reuse,probe){
  }
  return meta;
 }
+// The name a build reports a card's work under: in a branch, with the kind of file in front.
+function buildKey(node){
+ const k=node.dataset.stage,branch=node.closest('[data-branch]')?.dataset.branch;
+ const stage=k==='pipeline'||k==='layout'||k==='vlrec'||k.startsWith('std_')?'ocr':k;
+ return branch?`${branch}/${stage}`:stage;
+}
+// A build highlights the cards of 02 the way a question highlights those of the online chain.
+function buildMark(node){
+ if(current||node.closest('.empty'))return;  // a test task picked in history marks its own
+ const key=buildKey(node),state=buildState.active.includes(key)?'running':buildState.failed?.includes(key)?'failed':
+  buildState.ran?.includes(key)?'done':null;
+ const caption=node.querySelector('em');
+ if(node.dataset.base===undefined){
+  if(!state)return;
+  node.dataset.base=node.className;node.dataset.said=caption.textContent;
+ }
+ const classes=state||node.dataset.base,words=state?`${states[state]} ${state}`:node.dataset.said;
+ if(node.className!==classes)node.className=classes;
+ if(caption.textContent!==words)caption.textContent=words;
+}
 function lampState(node){
- const k=node.dataset.stage,side=node.parentNode.id;
+ const k=node.dataset.stage,side=node.closest('.chain')?.id;
  let used;
- let stage=k;
  if(k==='image')used=[buildState.image];
  else if(k==='doc'&&side==='offline'&&buildState.vl!==undefined)used=[buildState.vl];
- else if(k==='pipeline'){used=[buildState.service];stage='ocr'}
- else if(k.startsWith('std_')){used=[buildState.std[k]];stage='ocr'}
- else if(k==='layout'||k==='vlrec'){used=[buildState.vlSteps[k]];stage='ocr'}
+ else if(k==='pipeline')used=[buildState.service];
+ else if(k.startsWith('std_'))used=[buildState.std[k]];
+ else if(k==='layout'||k==='vlrec')used=[buildState.vlSteps[k]];
  else{
   const stand=side==='online'?vlService(k):undefined;
   used=stand!==undefined?[stand]:(k==='ocr'?ocrRoles:[k]).filter(isModel)
    .map(key=>current?endpointFor(key,current.route[key]):effective(key));
  }
- const build=side==='offline';
+ const build=side==='offline',stage=buildKey(node);
  if(used.some(s=>s?.state==='fault')||build&&buildState.errors.includes(stage)||node.classList.contains('failed'))return 'red';
  if(build&&buildState.active.includes(stage)||current?.status==='running'&&node.classList.contains('running'))return 'green';
  if(fresh&&used.some(s=>s?.state==='loading'))return 'loading';
@@ -1046,6 +1065,7 @@ function lamps(){
  if(!info)return;
  for(const line of document.querySelectorAll('.stageSpec'))fillSpec(line);
  for(const node of document.querySelectorAll('.chain article')){
+  if(node.closest('#offline'))buildMark(node);
   const lamp=node.querySelector('.lamp'),state=lampState(node);
   if(lamp.dataset.lamp===state)continue;
   lamp.dataset.lamp=state;lamp.title=lampNames[state];lamp.setAttribute('aria-label',lampNames[state]);
@@ -1054,10 +1074,10 @@ function lamps(){
 // The PDF tools a build runs, as cards of their own: [stage, name, English, what runs, whether it does].
 function pdfCards(){
  const ocr=buildState.pdf==='ocr',light=buildState.image!==undefined,layout=buildState.impl==='vl'||buildState.impl==='vlov';
- return [['pdftext','文字层抽取','PDF text layer','pdftotext · CPU',!ocr||light,ocr?light?'判断哪些页是扫描页':'全部 OCR 时不执行':'有文字层的页'],
-  ['render','页面渲染','Render page','pdftoppm · CPU',true,`把页面变成图片给 OCR：${ocr?'每一页':'仅无文字层的页'}${light?'；扫描页另给图像向量':''}`],
+ return [['pdftext','文字层抽取','PDF text layer','pdftotext · CPU',!ocr,ocr?'全部 OCR 时不执行':'有文字层的页'],
+  ['render','页面渲染','Render page','pdftoppm · CPU',true,`把页面变成图片给 OCR：${ocr?'每一页':'仅无文字层的页'}`],
   ['figures','插图提取','PDF figures',layout?'按版面区域裁剪 · CPU':'pdfimages · CPU',light,
-   !light?'本次不需要':layout?'裁出版面分析找到的图和图表：给图像向量':'取出 PDF 里嵌的图片：给图像向量']]
+   !light?'本次不需要':layout?'裁出版面分析找到的图和图表：给多模态向量和图像向量':'取出 PDF 里嵌的图片：给图像向量']]
   .map(([stage,cn,en,tool,runs,when])=>{
    const node=el('article','',runs?'waiting':'skipped'),meta=el('div','','stageMeta');
    meta.append(el('span',tool),el('span',when));
@@ -1083,7 +1103,7 @@ function stageCard(stage,cn,en,lines,service,target){
   unfold(at);at.scrollIntoView({block:'center'});(row?row.querySelector('select:enabled'):at)?.focus({preventScroll:true});
  };
  node.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();node.onclick()}};
- node.append(el('strong',cn),el('small',en),meta,el('em',buildState.active.includes('ocr')?'运行 running':'建库时执行'),el('span','✎ 在 01 选择','nodeAction'));
+ node.append(el('strong',cn),el('small',en),meta,el('em','建库时执行'),el('span','✎ 在 01 选择','nodeAction'));
  return node;
 }
 // The whole OCR pipeline behind one service.
@@ -1116,7 +1136,7 @@ function imageCard(){
  node.onclick=()=>openNode('image');
  node.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();node.onclick()}};
  node.append(el('strong','图像向量'),el('small','Image embedding'),meta,
-  el('em',buildState.active.includes('image')?'运行 running':'建库时执行'),el('span','✎ 选择','nodeAction'));
+  el('em','建库时执行'),el('span','✎ 选择','nodeAction'));
  return node;
 }
 // The multimodal pipeline embeds text and pictures with this one model instead of the text model.
@@ -1124,7 +1144,7 @@ function vlCard(){
  const s=buildState.vl,node=stageCard('doc','多模态向量','Text + picture embedding',
   [...s?[s.model,s.precision]:[],'文字和图片进同一个向量空间'],s,'#serviceList');
   if(!s)node.querySelector('.stageMeta').replaceChildren(el('span',noModel('vl_embedding'),'issue'));
- node.querySelector('em').textContent=buildState.active.some(k=>k==='doc'||k==='image')?'运行 running':'建库时执行';
+ node.querySelector('em').textContent='建库时执行';
  node.querySelector('.nodeAction').textContent='✎ 选择';
  node.onclick=()=>openNode('vl_embedding');
  return node;
@@ -1137,6 +1157,53 @@ function arrow(){
  path.setAttribute('stroke','currentColor');path.setAttribute('stroke-width','1.7');svg.append(path);
  return svg;
 }
+// A build with PDFs forks by kind of file at its head only: the branches meet again at the
+// models, of which there is one node each.
+function branches(make){
+ const multimodal=buildState.vl!==undefined,all=make(),tail=all.slice(-2);
+ // one set of cards per place, as a node can only be in one
+ const pick=(...stages)=>{const set=make();return stages.map(k=>set.find(n=>n.dataset.stage===k))};
+ // a '+' stands between two models that both take what comes in; end is where the lane leads
+ const lane=(cards,end,pair=0)=>{
+  const row=el('div','','lane');
+  cards.forEach((node,i)=>{
+   node.append(el('i','','lamp'));
+   row.append(node);
+   if(i<pair-1)row.append(el('b','+','plus'));
+   else if(i<cards.length-1||end)node.append(arrow());
+  });
+  if(end)row.append(end);
+  return row;
+ };
+ const to=words=>el('span',words,'to');
+ const group=(cls,title,...rows)=>{const box=el('div','',cls);box.append(el('h4',title),...rows);return box};
+ const branch=(kind,title,...rows)=>{
+  const empty=buildState.kinds?.[kind]===false,box=group('branch',title+(empty?' · 本次无此类文件':''),...rows);
+  box.dataset.branch=kind;
+  if(empty){
+   box.classList.add('empty');
+   for(const node of box.querySelectorAll('article')){node.classList.add('skipped');node.querySelector('em').textContent='本次无此类文件'}
+  }
+  return box;
+ };
+ // whatever is left of the linear chain is what reads a PDF page
+ const rest=new Set(['parse','chunk','doc','image','figures','index',...tail.map(n=>n.dataset.stage),...multimodal?['pdftext']:[]]);
+ const reading=make().filter(n=>!rest.has(n.dataset.stage));
+ const kinds=el('div','','branches');
+ const words=multimodal?'多模态向量':'文本向量',both='多模态向量 + 图像向量';
+ const text=branch('text','文本分支',lane(pick('chunk'),to(words)));
+ if(multimodal){
+  const split=el('div','','split');
+  split.append(group('sub','提取的文字',lane(pick('chunk'),to(words))),
+   group('sub','版面裁出的图片和图表',lane(pick('figures'),to(both))));
+  kinds.append(text,branch('image','图片分支',lane([],to('直接进入 '+both))),branch('pdf','PDF 分支',lane(reading,split)));
+ }else kinds.append(text,branch('pdf','PDF 分支',lane([...reading,...pick('chunk')],to(words))));
+ const down=()=>{const svg=arrow();svg.classList.add('down');return svg};
+ const models=multimodal?pick('doc','image'):pick('doc');
+ return [group('stem','前处理分流',lane(pick('parse'))),down(),kinds,down(),
+  group('stem',multimodal?'汇聚：多模态向量接收三支；图像向量接收图片和 PDF 裁出的图片、图表':'汇聚：文本和 PDF 的文字进同一个文本向量',
+   lane([...models,...pick(...tail.map(n=>n.dataset.stage))],null,models.length))];
+}
 function flow(list,nodes={},reuse=false){
  const net=list===online,steps=net?online.slice(0,-1):offlineSteps;
  const probe=current?.kind==='probe'&&ocrRoles.includes(current.options.role)?current.options.role:null;
@@ -1144,6 +1211,8 @@ function flow(list,nodes={},reuse=false){
  const titles=net?['文本 / 语音|Text / ASR','日期规划|Plan','日程工具|Calendar','检索词|Terms','查询向量|Embedding','召回|Recall','重排|Rerank','回答引用|Answer']:
   ['文件解析|Parse','图文识别|OCR','分块|Chunk','文本向量|Doc embedding','向量索引|FAISS','持久化|Persist'];
  let done=0,skip=0;
+ const make=()=>{
+ done=skip=0;
  const cards=steps.map((k,i)=>{
   const n=k==='ocr'?ocrNode(nodes,probe):nodes[k];
   const state=reuse?(k==='index'?'reuse':'skipped'):n?.state||'waiting';
@@ -1195,8 +1264,14 @@ function flow(list,nodes={},reuse=false){
    }
   }
  }
+ return cards;
+ };
  const root=$(net?'#online':'#offline'),focused=document.activeElement.dataset.stage;
- cards.forEach((node,i)=>{
+ const at=document.activeElement.closest('[data-branch]')?.dataset.branch;
+ const branched=!net&&buildState.pdf!==undefined&&buildState.impl!=='none';
+ root.classList.toggle('branched',branched);
+ const cards=branched?branches(make):make();
+ if(!branched)cards.forEach((node,i)=>{
   // Longer chains run in rows that turn back, so that each arrow points at the next card.
   for(const [size,columns] of [['wide',net?8:cards.length>6?5:6],['narrow',net?4:cards.length>6?4:3]]){
    const row=Math.floor(i/columns),across=i%columns;
@@ -1209,7 +1284,8 @@ function flow(list,nodes={},reuse=false){
  });
  root.replaceChildren(...cards);
  lamps();
- if(focused)root.querySelector(`[data-stage="${focused}"]`)?.focus({preventScroll:true});
+ if(focused)(at&&root.querySelector(`[data-branch="${at}"] [data-stage="${focused}"]`)
+  ||root.querySelector(`[data-stage="${focused}"]`))?.focus({preventScroll:true});
  $(net?'#onProgress':'#offProgress').textContent=reuse?'复用索引 / Reused':!net&&probe?`${labels[probe]} · 单模型测试`:(!net&&!current&&buildState.pdf!==undefined?'':`${done} 完成 · ${skip} 跳过 / ${steps.length}`)+
   (net&&nodes.ttft?.ms!=null?` · TTFT ${num(nodes.ttft.ms)} ms`:'');
 }

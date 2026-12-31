@@ -1111,11 +1111,91 @@ class OcrUi(unittest.TestCase):
             page.select_option("#libPdf", "text")
             self.assertIn("读文字层", page.text_content("#libPdfSummary"))
             self.assertNotIn("在 03", page.text_content("#flows"))
-            for stage in ("pdftext", "render", "figures"):
+            self.assertEqual(page.locator("#offline [data-stage=figures]").count(), 0)  # P2 takes none
+            for stage in ("pdftext", "render"):
                 card = page.locator(f"#offline [data-stage={stage}]")
                 self.assertIn("在 01 选择", card.text_content())
                 card.click()
                 self.assertEqual(page.evaluate("document.activeElement.id"), "libPdf")
+            browser.close()
+
+    def test_the_build_diagram_forks_by_kind_of_file(self):
+        services = [service("CPU/rr", ["rerank"], "CPU"),
+                    service("B70/vl", ["vllm_vl_embedding", "vl_embedding"], "B70", pictures=True),
+                    service("B70/rank", ["vl_rerank"], "B70", pictures=True)]
+        with sync_playwright() as pw:
+            browser, page, _ = self.open(pw, session_for(services, ["rerank"]), services, library=True)
+            self.library(page)
+
+            def texts_only(r):
+                if r.request.method == "POST":
+                    return r.fallback()
+                r.fulfill(json=dict(libraries=[], folders=[dict(id="sample", text=1, pdf=0, image=0)],
+                                    datasets="/d", runs=[], presets=[], job=dict(status="idle")))
+
+            page.route("**/library", texts_only)
+            page.set_viewport_size(dict(width=1600, height=1000))
+            page.goto("http://fixture/")
+            page.wait_for_selector("#libFolders input")
+            shape = """() => Object.fromEntries([...document.querySelectorAll('#offline [data-branch]')].map(
+                b=>[b.dataset.branch,[...b.querySelectorAll('article')].map(a=>a.dataset.stage)]))"""
+            ends = """() => [...document.querySelectorAll('#offline>.stem')].map(
+                s=>[...s.querySelectorAll('article')].map(a=>a.dataset.stage))"""
+
+            page.select_option("#libPipeline", "multimodal")
+            page.select_option("#libImpl", "vl")
+            self.assertEqual(page.evaluate(shape), dict(
+                text=["chunk"], image=[], pdf=["render", "layout", "vlrec", "chunk", "figures"]))
+            head, tail = page.evaluate(ends)
+            self.assertEqual((head, tail[:3], len(tail)), (["parse"], ["doc", "image", "index"], 4))
+            # each model has one node, where the branches meet
+            for stage in ("doc", "image"):
+                self.assertEqual(page.locator(f"#offline [data-stage={stage}]").count(), 1, stage)
+            self.assertIn("直接进入", page.text_content("#offline [data-branch=image]"))
+            self.assertEqual(page.locator("#offline [data-stage=pdftext]").count(), 0)
+            # nothing picked: no branch is called empty yet
+            self.assertEqual(page.locator("#offline .empty").count(), 0)
+            page.check("#libFolders input")
+            self.assertEqual(page.eval_on_selector_all("#offline .empty", "a=>a.map(n=>n.dataset.branch)"),
+                             ["image", "pdf"])
+            self.assertIn("本次无此类文件", page.text_content("#offline [data-branch=pdf]"))
+            self.assertNotIn("本次无此类文件", page.text_content("#offline [data-branch=text]"))
+            # a stage at work lights only in the branch of the file
+            # at work, finished and failed cards look as they do in the online chain
+            page.evaluate("buildState.active=['pdf/chunk','doc'];buildState.ran=['parse','pdf/chunk','doc','text/chunk'];"
+                          "buildState.failed=['image'];lamps()")
+            card = lambda selector: page.locator("#offline "+selector).first
+            state = lambda selector: (card(selector).get_attribute("class"), card(selector).locator("em").inner_text())
+            self.assertIn("skipped", state("[data-branch=pdf] [data-stage=chunk]")[0])  # no such file
+            self.assertEqual(state("[data-branch=text] [data-stage=chunk]"), ("done", "完成 done"))
+            self.assertEqual(state("[data-stage=doc]"), ("running", "运行 running"))
+            self.assertEqual(state("[data-stage=image]"), ("failed", "失败 failed"))
+            self.assertEqual(state("[data-stage=parse]"), ("done", "完成 done"))
+            online = page.evaluate("""() => { flow(online,{recall:{state:'running'}});
+                const look=n=>{const s=getComputedStyle(n);return [s.outlineStyle,s.outlineColor,s.backgroundColor,s.color]};
+                return [look(document.querySelector('#online .running')),look(document.querySelector('#offline .running'))] }""")
+            self.assertEqual(online[0], online[1])
+            page.evaluate("buildState.active=[];buildState.ran=[];buildState.failed=[];lamps()")
+            self.assertEqual(state("[data-stage=doc]"), ("waiting", "建库时执行"))
+            page.evaluate("buildState.active=['pdf/chunk'];lamps()")
+            lamp = lambda kind: page.locator(
+                f"#offline [data-branch={kind}] [data-stage=chunk] .lamp").first.get_attribute("data-lamp")
+            self.assertEqual((lamp("pdf"), lamp("text") == "green"), ("green", False))
+            self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+
+            page.select_option("#libPipeline", "textpdf")
+            page.select_option("#libImpl", "own")
+            self.assertEqual(page.evaluate(shape), dict(
+                text=["chunk"], pdf=["pdftext", "render", "pipeline", "chunk"]))
+            self.assertEqual(page.evaluate(ends)[1][0], "doc")
+            self.assertEqual(page.locator("#offline [data-stage=doc]").count(), 1)
+            for width in (1024, 375):
+                page.set_viewport_size(dict(width=width, height=900))
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"), width)
+
+            page.select_option("#libPipeline", "plain")
+            self.assertEqual(page.evaluate(shape), {})
+            self.assertFalse(page.evaluate("document.querySelector('#offline').classList.contains('branched')"))
             browser.close()
 
     def test_the_pipeline_decides_what_ocr_is_offered(self):
@@ -1181,13 +1261,12 @@ class OcrUi(unittest.TestCase):
             page.select_option("#libPipeline", "textpdf")
             self.assertEqual(page.input_value("#libImpl"), "own")  # each pipeline gets back its own
 
-            # nothing picked needs OCR: it is marked unused and does not hold up the build
+            # no PDF among what is picked: the OCR is wanted all the same, and it is not running
             page.wait_for_selector("#libFolders input")
             page.check("#libFolders input")
-            self.assertTrue(page.is_visible("#ocrUnused"))
-            self.assertIn("本次输入无 PDF", page.text_content("#libOcrSummary"))
             page.fill("#libName", "plain")
-            page.wait_for_selector("#libBuild:enabled")
+            self.assertNotIn("无 PDF", page.text_content("body"))
+            self.assertTrue(page.is_disabled("#libBuild"))
             page.select_option("#libPipeline", "plain")
             page.wait_for_selector("#libBuild:enabled")
             page.click("#libBuild")

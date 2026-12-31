@@ -534,7 +534,31 @@ class PdfModes(unittest.TestCase):
                                               pdf="ocr", ocr_pictures=False)
         self.assertEqual([page for page, _ in texts], [1, 2])
         self.assertEqual([(page, origin, image.shape[:2]) for page, origin, image in pictures],
-                         [(1, "figure", (150, 200)), (2, "scan", (300, 300))])
+                         [(1, "figure", (150, 200)), (2, "figure", (150, 200))])  # page 2 is the scan
+
+    @unittest.skipUnless(VISION, "needs numpy and OpenCV")
+    def test_only_what_the_layout_boxed_becomes_a_picture(self):
+        import cv2
+        import numpy as np
+
+        def poppler(work, *cmd):
+            if cmd[0] == "pdfinfo":
+                return b"Pages: 1"
+            self.assertEqual(cmd[0], "pdftoppm")  # no embedded bitmaps, no look for a text layer
+            cv2.imwrite(str(work/"scan.png"), np.full((300, 300, 3), 255, np.uint8))
+
+        for boxes, warned in (([], 0), (None, 1)):
+            def read_text(image, work, config, trace=None, layout=None):
+                if boxes is not None:
+                    layout.append(boxes)
+                return "recognised words"
+            warnings = []
+            with self.subTest(boxes=boxes), tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.object(library, "poppler", poppler), \
+                    mock.patch.object(library, "read_text", read_text):
+                _, pictures = library.extract(Path(tmp)/"a.pdf", Path(tmp), {}, lambda: None, warnings.append,
+                                              pdf="ocr", ocr_pictures=False)
+                self.assertEqual((pictures, len(warnings)), ([], warned))
 
 
 class NoOcr(unittest.TestCase):
@@ -594,10 +618,11 @@ class NoOcr(unittest.TestCase):
 class PipelineBuild(Folders):
     """What each pipeline reads of a folder with text files, a PDF and a picture."""
 
-    def build(self, pipeline, dirs=("datasets",), need_ocr=None, name="demo", pdf=True):
+    def build(self, pipeline, dirs=("datasets",), name="demo", pdf=True, mode="text", words=None):
         import numpy as np
-        (self.data/"b"/"photo.png").write_bytes(library.encode(np.full((40, 60, 3), 255, np.uint8), 64))
-        if pdf:
+        if not (self.data/"b"/"photo.png").exists():  # rewritten files would not come from the cache
+            (self.data/"b"/"photo.png").write_bytes(library.encode(np.full((40, 60, 3), 255, np.uint8), 64))
+        if pdf and not (self.data/"b"/"doc.pdf").exists():
             (self.data/"b"/"doc.pdf").write_bytes(b"%PDF")
         files, skipped = library.scan(self.data, list(dirs))
         target = library.Library(self.root/"libraries", name)
@@ -609,10 +634,14 @@ class PipelineBuild(Folders):
         def poppler(work, *cmd):
             if cmd[0] == "pdfinfo":
                 return b"Pages: 1"
+            if cmd[0] == "pdftoppm":
+                (work/"scan.png").write_bytes(library.encode(np.full((40, 60, 3), 255, np.uint8), 64))
             return "图书馆文字层".encode() if cmd[0] == "pdftotext" else b"h\nh\n"
 
-        def read_text(*a):
-            raise AssertionError("OCR was called")
+        def read_text(image, work, config, trace=None, layout=None):
+            if words is None:
+                raise AssertionError("OCR was called")
+            return words
 
         async def healthy():
             pass
@@ -623,8 +652,8 @@ class PipelineBuild(Folders):
         with mock.patch.object(library, "poppler", poppler), mock.patch.object(library, "read_text", read_text):
             status = asyncio.run(target.build(
                 files, skipped, list(dirs), dict(doc="e", image="s"), api, "siglip", progress, threading.Event(),
-                healthy, True, {}, self.root/"runs.jsonl", None, None, pipeline, impl=impl[0] if impl else "none",
-                deploy="split" if impl else None, need_ocr=need_ocr))
+                healthy, True, {}, self.root/"runs.jsonl", None, None, pipeline, None, mode,
+                impl=impl[0] if impl else "none", deploy="split" if impl else None))
         return status, target, progress, len(skipped)
 
     def reasons(self, progress, scanned):
@@ -646,8 +675,17 @@ class PipelineBuild(Folders):
         self.assertEqual(self.reasons(progress, scanned), [("photo.png", "文本 PDF 流水线不处理图片")])
         self.assertNotIn("figures", {row["key"] for row in progress["stages"]})
 
-    def test_multimodal_without_a_pdf_needs_no_ocr_and_embeds_pictures_twice(self):
-        status, target, progress, _ = self.build("multimodal", ["datasets/b"], need_ocr=False, pdf=False)
+    def test_ocr_used_says_whether_it_was_called(self):
+        status, target, progress, _ = self.build("multimodal", mode="ocr", words="recognised words")
+        self.assertEqual((status, progress["ocr_used"], target.manifest()["ocr_used"]), ("done", True, True))
+        # everything from the cache: nothing is called now, but what is published was read with it
+        status, target, progress, _ = self.build("multimodal", mode="ocr")
+        self.assertEqual((progress["reused"], progress["ocr_used"]), (progress["done"], False))
+        self.assertTrue(target.manifest()["ocr_used"])
+        self.assertFalse(library.runs(self.root/"runs.jsonl")[0]["ocr_used"])
+
+    def test_multimodal_without_a_pdf_calls_no_ocr_and_embeds_pictures_twice(self):
+        status, target, progress, _ = self.build("multimodal", ["datasets/b"], pdf=False, mode="ocr")
         self.assertEqual((status, progress["failed"], progress["chunks"], progress["images"]), ("done", [], 1, 1))
         _, _, pictures, siglip = target.load()
         self.assertEqual((siglip.shape[0], target.vl_vectors().shape[0], pictures[0]["origin"]), (1, 1, "file"))
@@ -1300,6 +1338,40 @@ class Searching(unittest.TestCase):
                         with self.assertRaisesRegex(InputError, "服务已更换"):
                             ask()
             self.assertEqual((found[0][0], found[0][1]["gen"], len(found)), (200, gen, 1))
+
+
+class OcrRequired(unittest.TestCase):
+    """Text + PDF and multimodal builds want their OCR online whatever the folder holds."""
+
+    def test_a_stopped_ocr_refuses_the_build(self):
+        import types
+        import web
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            for folder, name in (("texts", "a.md"), ("pictures", "a.png"), ("pdfs", "a.pdf")):
+                (root/"datasets"/folder).mkdir(parents=True)
+                (root/"datasets"/folder/name).write_bytes(b"x")
+            handler = web.Handler.__new__(web.Handler)
+            handler.server = types.SimpleNamespace(
+                libraries=root/"libraries", datasets=root/"datasets",
+                desk=types.SimpleNamespace(slot=threading.Lock()),
+                catalog=types.SimpleNamespace(args=types.SimpleNamespace(weights=None)))
+
+            def services(data, keys, swap):
+                ids = {key: key for key in keys if not swap or key not in ("det", "rec")}
+                ids.update(swap)
+                online = {ident: 1 for ident in ids.values() if ident not in ("det", "rec", *swap.values())}
+                return None, {}, {key: ("m", "INT8", "x") for key in ids}, ids, online, {}, None, []
+            handler.library_services = services
+            for pipeline, impl, std in (("textpdf", "own", "CPU"), ("multimodal", "vl", "UHD770")):
+                for folder in ("texts", "pictures", "pdfs"):
+                    if pipeline == "textpdf" and folder == "pictures":
+                        continue  # nothing that pipeline reads
+                    with self.subTest(pipeline=pipeline, folder=folder), \
+                            self.assertRaisesRegex(InputError, "OCR 未启动"):
+                        handler.library_build(dict(name="demo", pipeline=pipeline, impl=impl, std=std,
+                                                   deploy="split", dirs=["datasets/"+folder], route={}, image=""))
+            self.assertFalse(handler.server.desk.slot.locked())
 
 
 class Routes(unittest.TestCase):

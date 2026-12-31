@@ -187,7 +187,7 @@ FIGURES = ("image", "chart")  # layout labels of the regions that are pictures r
 
 def figure_boxes(result):
     """[[left, top, right, bottom]] of the pictures and charts the layout model found on a page,
-    or None when the result does not say (the caller then falls back to embedded bitmaps)."""
+    or None when the result does not say."""
     try:
         blocks = result.json["res"]["parsing_res_list"]
         return [[int(v) for v in block["block_bbox"]] for block in blocks if block["block_label"] in FIGURES]
