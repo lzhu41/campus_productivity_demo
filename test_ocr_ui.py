@@ -285,6 +285,33 @@ class OcrUi(unittest.TestCase):
             self.assertEqual({sent[k] for k in llm_roles}, {"B70"})
             browser.close()
 
+    def test_f_vllm_is_the_large_model_picked_before_b_line(self):
+        def llm_service(ident, choice, state):
+            return service(ident, llm_roles, "B70", state, model=ident, choice=choice)
+
+        with sync_playwright() as pw:
+            for vllm, bline, expected in (("stopped", "stopped", "B70/vLLM"), ("online", "online", "B70/vLLM"),
+                                          ("stopped", "fault", "B70/vLLM"), ("stopped", "online", "B70/B-Line")):
+                services = [llm_service("B70/B-Line", "B70/B-Line", bline), llm_service("B70/vLLM", "B70", vllm)]
+                browser, page = self.page_for(pw, session_for(services, llm_roles), services,
+                                              dict(list=["B70/B-Line", "B70/vLLM"], active=None, combos=[]))
+                page.goto("http://fixture/")
+                page.wait_for_function("chainService('answer')")
+                self.assertEqual(page.evaluate("chainService('answer').id"), expected, (vllm, bline))
+                browser.close()
+            # a pick an earlier page stored is dropped once; one made afterwards stays
+            services = [llm_service("B70/B-Line", "B70/B-Line", "stopped"), llm_service("B70/vLLM", "B70", "stopped")]
+            browser, page = self.page_for(pw, session_for(services, llm_roles), services,
+                                          dict(list=["B70/B-Line", "B70/vLLM"], active=None, combos=[]))
+            page.add_init_script("if(!sessionStorage.seeded){sessionStorage.seeded=1;localStorage.chainRoute="
+                                 "JSON.stringify({plan:'B70/B-Line',terms:'B70/B-Line',answer:'B70/B-Line'})}")
+            page.goto("http://fixture/")
+            page.wait_for_function("chainService('answer')?.id === 'B70/vLLM'")
+            page.evaluate("setChain('answer', services.find(s=>s.id==='B70/B-Line'))")
+            page.reload()
+            page.wait_for_function("chainService('answer')?.id === 'B70/B-Line'")
+            browser.close()
+
     def test_g_a_multimodal_search_without_a_reranker_is_not_sent(self):
         services = [service("vl_embedding:UHD770", ["vl_embedding"], "UHD770", model="Qwen3-VL-E", pictures=True,
                             choice="e"),

@@ -285,6 +285,8 @@ mkdir models && tar -xjf vits-melo-tts-zh_en.tar.bz2 -C models   # k2-fsa/sherpa
 
 ## B-Line 版 Qwen4-35B（第二个大模型，仅 Arc Pro B70）
 
+默认大模型是 vLLM 的 Qwen3.6-35B-A3B-AWQ。B-Line 占用资源多，只是可选项：页面不会默认选它（除非它在运行而 vLLM 没有，或没有别的大模型），部署时也不自动启动。
+
 `<root>/models/qwen4-35b-a3b-bline/`（权重，可从 `~/models` 硬链接）加本机 Docker 镜像 `bline:ad1405d-neo26.44` 即出现在 01。
 密钥由启停代理生成在 `<root>/private/bline-api-key`。
 

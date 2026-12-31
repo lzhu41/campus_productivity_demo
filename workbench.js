@@ -156,6 +156,11 @@ function routes(saved){
   '规则规划与回答 / Rules · 工具 CPU';
  // A model step holds a pick only; OCR and fixed steps start from the default.
  const stored=storedRoute(),base=firstRoute();
+ // Earlier pages picked B-Line by themselves because it sorted first; such picks are dropped once.
+ if(!localStorage.llmDefault){
+  for(const k of llm)if(stored[k]===BLINE)delete stored[k];
+  localStorage.llmDefault='vllm';
+ }
  draftRoute={};
  for(const k of Object.keys(info.options)){
   const v=[saved?.[k],stored[k]].find(v=>info.options[k][v])??(ocrRoles.includes(k)||!isModel(k)?base[k]:undefined);
@@ -693,6 +698,7 @@ const chainSteps=[['asr','语音识别'],['answer','大模型'],['query_embeddin
 const stepNames=Object.fromEntries(chainSteps);
 const known=()=>fresh&&services.length>0;
 const noModel=role=>known()?`01 设备框中没有${stepNames[role]}模型，请在 01 部署`:'…';
+const BLINE='B70/B-Line';
 const deviceRank=d=>d==='B70'?0:d==='UHD770'||d?.startsWith('UHD770/')?1:d==='NPU'?2:d==='CPU'?3:9;
 const extraRoles=['image','vl_embedding','vl_rerank'];
 let chainExtra={};
@@ -725,12 +731,16 @@ function setChain(role,s){
 // A pick that is still there stays, running or not.
 function alignPicks(){
  const rank={online:3,loading:2,fault:1,stopped:0};
+ // B-Line takes the most memory: it is picked for the user only when it runs and vLLM does not,
+ // or when there is no other large model.
+ const idle=s=>s.id===BLINE&&!['online','loading'].includes(s.state);
  // doc first: the query is embedded by the model that embedded the library
  for(const role of ['doc',...Object.keys(stepNames).filter(k=>k!=='doc')]){
   if(!extraRoles.includes(role)&&!isModel(role)||chainService(role))continue;
   const doc=role==='query_embedding'&&chainService('doc');
   const other=s=>doc&&s.model===doc.model&&s.precision===doc.precision?0:1;
-  const best=chainPool(role).filter(inBoard).sort((a,b)=>other(a)-other(b)||rank[b.state]-rank[a.state]||
+  const best=chainPool(role).filter(inBoard).sort((a,b)=>idle(a)-idle(b)||other(a)-other(b)||
+   rank[b.state]-rank[a.state]||(a.id===BLINE)-(b.id===BLINE)||
    deviceRank(a.device)-deviceRank(b.device)||(a.card??99)-(b.card??99)||(a.id<b.id?-1:a.id>b.id?1:0))[0];
   setChain(role,best);
  }
@@ -1292,7 +1302,7 @@ function hardwareBlocks(shown){
  // A running vLLM takes TP×DP cards from the first one.
  const llm=shown.find(s=>isRunning(s)&&s.device==='B70'&&s.roles.includes('plan'));
  // B-Line takes every card it can use
- const spread=llm?.id==='B70/B-Line'?2:(llm?.settings?.tensor_parallel_size||1)*(llm?.settings?.data_parallel_size||1);
+ const spread=llm?.id===BLINE?2:(llm?.settings?.tensor_parallel_size||1)*(llm?.settings?.data_parallel_size||1);
  const local=!site.llm_local&&!site.llm_remote,none={devices:[],models:[]};
  let index=0;
  for(const g of cards)for(let n=0;n<g.count;n++,index++)blocks.push({tag:'dGPU',
