@@ -4,7 +4,9 @@ The sampler's file holds only about a day, so what a task saw is copied out when
 Every series shares one time grid, so a page can zoom and point at them together.
 """
 import json
+import os
 import re
+import tempfile
 from pathlib import Path
 
 import metrics_export
@@ -12,6 +14,7 @@ import metrics_export
 PAD_MS = 3000  # a little before and after, to see the machine settle
 POINTS = 1500
 KEEP = 300
+VERSION = 2  # of a kept copy: 2 tells the cards of one model apart
 
 
 def grid(records, start, end):
@@ -26,6 +29,11 @@ def grid(records, start, end):
             cell[0] += value
             cell[1] += 1
 
+    records = list(records)
+    # the model of a card only labels it; two of the same are two cards, told apart by their bus
+    cards = {r["pci"] for r in records if re.fullmatch(r"GPU\d+", r.get("source", "")) and r.get("pci")
+             and not r["pci"].startswith("0000:00:")}
+    bus = lambda pci: f" · {pci[5:7]}" if len(cards) > 1 and pci in cards else ""
     for r in records:
         ts, source = r["ts"], r.get("source", "")
         if source == "cpu":
@@ -43,7 +51,7 @@ def grid(records, start, end):
             add("内存带宽", "GB/s", "写", ts, r.get("write"))
         elif re.fullmatch(r"GPU\d+", source):
             integrated = str(r.get("pci", "")).startswith("0000:00:")
-            label = "核显" if integrated else f"独显 {r.get('name') or source}".strip()
+            label = "核显" if integrated else f"独显 {r.get('name') or source}".strip()+bus(str(r.get("pci", "")))
             add(f"{label} 利用率", "%", label, ts, r.get("percent"))
             add(f"{label} {'已分配内存（含在系统内存中）' if integrated else '显存'}", "GB", label, ts, r.get("gb"))
         elif source == "npu":
@@ -52,9 +60,9 @@ def grid(records, start, end):
             for name, s in r.get("groups", {}).items():
                 add("CPU 按服务（按逻辑线程计）", "%", name, ts, s.get("cpu"))
                 add("内存按服务", "GB", name, ts, s.get("host_gb"))
-                add("显存按服务", "GB", name, ts, s.get("vram_gb"))
+                add("显存按服务"+("（各卡合计）" if len(cards) > 1 else ""), "GB", name, ts, s.get("vram_gb"))
                 for pci, busy in (s.get("gpu") or {}).items():
-                    add(f"{'核显' if pci.startswith('0000:00:') else '独显'}利用率按服务", "%", name, ts, busy)
+                    add(f"{'核显' if pci.startswith('0000:00:') else '独显'}{bus(pci)}利用率按服务", "%", name, ts, busy)
     # the machine first, then who used it: processor, memory, bandwidth, accelerators
     order = ("CPU P", "CPU E", "CPU LPE", "CPU 按", "内存占用", "内存按", "内存带宽", "独显", "显存按", "核显", "NPU")
     rank = lambda item: next((i for i, head in enumerate(order) if item[0][0].startswith(head)), len(order))
@@ -122,19 +130,30 @@ def of_run(samples, record):
 
 
 def stored(folder, name, make, pinned=()):
-    """The kept copy, or one made now if the sampler's file still covers the task."""
+    """The kept copy, or one made now if the sampler's file still covers the task. A copy of an
+    earlier version is made anew, and stays when it no longer can be."""
     path = Path(folder)/(name+".json")
+    kept = None
     try:
-        return json.loads(path.read_text("utf-8"))
+        kept = json.loads(path.read_text("utf-8"))
+        if kept.get("version") == VERSION:
+            return kept
     except (OSError, ValueError):
         pass
     data = make()
-    if data and data["charts"]:
-        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        part = path.with_suffix(".part")
-        part.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), "utf-8")
-        part.replace(path)
-        unpinned = [p for p in path.parent.glob("*.json") if p.stem not in pinned]
-        for old in sorted(unpinned, key=lambda p: p.stat().st_mtime)[:-KEEP]:
-            old.unlink(missing_ok=True)
+    if not data or not data["charts"]:
+        return kept or data
+    data = dict(data, version=VERSION)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # a file of its own: two visitors may open the same record at once
+    handle, part = tempfile.mkstemp(dir=path.parent, suffix=".part")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as out:
+            json.dump(data, out, ensure_ascii=False, separators=(",", ":"))
+        os.replace(part, path)
+    finally:
+        Path(part).unlink(missing_ok=True)
+    unpinned = [p for p in path.parent.glob("*.json") if p.stem not in pinned]
+    for old in sorted(unpinned, key=lambda p: p.stat().st_mtime)[:-KEEP]:
+        old.unlink(missing_ok=True)
     return data
