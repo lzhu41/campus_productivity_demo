@@ -418,10 +418,13 @@ class OcrUi(unittest.TestCase):
             self.assertEqual(page.inner_text("#libError"), message)
             page.select_option("#libPipeline", "multimodal")
             self.assertTrue(page.is_disabled("#libBuild"))
-            page.evaluate("document.querySelector('#libError').textContent=''; document.querySelector('#libBuild').onclick()")
-            self.assertEqual(page.inner_text("#libError"), message)
             self.assertIn("01 未部署", page.inner_text("#libSearchModels"))
             self.assertEqual(posts, [])
+            # a build only embeds: the reranker that is not there does not hold it up
+            page.evaluate("document.querySelector('#libError').textContent=''; document.querySelector('#libBuild').onclick()")
+            page.wait_for_timeout(500)
+            self.assertEqual([(p["action"], p["vl"]) for p in posts],
+                             [("build", {"vllm_vl_embedding": "vl_embedding:UHD770"})])
             browser.close()
 
     def test_h_a_multimodal_library_asks_with_the_runtime_models(self):

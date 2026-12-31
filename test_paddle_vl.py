@@ -43,7 +43,7 @@ class RecogniserTests(unittest.TestCase):
         with mock.patch.object(httpx, "post", post):
             threading.Thread(target=ir_worker.run_jobs, args=(jobs, read, "ocrvl_ov"), daemon=True).start()
             for future in futures:
-                jobs.put(((b"png",), future))
+                jobs.put((("png",), future))
             for future in futures[:3]:
                 self.assertIsInstance(future.exception(timeout=10), RuntimeError)
             self.assertEqual(json.loads(futures[3].result(timeout=10)[0]), "字")
