@@ -173,6 +173,42 @@ class OcrUi(unittest.TestCase):
         page.route("**/library/job", lambda r: r.fulfill(json=dict(job=dict(status="idle"))))
         return posts
 
+    def test_b_a_configuration_shows_the_time_of_what_it_actually_ran_on(self):
+        services = [service(f"{device}/{role}", [role], device)
+                    for role in ("det", "rec", "doc") for device in ("CPU", "UHD770")]
+        with sync_playwright() as pw:
+            browser, page, _ = self.open(pw, session_for(services, ["det", "rec", "doc"]), services, library=True)
+            data = dict(libraries=[], folders=[dict(id="sample", text=1, pdf=1)], datasets="/d",
+                        runs=[], presets=[], job=dict(status="idle"))
+            saved = []
+
+            def answer(r):
+                if r.request.method == "POST":
+                    saved.append(r.request.post_data_json["config"])
+                    data["presets"] = [dict(saved[0], name="now")]
+                r.fulfill(json=data)
+
+            page.route("**/library", answer)
+            page.route("**/library/job", lambda r: r.fulfill(json=dict(job=dict(status="idle"))))
+            page.on("dialog", lambda dialog: dialog.accept("now"))
+            page.add_init_script("localStorage.ocrImpl='own';localStorage.ocrDeploy='split'")
+            page.goto("http://fixture/")
+            page.wait_for_function("chainService('doc')")
+            page.wait_for_selector("#libFolders input", state="attached")
+            page.eval_on_selector("#libSavePreset", "e => e.click()")
+            page.wait_for_selector("#libChips small", state="attached")
+            now = saved[0]
+            self.assertEqual({ident.split("/")[1] for ident, _, _ in now["services"]}, {"det", "rec", "doc"})
+            run = lambda ts, seconds, config, chunks=3: dict(
+                ts=ts, status="done", reused=0, chunks=chunks, images=0, seconds=seconds, files=1, dirs=["sample"],
+                config=config, name="r", models={}, stages=[])
+            moved = [[ident, device, 1] for ident, device, _ in now["services"]]
+            old = {k: v for k, v in now.items() if k != "services"}
+            # newest first: one that indexed nothing, one on another card, one that does not say, the one to show
+            data["runs"] = [run(4, 1, now, 0), run(3, 2, dict(now, services=moved)), run(2, 3, old), run(1, 4, now)]
+            page.reload()
+            page.wait_for_function("document.querySelector('#libChips small')?.textContent.startsWith('4.0 s')")
+            browser.close()
     def test_a_02_offers_only_the_models_of_the_device_boxes(self):
         services = [service("CPU/rr", ["rerank"], "CPU"), service("UHD770/rr", ["rerank"], "UHD770", "stopped")]
         with sync_playwright() as pw:

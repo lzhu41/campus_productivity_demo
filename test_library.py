@@ -63,10 +63,18 @@ class Folders(unittest.TestCase):
 
     def test_listing_and_selection(self):
         rows = {r["id"]: r for r in library.folders(self.data)}
-        self.assertEqual(rows["datasets"]["text"], 4)
+        self.assertEqual((rows["datasets"]["text"], rows["datasets"]["unusable"]), (3, 1))
         self.assertEqual(rows["datasets/a"]["text"], 2)
         self.assertEqual(rows["datasets/b"]["other"], 1)
         self.assertNotIn("datasets/.hidden", rows)
+        # an empty or oversized file is not offered as one a build takes
+        (self.data/"b"/"blank.pdf").write_bytes(b"")
+        with (self.data/"b"/"huge.pdf").open("wb") as out:
+            out.truncate(library.MAX_BYTES+1)
+        row = {r["id"]: r for r in library.folders(self.data)}["datasets/b"]
+        self.assertEqual((row["pdf"], row["unusable"]), (0, 3))
+        (self.data/"b"/"blank.pdf").unlink()
+        (self.data/"b"/"huge.pdf").unlink()
         files, skipped = library.scan(self.data, ["datasets/a", "datasets/b", "datasets/a/deep"])
         self.assertEqual(len(files), 3)
         self.assertEqual({r["file"] for r in skipped}, {"datasets/b/slides.pptx", "datasets/b/empty.txt"})
@@ -226,6 +234,13 @@ class Build(Folders):
                                             "vllm_vl_rerank": "vl_rerank:CPU"})
         with self.assertRaises(InputError):
             web.multimodal_idents(catalog, {"vllm_vl_embedding": "B70/vLLM/vl_embedding"})
+        # a build only embeds: it asks for no reranker, picked or not
+        only = ("vllm_vl_embedding",)
+        self.assertEqual(web.multimodal_idents(catalog, {only[0]: "vl_embedding:CPU"}, only),
+                         {only[0]: "vl_embedding:CPU"})
+        self.assertEqual(web.multimodal_idents(catalog, picked, only), picked)
+        self.assertEqual(web.multimodal_idents(types.SimpleNamespace(extra={"B70/vLLM/vl_embedding": 1}), None, only),
+                         {only[0]: "B70/vLLM/vl_embedding"})
 
         services = readiness.Services.__new__(readiness.Services)
         services.items = dict.fromkeys(fixed.values())
@@ -677,6 +692,27 @@ class Presets(unittest.TestCase):
             with self.assertRaises(InputError):
                 library.save_preset(path, "c", None, "b")
             self.assertEqual([r["name"] for r in library.save_preset(path, "c", None)], ["b"])
+
+    def test_an_old_configuration_is_not_overwritten_under_its_name(self):
+        config = dict(route=dict(doc="CPU"), image="", workers=None, pipeline="textpdf")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"presets.json"
+            for old in (dict(name="old", pipeline="light", route={}), dict(name="older", route={})):
+                path.write_text(json.dumps([old]), "utf-8")
+                before = path.read_bytes()
+                with self.assertRaises(InputError):
+                    library.save_preset(path, f"  {old['name']} ", config)
+                self.assertEqual(path.read_bytes(), before)
+
+    def test_the_services_used_are_kept_with_a_configuration(self):
+        config = dict(route=dict(doc="B70"), image="", workers=None, pipeline="textpdf",
+                      services=[["B70/doc", "B70", 1], ["CPU/det", "CPU", None]])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"presets.json"
+            self.assertEqual(library.save_preset(path, "a", config)[0]["services"], config["services"])
+            for bad in ([["B70/doc", "B70"]], [["B70/doc", "B70", True]], "B70"):
+                with self.assertRaises(InputError):
+                    library.save_preset(path, "a", dict(config, services=bad))
 
     def test_each_pipeline_takes_its_own_ocr(self):
         def config(pipeline, impl):

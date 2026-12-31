@@ -95,19 +95,20 @@ def takes_pictures(catalog, key, ident):
     return bool(extra) and (extra["key"] == key or extra["key"] == key.removeprefix("vllm_") and extra.get("pictures"))
 
 
-def multimodal_idents(catalog, chosen=None):
-    """{role: service} of the two models a multimodal library needs. chosen is what 01 picked;
-    without it the B70's vLLM services, else Runtime services that take pictures."""
+def multimodal_idents(catalog, chosen=None, needed=vllm_pooling.VL):
+    """{role: service} of the multimodal models in needed: both to search a library or ask about it,
+    only the embedder to build one. chosen is what 02 picked; without it the B70's vLLM services,
+    else Runtime services that take pictures."""
     if chosen is not None:
-        if (not isinstance(chosen, dict) or set(chosen) != set(vllm_pooling.VL)
+        if (not isinstance(chosen, dict) or not set(needed) <= set(chosen) <= set(vllm_pooling.VL)
                 or not all(takes_pictures(catalog, key, ident) for key, ident in chosen.items())):
             raise InputError("请在 02 选择能处理图片的多模态模型（01 需先部署）/ Pick the multimodal models in 02")
         return dict(chosen)
-    card = {key: "B70/vLLM/"+key.removeprefix("vllm_") for key in vllm_pooling.VL}
+    card = {key: "B70/vLLM/"+key.removeprefix("vllm_") for key in needed}
     if all(ident in catalog.extra for ident in card.values()):
         return card
     for device in ("UHD770", "B70", "CPU", "NPU"):
-        own = {key: key.removeprefix("vllm_")+":"+device for key in vllm_pooling.VL}
+        own = {key: key.removeprefix("vllm_")+":"+device for key in needed}
         if all(takes_pictures(catalog, key, ident) for key, ident in own.items()):
             return own
     raise InputError("这台机器没有多模态向量/重排模型 / Qwen3-VL models not prepared")
@@ -747,7 +748,7 @@ class Handler(BaseHTTPRequestHandler):
         fixed = tuple(key for key in keys if key in vllm_pooling.VL)
         ids = {key: image if key == "image" else services.resolve(key, route[key])
                for key in keys if key not in fixed}
-        chosen = multimodal_idents(catalog, data.get("vl")) if fixed else {}
+        chosen = multimodal_idents(catalog, data.get("vl"), fixed) if fixed else {}
         for key in fixed:
             ids[key] = chosen[key]
             metadata[key] = catalog.extra[ids[key]]["profile"]
@@ -764,7 +765,11 @@ class Handler(BaseHTTPRequestHandler):
         kind = extra["key"] if extra else None
         bound = dict(route, **{kind: image}) if extra else dict(route)
         bound.update({name: ids[name] for name in (*(swap or ()), *fixed)})
-        return services, config, metadata, ids, online, bound, kind
+        placed = []
+        for ident in sorted(set(ids.values())):
+            row = services.public(ident, observed[ident])
+            placed.append([ident, row["device"], row.get("card")])
+        return services, config, metadata, ids, online, bound, kind, placed
 
     def library_action(self, data):
         srv = self.server
@@ -851,7 +856,7 @@ class Handler(BaseHTTPRequestHandler):
             if pdf not in library.PDF_MODES:
                 raise InputError("无效 PDF 处理方式 / Unknown PDF mode")
             keys = tuple(key for key in library.PIPELINES[pipeline]["build"] if need_ocr or key not in ("det", "rec"))
-            services, config, metadata, ids, instances, bound, kind = self.library_services(data, keys, swap)
+            services, config, metadata, ids, instances, bound, kind, placed = self.library_services(data, keys, swap)
             if need_ocr and impl == "own" and deploy == "split":
                 steps = {role: (role, ids[role]) for role in ("det", "rec") if role in ids}
             missing = [library.STEP_NAMES[step] for step, (_, ident) in steps.items() if ident not in instances]
@@ -868,7 +873,7 @@ class Handler(BaseHTTPRequestHandler):
             # what a saved configuration holds, so the page can match it to measured times
             used = dict(route=data["route"], image=data["image"] if kind else "", workers=workers,
                         pipeline=pipeline, pdf=pdf, chunking=chunking, size=size, overlap=overlap,
-                        impl=impl, deploy=deploy, ocr=setup)
+                        impl=impl, deploy=deploy, ocr=setup, services=placed)
             models = {key: " · ".join([*metadata[key][:2], metadata[key][-1]]) for key in ids}
             # only a library whose text vectors the online chain can search is offered to it
             # the model whose vectors the text index holds; the online chain searches with it
@@ -945,7 +950,7 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, TypeError):
                 raise InputError("图像无法解码 / Unreadable image") from None
         keys = spec["words"] if picture is None else spec["picture"]
-        services, config, metadata, ids, instances, bound, kind = self.library_services(data, keys)
+        services, config, metadata, ids, instances, bound, kind, _ = self.library_services(data, keys)
         notes, usable = [], {}
         for key, ident in ids.items():
             role = "doc" if key == "query_embedding" else key

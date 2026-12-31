@@ -54,7 +54,7 @@ function pickDevice(step,devices,order){
  return [stored,...order,devices[0]].find(d=>devices.includes(d))||'';
 }
 const cut=()=>({size:+$('#libSize').value,overlap:+$('#libOverlap').value});
-const types={text:'文本',pdf:'PDF',image:'图片',other:'不支持'};
+const types={text:'文本',pdf:'PDF',image:'图片',other:'不支持',unusable:'空或超过 50 MB'};
 const stageNames={warmup:'预热（不计入吞吐）/ Warm-up',parse:'文件解析 / Parse',pdftext:'文字层抽取 / pdftotext',render:'页面渲染 / Render',doc_ori:'↳ 文档方向分类 / Doc orientation',unwarp:'↳ 扭曲矫正 / Unwarping',line_ori:'↳ 行方向分类 / Line orientation',figures:'插图提取 / pdfimages',ocr:'图文识别合计 / OCR total',det:'↳ 文字检测 / Detection',rec:'↳ 文字识别 / Recognition',
  chunk:'分块 / Chunk',doc:'文本向量 / Doc embedding',vlimage:'图片的多模态向量 / VL picture embedding',image:'图像向量 / Image embedding',save:'写索引与元数据 / Index & manifest'};
 const stageModel={det:'det',rec:'rec',doc:'doc',vlimage:'vllm_vl_embedding',image:'image'};
@@ -565,9 +565,9 @@ function compareView(){
  const add=(name,read,better,show=num)=>{
   const values=list.map(read);
   if(values.every(v=>v==null||v===''))return;
-  const numbers=values.filter(v=>typeof v==='number');
+  const numbers=values.filter((v,i)=>typeof v==='number'&&produced(list[i]));
   const best=better&&numbers.length>1&&new Set(numbers).size>1?Math[better](...numbers):null;
-  const line=el('tr','');line.append(el('td',name),...values.map(v=>el('td',v==null||v===''?'—':typeof v==='number'?show(v):v,v===best?'best':'')));
+  const line=el('tr','');line.append(el('td',name),...values.map((v,i)=>el('td',v==null||v===''?'—':typeof v==='number'?show(v):v,v===best&&produced(list[i])?'best':'')));
   lines.push(line);
  };
  const short=(r,k)=>r.models?.[k]||null;
@@ -604,10 +604,11 @@ function runDetail(r){
   :r.impl==='vl'?[model('版面分析与流程服务','ocr_vl'),r.models.vllm_ocrvl?model('识别模型（vLLM）','vllm_ocrvl'):model('识别模型（OpenVINO）','ocrvl_ov')]
   :[model('文字检测','det'),model('文字识别','rec')];
  const steps=[tool('文件解析',r.pipeline==='plain'?'Python':'Python / pdfinfo'),
-  ...r.pipeline==='plain'||r.ocr_used===false?[]:none?[tool('文字层抽取','pdftotext'),...light?[tool('插图提取','pdfimages'),tool('扫描页渲染（给图像向量）','pdftoppm')]:[]]:official?whole?[]:[tool('页面渲染','pypdfium2 放大 2 倍')]:isVl(r.impl)?[...light&&r.pipeline==='multimodal'?[tool('扫描页判断','pdftotext')]:[],tool('页面渲染','pdftoppm'),...light?[tool('插图与图表裁剪','按版面分析区域')]:[]]:[...r.pdf==='ocr'?[]:[tool('文字层抽取','pdftotext')],tool('页面渲染','pdftoppm'),...light?[tool('插图提取','pdfimages')]:[]],
+  ...r.pipeline==='plain'||r.ocr_used===false?[]:none?[tool('文字层抽取','pdftotext'),...light?[tool('插图提取','pdfimages'),tool('扫描页渲染（给图像向量）','pdftoppm')]:[]]:official?whole?[]:[tool('页面渲染','pypdfium2 放大 2 倍')]:isVl(r.impl)?[...light&&r.pipeline==='multimodal'?[tool('扫描页判断','pdftotext')]:[],tool('页面渲染','pdftoppm'),...light?[tool('插图与图表裁剪','按版面分析区域')]:[]]:[...r.pdf==='ocr'?[]:[tool('文字层抽取','pdftotext')],tool('页面渲染','pdftoppm'),...light||r.pipeline==='text'?[tool('插图提取','pdfimages')]:[]],
   ...ocr,tool('分块',`${chunkName(r)} · 每块 ${sizeOf(r)[0]} 字 · 重叠 ${sizeOf(r)[1]} 字`),
-  multimodal?model('多模态向量（文字与图片）','vllm_vl_embedding'):model('文本向量','doc'),...light?[model('图像向量','image')]:[],tool('索引与元数据','FAISS + JSON')];
+  multimodal?model('多模态向量（文字与图片）','vllm_vl_embedding'):model('文本向量','doc'),...light?[model('图像向量','image')]:[],produced(r)||r.status!=='done'?tool('索引与元数据','FAISS + JSON'):tool('索引与元数据','未写入：没有可索引内容')];
  const box=el('div','','run-detail');
+ if(r.note)box.append(el('p',r.note));
  box.append(el('p',`流水线：${pipelineNames[r.pipeline||'light']} · OCR 部署：${deployName(r.deploy)} · OCR 实现：${implName(r.impl)}${r.ocr_used===false&&r.impl!=='none'?'（本次输入无 PDF，未使用）':''} · PDF：${pdfName(r)} · ${modeName(r)} · 目录：${r.dirs.join('、')}`));
  for(const [i,cells] of [['步骤','模型 / 工具','精度','设备'],...steps].entries()){
   const line=el('div','',i?'run-step':'run-step head');
@@ -625,7 +626,7 @@ function runsView(){
   pick.onchange=()=>{pick.checked?chosen.add(r.ts):chosen.delete(r.ts);compareView()};
   first.append(pick);line.append(first);
   const when=new Date(r.ts),short=when.toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false});
-  for(const cell of [short,r.name,pipelineName(r),modeName(r),statuses[r.status]||r.status,
+  for(const cell of [short,r.name,pipelineName(r),modeName(r),(statuses[r.status]||r.status)+(produced(r)||r.status!=='done'?'':' · 无可索引内容'),
     `${count(r.files)} / ${count(r.failed)}`,count(r.chunks),count(r.images),num(r.seconds),
     rate(r.stages,'ocr'),rate(r.stages,'doc'),rate(r.stages,'image'),`${device(r.models.doc||r.models.vllm_vl_embedding)} / ${device(r.models.image)}`])line.append(el('td',cell));
   line.children[1].title=when.toLocaleString();
@@ -678,21 +679,36 @@ function csv(){
  a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
 }
 // A configuration is what decides how a build runs: models, devices and concurrency.
-const currentConfig=()=>({route:route(),image:hasImage(pipeline())?imagePick()?.id||'':'',workers:workers(),pipeline:pipeline(),pdf:pdfMode(),chunking:chunking(),...cut(),impl:impl(),deploy:deploy(),ocr:ocrSetup()});
-const configKey=c=>{
+// The services a build of the current setup would call, as the server records them: [service, device, card].
+function placements(){
+ const ocr=noOcr()||noPdf()?[]:ownSplit()?['det','rec'].map(effective):ocrSteps().map(o=>o.s);
+ const used=[...ocr,pipeline()==='multimodal'?vlEmbed():effective('doc'),...hasImage(pipeline())?[imagePick()]:[]];
+ return [...new Map(used.filter(Boolean).map(s=>[s.id,[s.id,s.device,s.cards>1?s.card??cardOf(s):null]])).values()]
+  .sort((a,b)=>a[0]<b[0]?-1:1);
+}
+const currentConfig=()=>({route:route(),image:hasImage(pipeline())?imagePick()?.id||'':'',workers:workers(),pipeline:pipeline(),pdf:pdfMode(),chunking:chunking(),...cut(),impl:impl(),deploy:deploy(),ocr:ocrSetup(),services:placements()});
+// What was saved before the services were recorded does not say what it ran on: it has no key
+// to compare by, except without them (placed=false).
+const configKey=(c,placed=true)=>{
+ if(placed&&!c.services)return null;
  const kind=c.pipeline||'light',light=hasImage(kind),ocr=normalOcr(c);
  const [det,rec]=ocr.impl==='none'?[]:[c.route.det,c.route.rec];
- return JSON.stringify([kind,det,rec,c.route.doc,light&&c.image,
-  c.workers&&[c.workers.ocr,c.workers.doc,light&&c.workers.image],c.pdf||'text',c.chunking||'paragraph',...sizeOf(c),ocr.impl,ocr.deploy,Object.keys(ocr.steps).sort().map(step=>[step,ocr.steps[step].device])]);
+ return JSON.stringify([kind,placed?c.services:[det,rec,c.route.doc,light&&c.image,
+   Object.keys(ocr.steps).sort().map(step=>[step,ocr.steps[step].device])],
+  c.workers&&[c.workers.ocr,c.workers.doc,light&&c.workers.image],c.pdf||'text',c.chunking||'paragraph',...sizeOf(c),ocr.impl,ocr.deploy]);
 };
+// Whether two configurations say the same, as far as the saved one says anything.
+const sameConfig=(saved,now)=>configKey(saved,!!saved.services)===configKey(now,!!saved.services);
+// A build that indexed nothing has no time worth comparing.
+const produced=r=>!r.note&&(r.chunks||0)+(r.images||0)>0;
 function chipView(){
  if(!data||!info)return;
- const now=configKey(currentConfig());
+ const now=currentConfig();
  $('#libChips').replaceChildren(...data.presets.map(p=>{
   const chip=el('span','','lib-chip'),use=el('button',p.name),drop=el('button','×');
   const over=el('button','覆盖'),rename=el('button','改名');over.type=rename.type='button';
-  const run=data.runs.find(r=>r.status==='done'&&!r.reused&&r.config&&configKey(r.config)===configKey(p));
-  const wire=route(),same=configKey(p)===now&&Object.entries(p.route).every(([k,v])=>wire[k]===v||noOcr()&&(k==='det'||k==='rec'));
+  const key=configKey(p),run=key&&data.runs.find(r=>r.status==='done'&&!r.reused&&produced(r)&&r.config&&configKey(r.config)===key);
+  const wire=route(),same=sameConfig(p,now)&&(!!p.services||Object.entries(p.route).every(([k,v])=>wire[k]===v||noOcr()&&(k==='det'||k==='rec')));
   use.type=drop.type='button';use.setAttribute('aria-pressed',same);
   use.append(el('small',run?`${num(run.seconds)} s / ${count(run.files)} 文件`:'未实测'));
   use.title=run?`最近实测 ${new Date(run.ts).toLocaleString()} · ${run.dirs.join('、')}`:'用此配置建库后显示耗时';
@@ -720,7 +736,7 @@ function applyPreset(p){
  if(p.workers)for(const s of document.querySelectorAll('[data-stage-workers]'))s.value=p.workers[s.dataset.stageWorkers];
  modelView();chipView();
  // a note beside the chips, not an error in 03
- text($('#libPresetNote'),configKey(p)!==configKey(currentConfig())?'提示：此配置保存时用的模型或 OCR 与当前选择不同；建库按当前选择执行，要完全复现请先改选（模型在 02，OCR 在 01）。':'');
+ text($('#libPresetNote'),!sameConfig(p,currentConfig())?'提示：此配置保存时用的模型或 OCR 与当前选择不同；建库按当前选择执行，要完全复现请先改选（模型在 02，OCR 在 01）。':'');
 }
 async function storePreset(name,config,rename){
  fail();
@@ -818,10 +834,11 @@ $('#libDraft').onclick=()=>{describe();modelView()};
 $('#libReload').onclick=()=>reload().catch(fail);
 $('#libSelect').onchange=()=>{libraryInfo();results({notes:[],ms:{},images:[],text:[]});modelView()};
 $('#libBuild').onclick=async()=>{
- if(pipeline()==='multimodal'&&!vlChoice())return fail(Error(vlMissing));
+ // a build only embeds; the reranker is needed when the library is searched
+ if(pipeline()==='multimodal'&&!vlEmbed())return fail(Error('请在 02 选择多模态向量（01 需先部署）'));
  forgetJump();fail();gate('libBuild','启动中');
  try{
-  job=(await post('library',{action:'build',pipeline:pipeline(),pdf:pdfMode(),chunking:chunking(),...cut(),ocr:ocrSetup(),name:$('#libName').value.trim(),dirs:[...picked],route:route(),image:imagePick()?.id||'',...pipeline()==='multimodal'&&vlChoice()?{vl:vlChoice()}:{},
+  job=(await post('library',{action:'build',pipeline:pipeline(),pdf:pdfMode(),chunking:chunking(),...cut(),ocr:ocrSetup(),name:$('#libName').value.trim(),dirs:[...picked],route:route(),image:imagePick()?.id||'',...pipeline()==='multimodal'?{vl:{vllm_vl_embedding:vlEmbed().id}}:{},
    reuse:$('#libReuse').checked,workers:workers()})).job;
   // A short build may already be over before the first poll.
   if(job.status==='running'){jobView();poll()}else await reload(true);

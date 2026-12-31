@@ -232,6 +232,11 @@ def resolve(datasets, choice):
     return folder
 
 
+def readable(path):
+    """Whether a file of a supported type has a size a build takes."""
+    return 0 < path.stat().st_size <= MAX_BYTES
+
+
 def folders(datasets):
     """What can be picked, with the number of files of each type below it."""
     found = [("sample", SAMPLES)] if SAMPLES.is_dir() else []
@@ -245,9 +250,10 @@ def folders(datasets):
                 names[:] = []
     rows = []
     for ident, folder in found[:200]:
-        counts = dict(text=0, pdf=0, image=0, other=0)
+        counts = dict(text=0, pdf=0, image=0, other=0, unusable=0)
         for path in walk(folder):
-            counts[TYPES.get(path.suffix.lower(), "other")] += 1
+            kind = TYPES.get(path.suffix.lower(), "other")
+            counts[kind if kind == "other" or readable(path) else "unusable"] += 1
         rows.append(dict(id=ident, **counts))
     return rows
 
@@ -266,7 +272,7 @@ def scan(datasets, choices):
             shown = f"{choice}/{path.relative_to(root).as_posix()}"
             if path.suffix.lower() not in TYPES:
                 skipped.append(dict(file=shown, reason="不支持的格式 / Unsupported type"))
-            elif not 0 < path.stat().st_size <= MAX_BYTES:
+            elif not readable(path):
                 skipped.append(dict(file=shown, reason="空文件或超过 50 MB / Empty or over 50 MB"))
             else:
                 files[shown] = path
@@ -1172,7 +1178,8 @@ def save_preset(path, name, config, rename=None):
     if config is not None:
         route = config.get("route") if isinstance(config, dict) else None
         workers = config.get("workers") if isinstance(config, dict) else None
-        if (not isinstance(route, dict) or set(config)-{"pdf", "chunking", "size", "overlap", "impl", "std", "deploy", "ocr"} != {"route", "image", "workers", "pipeline"}
+        if (not isinstance(route, dict) or set(config)-{"pdf", "chunking", "size", "overlap", "impl", "std", "deploy", "ocr", "services"} != {"route", "image", "workers", "pipeline"}
+                or not valid_placements(config.get("services", []))
                 or config.get("pdf", "text") not in PDF_MODES
                 or config.get("impl", "own") not in IMPLS
                 or config.get("std", "CPU") not in ("CPU", "UHD770", "B70")
@@ -1198,6 +1205,8 @@ def save_preset(path, name, config, rename=None):
         row["name"] = rename.strip()  # it keeps its place and settings
     at = next((i for i, row in enumerate(rows) if row["name"] == name), len(rows))
     if rename is None:
+        if config is not None and at < len(rows) and rows[at].get("pipeline") not in PIPELINES:
+            raise InputError("旧配置只能删除，请换一个名称 / An old configuration can only be deleted")
         rows[at:at+1] = [] if config is None else [dict(name=name, **config)]
     if len(rows) > 30:
         raise InputError("最多保存 30 个配置 / Too many presets")
@@ -1211,6 +1220,13 @@ def save_preset(path, name, config, rename=None):
 def valid_workers(workers):
     return (isinstance(workers, dict) and set(workers) == {"ocr", "doc", "image"}
             and all(type(n) is int and n in (1, 2, 4) for n in workers.values()))
+
+
+def valid_placements(rows):
+    """[[service, device, card or None], ...]: what a configuration actually calls, and where."""
+    return (isinstance(rows, list) and len(rows) <= 20
+            and all(isinstance(r, list) and len(r) == 3 and all(isinstance(v, str) and len(v) <= 100 for v in r[:2])
+                    and (r[2] is None or type(r[2]) is int and 0 <= r[2] < 16) for r in rows))
 
 
 def publish(base, session):
