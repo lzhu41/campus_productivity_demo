@@ -1159,17 +1159,18 @@ function arrow(){
 }
 // The build of a library reads from left to right: parsing, the kinds of file, what each goes
 // through, one node per model, the index. It is a grid with the lines drawn over it, and it
-// scrolls sideways rather than wrap. A multimodal build has one crossing that no arrangement
-// of this order avoids; it is drawn as a hop.
+// scrolls sideways rather than wrap. A multimodal build has three rows: text and its model,
+// pictures and theirs, and PDF below, whose text and pictures go up to both. Its one crossing
+// (PDF up to the first row, past the pictures' line) is drawn as a hop.
 function wired(make){
  const multimodal=buildState.vl!==undefined,plain=buildState.impl==='none',set=make();
  // one set of cards per place, as a node can only be in one
  const pick=stage=>make().find(n=>n.dataset.stage===stage),last=set.at(-1).dataset.stage;
  const rest=new Set(['parse','chunk','doc','image','figures','index',last,...multimodal?['pdftext']:[]]);
  const reading=plain?[]:set.filter(n=>!rest.has(n.dataset.stage)).map(n=>n.dataset.stage);
- const grid=el('div','','wired'),edges=[],rows=multimodal?5:plain?1:2;
+ const grid=el('div','','wired'),edges=[],rows=multimodal?4:plain?1:2,top=multimodal?2:rows;
  const put=(node,column,row,branch)=>{
-  node.style.gridColumn=column;node.style.gridRow=row||`1 / span ${rows}`;
+  node.style.gridColumn=column;node.style.gridRow=row||`1 / span ${top}`;
   if(branch){node.dataset.branch=branch;if(buildState.kinds?.[branch]===false)node.classList.add('empty')}
   if(node.tagName==='ARTICLE'){
    node.append(el('i','','lamp'));
@@ -1182,19 +1183,19 @@ function wired(make){
   if(node.matches('.empty'))node.append(el('small','本次无此类文件'));
   return node;
  };
- const wire=(from,to,branch,label,after)=>edges.push({from,to,branch,label,after});
+ const wire=(from,to,branch,after,under)=>edges.push({from,to,branch,after,under});
  const pdfRow=multimodal?3:2,first=3;
  const parse=put(pick('parse'),1,`1 / span ${plain?1:pdfRow}`);
- const chunks=plain?3:first+reading.length,figures=chunks+1,models=plain?4:multimodal?figures+1:chunks+1;
+ const chunks=plain?3:first+reading.length,models=plain?4:chunks+1;
  const text=tag('text','TXT / MD',2,1),chunk=put(pick('chunk'),multimodal||plain?3:chunks,1,'text');
  const doc=put(pick('doc'),models,1),index=put(pick('index'),models+1),save=put(pick(last),models+2);
  wire(parse,text,'text');wire(text,chunk,'text');wire(chunk,doc,'text');wire(doc,index);wire(index,save);
  let pictures;
  if(multimodal){
   const image=tag('image','Image',2,2);
-  pictures=put(pick('image'),models,5);
+  pictures=put(pick('image'),models,2);
   // pictures fork beyond the chunking of the text files, which they do not go through
-  wire(parse,image,'image');wire(image,doc,'image',null,chunk);wire(image,pictures,'image',null,chunk);
+  wire(parse,image,'image');wire(image,doc,'image',chunk);wire(image,pictures,'image',chunk);
   wire(pictures,index);
  }
  if(!plain){
@@ -1206,8 +1207,8 @@ function wired(make){
   const words=put(pick('chunk'),chunks,pdfRow,'pdf');
   wire(at,words,'pdf');wire(words,doc,'pdf');
   if(multimodal){
-   const crop=put(pick('figures'),figures,4,'pdf');
-   wire(at,crop,'pdf','图片、图表');wire(crop,doc,'pdf');wire(crop,pictures,'pdf');
+   const crop=put(pick('figures'),chunks,4,'pdf');
+   wire(at,crop,'pdf');wire(crop,doc,'pdf');wire(crop,pictures,'pdf',null,true);
   }
  }
  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
@@ -1217,7 +1218,8 @@ function wired(make){
  for(const node of [grid,...grid.querySelectorAll('article,.tag')])watch.observe(node);
  return [grid];
 }
-// Each line leaves a node to the right, turns in the gap after it and enters the next from the left.
+// Each line leaves a node to the right, turns in the gap after it and enters the next from the left;
+// one that goes under a node turns up below its middle and enters from there.
 function drawWires(svg,edges){
  const shape=(tag,attributes)=>{
   const node=document.createElementNS(svg.namespaceURI,tag);
@@ -1226,23 +1228,25 @@ function drawWires(svg,edges){
  };
  const middle=n=>n.offsetTop+Math.round(n.offsetHeight/2);
  const parts=[],lines=[],right=n=>n.offsetLeft+n.offsetWidth;
- for(const {from,to,branch,label,after} of edges){
+ for(const {from,to,branch,after,under} of edges){
   if(!from.offsetWidth||!to.offsetWidth)continue;  // folded away
-  const x=right(from),turn=right(after||from)+11,end=to.offsetLeft;
-  const start=middle(from),stop=middle(to);
+  const x=right(from),turn=under?to.offsetLeft+Math.round(to.offsetWidth/2):right(after||from)+11,end=to.offsetLeft;
+  const start=middle(from),stop=under?to.offsetTop+to.offsetHeight:middle(to);
   // a pixel of rounding is no step
-  lines.push({x,turn,end,start,stop:Math.abs(stop-start)<3?start:stop,label,kind:buildState.kinds?.[branch]===false?'wire empty':'wire'});
+  lines.push({x,turn,end,start,under,stop:Math.abs(stop-start)<3?start:stop,kind:buildState.kinds?.[branch]===false?'wire empty':'wire'});
  }
  const upright=lines.filter(l=>l.start!==l.stop);
  const across=(from,to,y)=>`${upright.filter(l=>l.turn>from&&l.turn<to&&y>Math.min(l.start,l.stop)&&y<Math.max(l.start,l.stop))
   .map(l=>l.turn).filter((v,i,a)=>a.indexOf(v)===i).sort((a,b)=>a-b).map(v=>`H${v-6}a6 6 0 0 1 12 0`).join('')}H${to}`;
- for(const {x,turn,end,start,stop,label,kind} of lines){
+ for(const {x,turn,end,start,under,stop,kind} of lines){
+  if(under){
+   parts.push(shape('path',{class:kind,d:`M${x} ${start}${across(x,turn,start)}V${stop}`}),
+    shape('path',{class:'head',d:`M${turn-4} ${stop+6}L${turn} ${stop}L${turn+4} ${stop+6}Z`}));
+   continue;
+  }
   const d=start===stop?`M${x} ${start}${across(x,end,start)}`
    :`M${x} ${start}${across(x,turn,start)}V${stop}${across(turn,end,stop)}`;
   parts.push(shape('path',{class:kind,d}),shape('path',{class:'head',d:`M${end-6} ${stop-4}L${end} ${stop}L${end-6} ${stop+4}Z`}));
-  if(label){
-   const words=shape('text',{x:turn+4,y:stop-5});words.textContent=label;parts.push(words);
-  }
  }
  svg.replaceChildren(...parts);
 }

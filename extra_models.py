@@ -224,20 +224,36 @@ def load(folder, target, kind):
         return embed
 
     if kind == "vl_rerank":
+        def pair():  # compiled when a picture is first compared with a picture
+            if "pair" not in models:
+                graph_ = core.read_model(str(folder/"image"/"1"/"model.xml"))
+                graph_.reshape({port.get_any_name(): [qwen_vl.PAIR_LENGTH if d == qwen_vl.RERANK_LENGTH else d
+                                                      for d in (x.get_length() for x in port.partial_shape)]
+                                for port in graph_.inputs})
+                models["pair"] = core.compile_model(graph_, target, npu.config() if target == "NPU" else {})
+            return models["pair"]
+
         def rank(query, docs):
+            asked = seen(query["image"]) if isinstance(query, dict) else None
+            words = query if asked is None else qwen_vl.PLACE
             scores = []
             for i, doc in enumerate(docs):
-                picture = seen(doc["image"]) if isinstance(doc, dict) else None
+                pictures = [] if asked is None else [asked]
+                if isinstance(doc, dict):
+                    pictures.append(seen(doc["image"]))
                 body = qwen_vl.PLACE if isinstance(doc, dict) else doc
-                prompt = chat(SYSTEM, f"<Instruct>: {INSTRUCT}<Query>:{query}\n<Document>:{body}")
+                prompt = chat(SYSTEM, f"<Instruct>: {INSTRUCT}<Query>:{words}\n<Document>:{body}")
                 ids = tokenizer.encode(prompt, add_special_tokens=False).ids
-                if picture is None:
+                if not pictures:
                     logit = float(models["text"](fit(ids, 5))[0].ravel()[0])
                 else:
-                    embeds, where, deep, last = qwen_vl.rerank_inputs(
-                        qwen_vl.shorten(ids, qwen_vl.RERANK_LENGTH), picture, table)
-                    logit = float(models["image"]({"inputs_embeds": embeds, "position_ids": where,
-                                                   "ds": deep, "last_idx": last})[0].ravel()[0])
+                    if len(pictures) == 1:
+                        ids, model = qwen_vl.shorten(ids, qwen_vl.RERANK_LENGTH), models["image"]
+                    else:
+                        model = pair()
+                    embeds, where, deep, last = qwen_vl.rerank_inputs(ids, table, *pictures)
+                    logit = float(model({"inputs_embeds": embeds, "position_ids": where,
+                                         "ds": deep, "last_idx": last})[0].ravel()[0])
                 scores.append((i, float(1 / (1 + np.exp(-logit)))))
             return sorted(scores, key=lambda item: -item[1])
         return rank
@@ -283,7 +299,7 @@ def valid(kind, args):
     if kind == "vl_embedding":
         return len(args) == 1 and inputs(args[0], 32)
     if kind == "vl_rerank":
-        return len(args) == 2 and isinstance(args[0], str) and inputs(args[1], 32)
+        return len(args) == 2 and inputs(args[:1], 1) and inputs(args[1], 32)
     return (len(args) == 2 and texts(args[0], 32) and isinstance(args[1], list) and len(args[1]) <= 8
             and all(isinstance(i, str) for i in args[1]))
 

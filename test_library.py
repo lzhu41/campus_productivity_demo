@@ -1340,6 +1340,46 @@ class Searching(unittest.TestCase):
             self.assertEqual((found[0][0], found[0][1]["gen"], len(found)), (200, gen, 1))
 
 
+class RerankAlwaysRuns(unittest.TestCase):
+    """A query picture is reranked whatever serves the reranker, B70 vLLM or OpenVINO Runtime."""
+
+    def test_picture_and_word_queries_keep_the_reranker(self):
+        import web
+        used = []
+
+        async def search(api, target, query, picture, kind, usable):
+            used.append((picture is not None, usable.get(library.VL_RERANK)))
+            return [], {}
+
+        async def office(*args):
+            return await next(a for a in args if getattr(a, '__name__', '') == "operation")(mock.Mock())
+        ids = dict(vllm_vl_embedding="vl_embedding:CPU", vllm_vl_rerank="vl_rerank:CPU", image="siglip:CPU")
+
+        class Services:
+            last_use, bind = {}, staticmethod(lambda *a: None)
+
+            async def observe(self, wanted):
+                return {ident: ("online", 1) for ident in wanted}
+        with tempfile.TemporaryDirectory() as tmp:
+            handler = web.Handler.__new__(web.Handler)
+            handler.server = mock.Mock()
+            handler.server.catalog.native = set()
+            handler.respond = lambda status, **body: None
+            handler.library_services = lambda data, keys: (
+                Services(), {}, {k: ("m", "INT8") for k in keys}, {k: ids[k] for k in keys},
+                {ids[k]: 1 for k in keys}, {}, "siglip", None)
+            target = library.Library(Path(tmp).resolve(), "demo")
+            manifest = dict(signature={}, pipeline="multimodal")
+            with mock.patch.object(web, "office", office), \
+                    mock.patch.object(library, "multimodal_search", search), \
+                    mock.patch.object(library, "query_picture", lambda data: "aGk="), \
+                    mock.patch.object(target, "load", lambda: ([], None, [], None)), \
+                    mock.patch.object(target, "manifest", lambda: manifest):
+                for data in (dict(picture="aGk="), dict(query="q")):
+                    handler.search_generation(target, data)
+        self.assertEqual(used, [(True, "vl_rerank:CPU"), (False, "vl_rerank:CPU")])
+
+
 class OcrRequired(unittest.TestCase):
     """Text + PDF and multimodal builds want their OCR online whatever the folder holds."""
 

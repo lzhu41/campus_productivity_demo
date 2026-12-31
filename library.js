@@ -157,7 +157,7 @@ function chooseStep(role,pool,current,field,value){
 // A search uses the models picked in 02, shown here with their state like the build's.
 function searchModels(rows){
  const pictures=rows.some(r=>r[0]==='图像向量'),multimodal=rows.some(r=>r[0]==='多模态重排');
- text($('#libSearchNote'),multimodal?'文字查询：多模态向量召回文本和图片，再重排成一个列表。以图搜图：多模态向量和 SigLIP2 两路召回图片，合并后'+(vlRank()&&!vlRank().roles.includes('vllm_vl_rerank')?'按两路名次排列（Runtime 版重排模型一次只能看一张图）。':'重排。'):(pictures?'查询向量和图像向量都在 02 选择。'
+ text($('#libSearchNote'),multimodal?'文字查询：多模态向量召回文本和图片，再重排成一个列表。以图搜图：多模态向量和 SigLIP2 两路召回图片，合并后重排。':(pictures?'查询向量和图像向量都在 02 选择。'
   :'查询向量和重排都在 02 选择。')+'查询向量要和建库时的文本向量一致。');
  chips('#libSearchModels',rows);
 }

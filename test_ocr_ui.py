@@ -1196,6 +1196,16 @@ class OcrUi(unittest.TestCase):
             lefts = page.eval_on_selector_all("#offline .tag,#offline [data-stage=parse]", "a=>a.map(n=>n.offsetLeft+n.offsetWidth/2)")
             self.assertEqual((len(lefts), lefts[0] < min(lefts[1:]), max(lefts[1:])-min(lefts[1:]) < 2), (4, True, True))
             clean(1)
+            # three rows: text with its model, pictures with theirs, PDF below both
+            middle = lambda selector: page.eval_on_selector(f"#offline {selector}", "n=>n.offsetTop+n.offsetHeight/2")
+            for tag, stage in (("text", "doc"), ("image", "image")):
+                self.assertLess(abs(middle(f".tag[data-branch={tag}]")-middle(f"[data-stage={stage}]")), 3, tag)
+            self.assertLess(middle("[data-stage=doc]"), middle("[data-stage=image]"))
+            self.assertLess(middle("[data-stage=image]"), middle("[data-branch=pdf][data-stage=render]"))
+            fits = lambda: page.eval_on_selector("#offline", "e=>e.scrollWidth<=e.clientWidth")
+            page.set_viewport_size(dict(width=1920, height=1080))
+            self.assertTrue(fits())
+            page.set_viewport_size(dict(width=1600, height=1000))
             # no card is stretched over the diagram
             self.assertLess(page.locator("#offline [data-stage=index]").bounding_box()["height"], 250)
             # nothing picked: no branch is called empty yet
