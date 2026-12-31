@@ -126,6 +126,13 @@ class HubTests(unittest.TestCase):
             self.assertNotIn("必需 0/0", said)
         self.assertIn("状态无法确认", outcome([lost(embed), llm], large=True))
         self.assertNotIn("REQUIRED-FAILED", outcome([lost(embed), llm], [embed, llm], large=True))
+        # The broker comes back and the required service turns out to be stopped: it is started and waited for.
+        stopped, loading = dict(embed, state="stopped"), dict(embed, state="loading")
+        said = outcome([lost(embed), llm], [lost(embed), llm], [stopped, llm], [loading, llm], [embed, llm], large=True)
+        self.assertIn("started CPU/OVMS/embed", said)
+        self.assertNotIn("REQUIRED-FAILED", said)
+        self.assertIn("必需 2/2 就绪", said)
+        self.assertIn("REQUIRED-FAILED CPU/OVMS/embed", outcome([lost(embed), llm], [stopped, llm], [loading, llm], large=True))
         unfit = row("B70/vLLM", "fault", False)
         said = outcome([embed, unfit, row("NPU/OVMS/asr", "stopped", False)])
         self.assertIn("必需 1/1 就绪；可选 0/0；本机硬件不适用 2", said)

@@ -511,9 +511,11 @@ def look():
 look()
 for attempt in range(30):
     time.sleep(60 if not attempt else 10)
+    asked = len(started)
     final = look()
     seen = {r["id"]: r for r in final}
-    if final and not any(i not in seen or unknown(seen[i]) or seen[i]["state"] == "loading" for i in needed):
+    # what was started just now is not in this snapshot yet: look again
+    if final and len(started) == asked and not any(i not in seen or unknown(seen[i]) or seen[i]["state"] == "loading" for i in needed):
         break
 every = rows()
 final = [r for r in every if chain(r)]
