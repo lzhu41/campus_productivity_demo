@@ -289,29 +289,61 @@ class OcrUi(unittest.TestCase):
         def llm_service(ident, choice, state):
             return service(ident, llm_roles, "B70", state, model=ident, choice=choice)
 
-        with sync_playwright() as pw:
-            for vllm, bline, expected in (("stopped", "stopped", "B70/vLLM"), ("online", "online", "B70/vLLM"),
-                                          ("stopped", "fault", "B70/vLLM"), ("stopped", "online", "B70/B-Line")):
-                services = [llm_service("B70/B-Line", "B70/B-Line", bline), llm_service("B70/vLLM", "B70", vllm)]
-                browser, page = self.page_for(pw, session_for(services, llm_roles), services,
-                                              dict(list=["B70/B-Line", "B70/vLLM"], active=None, combos=[]))
-                page.goto("http://fixture/")
-                page.wait_for_function("chainService('answer')")
-                self.assertEqual(page.evaluate("chainService('answer').id"), expected, (vllm, bline))
-                browser.close()
-            # a pick an earlier page stored is dropped once; one made afterwards stays
-            services = [llm_service("B70/B-Line", "B70/B-Line", "stopped"), llm_service("B70/vLLM", "B70", "stopped")]
+        def open_page(pw, vllm, bline):
+            services = [llm_service("B70/B-Line", "B70/B-Line", bline), llm_service("B70/vLLM", "B70", vllm)]
             browser, page = self.page_for(pw, session_for(services, llm_roles), services,
                                           dict(list=["B70/B-Line", "B70/vLLM"], active=None, combos=[]))
-            page.add_init_script("if(!sessionStorage.seeded){sessionStorage.seeded=1;localStorage.chainRoute="
-                                 "JSON.stringify({plan:'B70/B-Line',terms:'B70/B-Line',answer:'B70/B-Line'})}")
             page.goto("http://fixture/")
+            page.wait_for_function("chainService('answer')")
+            return browser, page, services
+
+        def picked(page):
+            ids = page.evaluate("['plan','terms','answer'].map(k=>endpointFor(k,draftRoute[k]).id)")
+            self.assertEqual(len(set(ids)), 1, ids)
+            return ids[0]
+
+        def states(page, services, vllm, bline):
+            services[0]["state"], services[1]["state"] = bline, vllm
+            page.evaluate("refreshServices()")
+
+        with sync_playwright() as pw:
+            for vllm, bline, expected in (("stopped", "stopped", "B70/vLLM"), ("online", "online", "B70/vLLM"),
+                                          ("stopped", "fault", "B70/vLLM"), ("fault", "stopped", "B70/vLLM"),
+                                          ("stopped", "online", "B70/B-Line"), ("loading", "online", "B70/B-Line"),
+                                          ("stopped", "loading", "B70/B-Line"), ("loading", "loading", "B70/vLLM")):
+                browser, page, _ = open_page(pw, vllm, bline)
+                self.assertEqual(picked(page), expected, (vllm, bline))
+                browser.close()
+            # an automatic fallback to B-Line is not kept, with or without a reload
+            browser, page, services = open_page(pw, "stopped", "online")
+            self.assertEqual(picked(page), "B70/B-Line")
+            states(page, services, "online", "stopped")
+            self.assertEqual(picked(page), "B70/vLLM")
+            states(page, services, "stopped", "online")
+            self.assertEqual(picked(page), "B70/B-Line")
+            services[0]["state"], services[1]["state"] = "stopped", "online"
+            page.reload()
             page.wait_for_function("chainService('answer')?.id === 'B70/vLLM'")
-            page.evaluate("setChain('answer', services.find(s=>s.id==='B70/B-Line'))")
+            self.assertEqual(picked(page), "B70/vLLM")
+            # loading gives way to online, and takes over once it is online itself
+            states(page, services, "loading", "online")
+            self.assertEqual(picked(page), "B70/B-Line")
+            states(page, services, "online", "online")
+            self.assertEqual(picked(page), "B70/vLLM")
+            browser.close()
+            # picked in 02's drawer, B-Line stays; what an earlier page stored does not count as picked
+            browser, page, services = open_page(pw, "online", "stopped")
+            page.evaluate("localStorage.chainRoute=JSON.stringify({plan:'B70/B-Line',terms:'B70/B-Line',"
+                          "answer:'B70/B-Line'})")
+            page.reload()
+            page.wait_for_function("chainService('answer')?.id === 'B70/vLLM'")
+            page.click('#online [data-stage="answer"]')
+            page.select_option("#nodeModel", "B70/B-Line")
             page.reload()
             page.wait_for_function("chainService('answer')?.id === 'B70/B-Line'")
+            states(page, services, "online", "stopped")
+            self.assertEqual(picked(page), "B70/B-Line")
             browser.close()
-
     def test_g_a_multimodal_search_without_a_reranker_is_not_sent(self):
         services = [service("vl_embedding:UHD770", ["vl_embedding"], "UHD770", model="Qwen3-VL-E", pictures=True,
                             choice="e"),

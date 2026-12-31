@@ -156,11 +156,6 @@ function routes(saved){
   '规则规划与回答 / Rules · 工具 CPU';
  // A model step holds a pick only; OCR and fixed steps start from the default.
  const stored=storedRoute(),base=firstRoute();
- // Earlier pages picked B-Line by themselves because it sorted first; such picks are dropped once.
- if(!localStorage.llmDefault){
-  for(const k of llm)if(stored[k]===BLINE)delete stored[k];
-  localStorage.llmDefault='vllm';
- }
  draftRoute={};
  for(const k of Object.keys(info.options)){
   const v=[saved?.[k],stored[k]].find(v=>info.options[k][v])??(ocrRoles.includes(k)||!isModel(k)?base[k]:undefined);
@@ -267,6 +262,7 @@ function setupEditor(){
  $('#nodeModel').onchange=e=>{
   const role=roleOf(panelKey),s=chainPool(role).find(x=>x.id===e.target.value);
   if(!s||current)return;
+  if(role==='answer')localStorage.llmPick=s.id;
   setChain(role,s);describe();serviceView();openNode(panelKey);
  };
  $('#toBoard').onclick=()=>{const k=panelKey;editor.close();toBoard(k)};
@@ -728,19 +724,21 @@ function setChain(role,s){
  localStorage.chainExtra=JSON.stringify(chainExtra);localStorage.chainRoute=JSON.stringify(draftRoute);
 }
 // A pick that left 01's device boxes, or was never made, moves to one that is there.
-// A pick that is still there stays, running or not.
+// A pick that is still there stays, running or not. The large model is different: only one picked
+// in 02's drawer is kept (llmPick); otherwise it is chosen again from the current states.
 function alignPicks(){
  const rank={online:3,loading:2,fault:1,stopped:0};
- // B-Line takes the most memory: it is picked for the user only when it runs and vLLM does not,
- // or when there is no other large model.
- const idle=s=>s.id===BLINE&&!['online','loading'].includes(s.state);
  // doc first: the query is embedded by the model that embedded the library
  for(const role of ['doc',...Object.keys(stepNames).filter(k=>k!=='doc')]){
-  if(!extraRoles.includes(role)&&!isModel(role)||chainService(role))continue;
+  const large=role==='answer';
+  if(!extraRoles.includes(role)&&!isModel(role)||!large&&chainService(role))continue;
   const doc=role==='query_embedding'&&chainService('doc');
   const other=s=>doc&&s.model===doc.model&&s.precision===doc.precision?0:1;
-  const best=chainPool(role).filter(inBoard).sort((a,b)=>idle(a)-idle(b)||other(a)-other(b)||
-   rank[b.state]-rank[a.state]||(a.id===BLINE)-(b.id===BLINE)||
+  const state=s=>large&&s.state==='fault'?0:rank[s.state];
+  const pool=chainPool(role).filter(inBoard);
+  // between equal states vLLM goes before B-Line, which takes the most memory
+  const best=large&&pool.find(s=>s.id===localStorage.llmPick)||pool.sort((a,b)=>other(a)-other(b)||
+   state(b)-state(a)||(a.id===BLINE)-(b.id===BLINE)||
    deviceRank(a.device)-deviceRank(b.device)||(a.card??99)-(b.card??99)||(a.id<b.id?-1:a.id>b.id?1:0))[0];
   setChain(role,best);
  }
