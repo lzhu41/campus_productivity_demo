@@ -256,12 +256,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(404)
         if self.path == "/library":
             srv = self.server
-            version = srv.builder.list_ver  # read first: a change during the listing asks for another
-            return self.respond(200, folders=library.folders(srv.datasets), datasets=str(srv.datasets),
-                                list_ver=version, boot=srv.builder.boot,
-                                libraries=library.libraries(srv.libraries), job=srv.builder.view(),
-                                runs=library.runs(srv.libraries.parent/"library-runs.jsonl"),
-                                presets=library.presets(srv.libraries.parent/"library-presets.json"))
+            # the job first: the lists are then never older than what it says has ended
+            return self.respond(200, **srv.builder.lists(lambda: dict(
+                job=srv.builder.view(), folders=library.folders(srv.datasets), datasets=str(srv.datasets),
+                libraries=library.libraries(srv.libraries),
+                runs=library.runs(srv.libraries.parent/"library-runs.jsonl"),
+                presets=library.presets(srv.libraries.parent/"library-presets.json"))))
         if self.path == "/library/job":
             return self.respond(200, job=self.server.builder.view())
         if self.path.startswith("/library/thumb?"):
@@ -790,7 +790,6 @@ class Handler(BaseHTTPRequestHandler):
                 raise BlockingIOError
             try:
                 removed = library.clear(srv.libraries)
-                srv.builder.changed()
             finally:
                 desk.slot.release()
             return self.respond(200, removed=removed)
@@ -799,7 +798,6 @@ class Handler(BaseHTTPRequestHandler):
                 raise BlockingIOError
             try:
                 library.delete(srv.libraries, data.get("name"))
-                srv.builder.changed()
             finally:
                 desk.slot.release()
             return self.respond(200, removed=data["name"])
@@ -811,14 +809,12 @@ class Handler(BaseHTTPRequestHandler):
                 library.pin_run(runs, data.get("ts"), data.get("pinned"))
             else:
                 library.delete_run(runs, data.get("ts"))
-            srv.builder.changed()
             return self.respond(200, runs=library.runs(runs))
         if action == "preset":
             # no config removes the named one
             with desk.lock:
                 rows = library.save_preset(srv.libraries.parent/"library-presets.json",
                                            data.get("name"), data.get("config"), data.get("rename"))
-            srv.builder.changed()
             return self.respond(200, presets=rows)
         if action == "build":
             return self.library_build(data)

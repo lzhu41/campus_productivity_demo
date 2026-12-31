@@ -554,6 +554,20 @@ class OcrUi(unittest.TestCase):
             self.assertNotIn("检索中", page.text_content("#libNote"))
             reply(ask(), "from-bbb")
             self.assertEqual(asked, ["http://fixture/library/thumb?name=bbb&gen=g1&id=t"])
+            # away and back while a search is under way: its answer belongs to the earlier visit
+            first = ask()
+            page.select_option("#libSelect", "aaa")
+            page.select_option("#libSelect", "bbb")
+            reply(first, "stale-bbb")
+            self.assertEqual(page.inner_text("#libImages"), "")
+            # a build that ends elsewhere selects its library: the results on show go with the old one
+            page.select_option("#libSelect", "aaa")
+            reply(ask(), "from-aaa")
+            self.assertIn("from-aaa", page.inner_text("#libImages"))
+            data["job"] = dict(status="done", name="bbb", id="j")
+            page.eval_on_selector("#libReload", "e => e.click()")
+            page.wait_for_function("document.querySelector('#libSelect').value==='bbb'")
+            self.assertEqual(page.inner_text("#libImages"), "")
             browser.close()
 
     def test_h_a_multimodal_library_asks_with_the_runtime_models(self):

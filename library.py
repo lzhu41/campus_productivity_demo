@@ -1180,6 +1180,7 @@ class Builder:
         self.job = None
         self.boot = uuid.uuid4().hex  # a page tells a restarted server from an old answer
         self.seq = self.jobs = self.list_ver = 0
+        self.listing = threading.Lock()
 
     def view(self):
         """A snapshot and its number, taken together: a later number is never older."""
@@ -1204,10 +1205,12 @@ class Builder:
         state.pop("started", None)
         return state
 
-    def changed(self):
-        """The library list or the run records are different now."""
-        with self.lock:
+    def lists(self, collect):
+        """The lists, one collection at a time and numbered, so a higher number is never older."""
+        with self.listing:
+            found = collect()
             self.list_ver += 1
+            return dict(found, list_ver=self.list_ver, boot=self.boot)
 
     def cancel(self, ident):
         if not isinstance(ident, str) or not ident:
@@ -1244,7 +1247,6 @@ class Builder:
                     progress.update(elapsed_s=round(time.monotonic()-progress["started"], 1), message=message,
                                     current="", status=status)
                     job.state = status
-                    self.list_ver += 1
                 finish()
 
         threading.Thread(target=run, daemon=True).start()

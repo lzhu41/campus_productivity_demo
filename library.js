@@ -494,7 +494,7 @@ function libraryList(){
  const marks={unpublished:'（未发布，可续建）',pending:'（有未完成的重建，可续建）',broken:'（损坏）'};
  select.replaceChildren(...data.libraries.map(l=>new Option(l.name+(pipelines.includes(l.pipeline)?'':'（旧）')+(marks[l.state]||''),l.name)));
  if(data.libraries.some(l=>l.name===chosen))select.value=chosen;
- libraryInfo();
+ selected();libraryInfo();
 }
 function libraryInfo(){
  const found=data.libraries.find(l=>l.name===$('#libSelect').value);
@@ -833,7 +833,12 @@ function results(found,library=''){
  }));
 }
 const vlMissing='请在 02 选择多模态向量 / 重排（01 需先部署）';
-let searches=0;
+let searches=0,shown='';
+// Whichever way another library comes to be selected, what was found or is still asked for belongs to the one before.
+function selected(){
+ if($('#libSelect').value===shown)return;
+ shown=$('#libSelect').value;searches++;results({notes:[],ms:{},images:[],text:[]});
+}
 async function search(extra){
  // A step the search needs and has no model is stopped here, before the server picks one itself.
  const kind=data?.libraries.find(l=>l.name===$('#libSelect').value)?.pipeline||'light';
@@ -842,16 +847,10 @@ async function search(extra){
  if(absent.length){$('#libNote').textContent='';return fail(Error(kind==='multimodal'?vlMissing:absent.map(noModel).join('；')))}
  fail();$('#libNote').textContent='检索中 / Searching';
  const name=$('#libSelect').value,number=++searches;
- // an answer for a library no longer selected, or overtaken by a newer search, is dropped
- const late=()=>{
-  if(number!==searches)return true;
-  if($('#libSelect').value===name)return false;
-  $('#libNote').textContent='';return true;
- };
  try{
   const found=await post('library',{action:'search',name,route:route(),image:imagePick()?.id||'',...vlChoice()?{vl:vlChoice()}:{},...extra});
-  if(!late())results(found,name);
- }catch(e){if(!late()){$('#libNote').textContent='';fail(e)}}
+  if(number===searches)results(found,name);
+ }catch(e){if(number===searches){$('#libNote').textContent='';fail(e)}}
 }
 $('#libPipeline').value=!localStorage.libraryPipeline?'multimodal':pipelines.includes(localStorage.libraryPipeline)?localStorage.libraryPipeline:'textpdf';
 $('#libPdf').value=localStorage.libraryPdf==='text'?'text':'ocr';
@@ -876,7 +875,7 @@ for(const s of document.querySelectorAll('[data-stage-workers]'))s.onchange=chip
 $('#libSavePreset').onclick=savePreset;
 $('#libDraft').onclick=()=>{describe();modelView()};
 $('#libReload').onclick=()=>reload().catch(fail);
-$('#libSelect').onchange=()=>{libraryInfo();results({notes:[],ms:{},images:[],text:[]});modelView()};
+$('#libSelect').onchange=()=>{selected();libraryInfo();modelView()};
 $('#libBuild').onclick=async()=>{
  // a build only embeds; the reranker is needed when the library is searched
  if(pipeline()==='multimodal'&&!vlEmbed())return fail(Error('请在 02 选择多模态向量（01 需先部署）'));

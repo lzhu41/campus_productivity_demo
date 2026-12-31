@@ -1107,7 +1107,6 @@ class Jobs(unittest.TestCase):
         for ident in (a["id"], b["id"]):  # the job before, and one that is publishing
             with self.assertRaises(library.Conflict):
                 builder.cancel(ident)
-        before = builder.list_ver
         leave.set()
         done.wait(5)
         last = builder.view()
@@ -1116,7 +1115,30 @@ class Jobs(unittest.TestCase):
         self.assertEqual((last["status"], last["job_seq"], last["boot"]), ("done", 2, a["boot"]))
         self.assertLess(a["seq"], b["seq"])
         self.assertLess(b["seq"], last["seq"])
-        self.assertGreater(builder.list_ver, before)
+
+    def test_lists_are_numbered_in_the_order_they_were_collected(self):
+        builder = library.Builder()
+        names, got = ["demo"], []
+        entered, leave = threading.Event(), threading.Event()
+
+        def slow():
+            found = list(names)
+            entered.set()
+            leave.wait(5)
+            return dict(libraries=found)
+        first = threading.Thread(target=lambda: got.append(builder.lists(slow)))
+        first.start()
+        entered.wait(5)
+        names.clear()  # deleted while the first is still collecting, and no job ends
+        second = threading.Thread(target=lambda: got.append(builder.lists(lambda: dict(libraries=list(names)))))
+        second.start()
+        second.join(.2)
+        self.assertTrue(second.is_alive())
+        leave.set()
+        first.join(5)
+        second.join(5)
+        self.assertEqual([row["libraries"] for row in sorted(got, key=lambda row: row["list_ver"])], [["demo"], []])
+        self.assertEqual(len({row["list_ver"] for row in got}), 2)
 
 
 @unittest.skipUnless(importlib.util.find_spec("numpy"), "numpy required")
@@ -1322,7 +1344,9 @@ class Routes(unittest.TestCase):
                     self.assertEqual(save(name="a", config=config)[0], 200)
                     self.assertEqual(save(name="a", config=dict(config, image="siglip:B70"))[0], 200)
                     self.assertEqual(save(name="b", config=dict(config, workers=dict(ocr=3)))[0], 400)
-                    saved = json.loads(call("/library")[1])["presets"]
+                    listed = json.loads(call("/library")[1])
+                    self.assertGreater(listed["list_ver"], json.loads(body)["list_ver"])
+                    saved = listed["presets"]
                     self.assertEqual([(r["name"], r["image"]) for r in saved], [("a", "siglip:B70")])
                     self.assertEqual(json.loads(save(name="a", config=None)[1]), {"presets": []})
                     self.assertEqual(call("/library", {"action": "delete", "name": "nothing"})[0], 400)
