@@ -1385,7 +1385,8 @@ class RerankAlwaysRuns(unittest.TestCase):
                     mock.patch.object(library, "query_picture", lambda data: "aGk="), \
                     mock.patch.object(target, "load", lambda: ([], None, [], None)), \
                     mock.patch.object(target, "manifest", lambda: manifest):
-                for data in (dict(picture="aGk="), dict(query="q")):
+                vl = {k: ids[k] for k in ("vllm_vl_embedding", "vllm_vl_rerank")}
+                for data in (dict(picture="aGk=", vl=vl), dict(query="q", vl=vl)):
                     handler.search_generation(target, data)
         self.assertEqual(used, [(True, "vl_rerank:CPU"), (False, "vl_rerank:CPU")])
 
@@ -1415,7 +1416,8 @@ class MultimodalSearchIsWhole(unittest.TestCase):
                         mock.patch.object(target, "load", lambda: ([], None, [], None)), \
                         mock.patch.object(target, "manifest", lambda: manifest):
                     with self.assertRaisesRegex(InputError, said):
-                        handler.search_generation(target, data)
+                        handler.search_generation(target, dict(data, vl=dict(
+                            vllm_vl_embedding="vl", vllm_vl_rerank="rank")))
                     office.assert_not_called()
             words, picture, everyone = dict(query="q"), dict(picture="aGk="), set(keys.values())
             for data in (words, picture):
@@ -1426,6 +1428,41 @@ class MultimodalSearchIsWhole(unittest.TestCase):
                 refused(data, keys, everyone, dict(built, vllm_vl_embedding="other"), "Model differs")
             refused(picture, keys, everyone-{"siglip"}, built, "图像检索未执行")
             refused(picture, keys, everyone, dict(built, image="other"), "Model differs")
+
+
+    def test_a_request_that_names_no_model_gets_no_default(self):
+        """Through the real library_services, which would fill in the B70's services."""
+        import types
+        import web
+        vl = dict(vllm_vl_embedding="B70/vLLM/vl_embedding", vllm_vl_rerank="B70/vLLM/vl_rerank")
+        catalog = types.SimpleNamespace(native={}, select=lambda route, more: ({}, {}), extra={
+            **{ident: dict(key=key, profile=["m", "INT8"]) for key, ident in vl.items()},
+            "siglip:CPU": dict(key="siglip", profile=["m", "INT8"])})
+
+        class Services:
+            items, last_use = dict.fromkeys(catalog.extra), {}
+            public = staticmethod(lambda ident, state: dict(device="B70"))
+
+            async def observe(self, wanted):
+                return {ident: ("online", 1) for ident in wanted}
+        with tempfile.TemporaryDirectory() as tmp:
+            handler = web.Handler.__new__(web.Handler)
+            handler.server = types.SimpleNamespace(mode="external", catalog=catalog, services=Services())
+            target = library.Library(Path(tmp).resolve(), "demo")
+            manifest = dict(signature={}, pipeline="multimodal")
+            with mock.patch.object(web, "office", side_effect=InputError("reached inference")) as office, \
+                    mock.patch.object(library, "query_picture", lambda data: "aGk="), \
+                    mock.patch.object(target, "load", lambda: ([], None, [], None)), \
+                    mock.patch.object(target, "manifest", lambda: manifest):
+                for query in (dict(query="q"), dict(picture="aGk=")):
+                    asked = dict(query, route={}, image="siglip:CPU")
+                    for data in (asked, dict(asked, vl=None), dict(asked, vl={}),
+                                 dict(asked, vl=dict(vllm_vl_embedding=vl["vllm_vl_embedding"]))):
+                        with self.subTest(data=data), self.assertRaisesRegex(InputError, "请在 02 选择"):
+                            handler.search_generation(target, data)
+                office.assert_not_called()
+                with self.assertRaisesRegex(InputError, "reached inference"):
+                    handler.search_generation(target, dict(query="q", route={}, image="siglip:CPU", vl=vl))
 
 
 class OcrRequired(unittest.TestCase):

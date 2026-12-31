@@ -956,6 +956,11 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, TypeError):
                 raise InputError("图像无法解码 / Unreadable image") from None
         keys = spec["words"] if picture is None else spec["picture"]
+        # no default stands in for a multimodal model the request does not name
+        if manifest.get("pipeline") == "multimodal":
+            chosen = data.get("vl")
+            if not isinstance(chosen, dict) or not all(chosen.get(k) for k in keys if k in vllm_pooling.VL):
+                raise InputError("请在 02 选择多模态向量和重排模型 / Pick the multimodal models in 02")
         services, config, metadata, ids, instances, bound, kind, _ = self.library_services(data, keys)
         notes, usable = [], {}
         for key, ident in ids.items():
