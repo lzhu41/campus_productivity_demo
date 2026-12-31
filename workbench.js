@@ -1447,9 +1447,12 @@ const parameterCounts={'bge-large-zh-v1.5':325522944,'bge-reranker-large':559891
  'PP-OCRv5 server det':22e6,'PP-OCRv5 server rec':21.1e6,'SigLIP2-base-patch16-224':375e6,
  'Qwen3-VL-Embedding-2B':1.72e9,'Qwen3-VL-Reranker-2B':1.72e9,'Qwen3.6-35B-A3B-AWQ':35e9,'Qwen4-35B-A3B-B-Line':35e9,'Qwen4-35B-A3B':35e9,'Qwen3.5-9B':9e9};
 function paramText(s){
- const name=s.model.replace('BAAI/',''),n=parameterCounts[name];
+ const name=s.model.replace('BAAI/','');
+ // a Qwen3-VL service that reads pictures has the vision part loaded as well as the text part
+ const whole=name.startsWith('Qwen3-VL')&&(s.pictures||s.roles.some(r=>r.startsWith('vllm_vl_')));
+ const n=whole?2.13e9:parameterCounts[name];
  if(!n)return '参数 N/A';
- const note=name.startsWith('Qwen3.6')||name.startsWith('Qwen4-35B')?'（激活 3B）':name.startsWith('Qwen3-VL')?'（文本部分）':'';
+ const note=name.startsWith('Qwen3.6')||name.startsWith('Qwen4-35B')?'（激活 3B）':name.startsWith('Qwen3-VL')&&!whole?'（文本部分）':'';
  return `参数 ${n>=1e9?num(n/1e9)+'B':num(n/1e6)+'M'}${note}`;
 }
 // Weight files of a model, and what its running service holds. N/A rather than a guess.

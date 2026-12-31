@@ -1119,6 +1119,17 @@ class OcrUi(unittest.TestCase):
                 self.assertEqual(page.evaluate("document.activeElement.id"), "libPdf")
             browser.close()
 
+    def test_qwen_vl_parameters_follow_what_the_service_loads(self):
+        services = [service("CPU/rr", ["rerank"], "CPU")]
+        with sync_playwright() as pw:
+            browser, page, _ = self.open(pw, session_for(services, ["rerank"]), services, library=True)
+            page.goto("http://fixture/")
+            text = "s=>paramText({model:'Qwen3-VL-Embedding-2B',roles:[],...s})"
+            self.assertEqual(page.evaluate(text, dict(roles=["vl_embedding"], pictures=True)), "参数 2.1B")
+            self.assertEqual(page.evaluate(text, dict(roles=["vllm_vl_embedding"])), "参数 2.1B")
+            self.assertEqual(page.evaluate(text, dict(roles=["vl_embedding"])), "参数 1.7B（文本部分）")
+            browser.close()
+
     def test_the_build_diagram_forks_by_kind_of_file(self):
         services = [service("CPU/rr", ["rerank"], "CPU"),
                     service("B70/vl", ["vllm_vl_embedding", "vl_embedding"], "B70", pictures=True),
