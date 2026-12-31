@@ -76,17 +76,17 @@ aside select option{background:#17405a;color:#eef7fa}
 @media(max-width:980px){aside{position:relative;max-height:none;top:auto}main{display:flex;flex-direction:column}main>div{display:contents}header{order:-4}#overview{order:-3}aside{order:-2;width:100%}#flows{order:-1}#plots .charts{gap:8px}}
 @media(max-width:600px){#plots figcaption,#plots strong{font-size:13px}.chain,#offline:nth-child(n),#offline:not(:has([data-stage=pdftext])){grid-template-columns:1fr;gap:16px}.chain article:nth-child(n){grid-row:auto;grid-column:auto;display:grid;grid-template-columns:1fr 1fr 1.1fr;align-items:center;min-height:45px;padding:5px}.chain article:nth-child(n) svg{transform:rotate(90deg);left:calc(50% - 10px);top:calc(100% + 3px)}.chain em{margin:0}#memory strong{font-size:14px}#flows h2{flex-wrap:wrap}}
 .chain article{justify-content:flex-start;overflow-wrap:anywhere}
-#offline.branched{display:flex;flex-direction:column;align-items:stretch;gap:8px}
-#offline.branched h4{margin:0 0 4px;font-size:13px;color:var(--accent)}#offline.branched .empty>h4{color:var(--muted)}
-#offline.branched .lane{display:flex;align-items:stretch;gap:22px}#offline.branched article{flex:0 1 190px}
-#offline.branched .branches,#offline.branched .split{display:flex;flex-direction:column;gap:8px;min-width:0}
-#offline.branched .branch{border:1px solid var(--line);border-radius:10px;padding:6px 8px}#offline.branched .sub{border-left:3px solid var(--line);padding-left:8px}
-#offline.branched .to{align-self:center;font-size:13px;font-weight:600;color:var(--accent);border:1px dashed var(--accent);border-radius:8px;padding:5px 10px}#offline.branched .empty .to{color:var(--muted);border-color:var(--line)}
-#offline.branched .empty{border-style:dashed}#offline.branched .stem{display:flex;flex-direction:column;align-items:center}
-#offline.branched .stem>.lane{justify-content:center;width:100%}#offline.branched .stem article{flex-basis:220px}
-#offline.branched .plus{align-self:center;margin:0 -16px;color:var(--muted);width:10px;text-align:center}
-#offline.branched>svg.down{position:static;align-self:center;transform:rotate(90deg);flex:none;margin:4px 0}
-@media(max-width:600px){#offline.branched .lane,#offline.branched .stem>.lane{flex-direction:column;gap:16px}#offline.branched article,#offline.branched .stem article{flex:none}#offline.branched .plus{margin:-10px 0}}
+#flows>div{min-width:0}
+#offline.branched{display:block;overflow-x:auto;padding-bottom:4px}
+#offline.branched .wired{display:grid;grid-auto-columns:max-content;gap:10px 22px;position:relative;width:max-content;margin:0 auto;align-items:center;justify-items:center}
+#offline.branched article{display:flex;flex-direction:column;width:112px;min-height:0;padding:6px 4px;font-size:12px;align-self:center;position:relative;z-index:1}
+#offline.branched article small,#offline.branched .stageSpec{display:none}#offline.branched .stageMeta{flex:none;margin:4px 0;padding:4px 0;gap:1px;font-size:11px}
+#offline.branched article em{margin-top:0;font-size:11px}#offline.branched .nodeAction{font-size:11px}
+#offline.branched .tag{font-weight:600;font-size:13px;color:var(--accent);border:1px solid var(--accent);border-radius:8px;padding:5px 9px;background:var(--tint);z-index:1;text-align:center;white-space:nowrap}
+#offline.branched .tag small{display:block;font-weight:400;font-size:11px}#offline.branched .tag.empty{color:var(--muted);border:1px dashed var(--line);background:none}
+#offline.branched svg.wires{position:absolute;left:0;top:0;width:100%;height:100%;overflow:visible;color:var(--muted);pointer-events:none;transform:none}
+#offline.branched .wire{fill:none;stroke:currentColor;stroke-width:1.6}#offline.branched .wire.empty{stroke-dasharray:4 4;opacity:.6}
+#offline.branched .head{fill:currentColor}#offline.branched .wires text{fill:var(--muted);font-size:11px}
 .stageMeta{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:12px;margin:7px 0;padding:7px 0;border-block:1px solid var(--line);width:100%;text-wrap:balance}
 .stageMeta .stageSpec{font-weight:400;font-size:11px;color:var(--muted);white-space:pre-line;text-wrap:wrap}.stageSpec:empty{display:none}.stageMeta span:first-child{font-weight:550}.stageMeta b,#flowMode{color:var(--accent);font-weight:600}
 .ocrPart{width:100%;font-variant-numeric:tabular-nums}

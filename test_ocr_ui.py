@@ -1137,37 +1137,71 @@ class OcrUi(unittest.TestCase):
             page.set_viewport_size(dict(width=1600, height=1000))
             page.goto("http://fixture/")
             page.wait_for_selector("#libFolders input")
-            shape = """() => Object.fromEntries([...document.querySelectorAll('#offline [data-branch]')].map(
-                b=>[b.dataset.branch,[...b.querySelectorAll('article')].map(a=>a.dataset.stage)]))"""
-            ends = """() => [...document.querySelectorAll('#offline>.stem')].map(
-                s=>[...s.querySelectorAll('article')].map(a=>a.dataset.stage))"""
+            shape = """() => { const found={};
+                for(const n of document.querySelectorAll('#offline article[data-branch]'))
+                    (found[n.dataset.branch]??=[]).push(n.dataset.stage);
+                return found }"""
+            # the lines as straight pieces: none may cross another or run through a card
+            tangles = """() => { const bad=[],flat=[],up=[],hops=new Set();
+                const grid=document.querySelector('#offline .wired');
+                for(const p of grid.querySelectorAll('path.wire')){
+                    let x,y;
+                    for(const [,c,a,b] of p.getAttribute('d').matchAll(/([MHVa])(\\d+)(?: (\\d+))?/g)){
+                        if(c==='M'){x=+a;y=+b}
+                        else if(c==='a'){hops.add(`${x+6} ${y}`);x+=12}
+                        else if(c==='H'){flat.push([Math.min(x,+a),Math.max(x,+a),y]);x=+a}
+                        else{up.push([x,Math.min(y,+a),Math.max(y,+a)]);y=+a}
+                    }
+                }
+                // every crossing is a hop
+                for(const [a,b,y] of flat)for(const [x,c,d] of up)if(a<x&&x<b&&c<y&&y<d)bad.push(['cross',x,y]);
+                for(const n of grid.querySelectorAll('article,.tag')){
+                    const l=n.offsetLeft+1,r=l+n.offsetWidth-2,t=n.offsetTop+1,d=t+n.offsetHeight-2;
+                    for(const [a,b,y] of flat)if(a<r&&b>l&&y>t&&y<d)bad.push(['through',n.textContent.slice(0,12),a,b,y]);
+                    for(const [x,c,e] of up)if(x>l&&x<r&&c<d&&e>t)bad.push(['through',n.textContent.slice(0,12),x,c,e]);
+                }
+                return [flat.length,bad,hops.size] }"""
+            row = lambda: page.eval_on_selector_all(
+                "#offline .wired>article", "a=>[...new Set(a.map(n=>Math.round(n.offsetTop+n.offsetHeight/2)))]")
+
+            def clean(hops=0):
+                page.wait_for_selector("#offline path.wire", state="attached")
+                page.wait_for_timeout(100)
+                pieces, bad, found = page.evaluate(tangles)
+                self.assertGreater(pieces, 3)
+                self.assertEqual((bad, found), ([], hops))
 
             page.select_option("#libPipeline", "multimodal")
             page.select_option("#libImpl", "vl")
             self.assertEqual(page.evaluate(shape), dict(
-                text=["chunk"], image=[], pdf=["render", "layout", "vlrec", "chunk", "figures"]))
-            head, tail = page.evaluate(ends)
-            self.assertEqual((head, tail[:3], len(tail)), (["parse"], ["doc", "image", "index"], 4))
-            # each model has one node, where the branches meet
-            for stage in ("doc", "image"):
+                text=["chunk"], pdf=["render", "layout", "vlrec", "chunk", "figures"]))
+            self.assertEqual(page.eval_on_selector_all("#offline .tag", "a=>a.map(n=>n.dataset.branch)"),
+                             ["text", "image", "pdf"])
+            # each model and the index have one node
+            for stage in ("parse", "doc", "image", "index"):
                 self.assertEqual(page.locator(f"#offline [data-stage={stage}]").count(), 1, stage)
-            self.assertIn("直接进入", page.text_content("#offline [data-branch=image]"))
             self.assertEqual(page.locator("#offline [data-stage=pdftext]").count(), 0)
+            # parsing comes first, left of the three kinds of file, which stand in one column
+            lefts = page.eval_on_selector_all("#offline .tag,#offline [data-stage=parse]", "a=>a.map(n=>n.offsetLeft+n.offsetWidth/2)")
+            self.assertEqual((len(lefts), lefts[0] < min(lefts[1:]), max(lefts[1:])-min(lefts[1:]) < 2), (4, True, True))
+            clean(1)
+            # no card is stretched over the diagram
+            self.assertLess(page.locator("#offline [data-stage=index]").bounding_box()["height"], 250)
             # nothing picked: no branch is called empty yet
             self.assertEqual(page.locator("#offline .empty").count(), 0)
             page.check("#libFolders input")
-            self.assertEqual(page.eval_on_selector_all("#offline .empty", "a=>a.map(n=>n.dataset.branch)"),
+            self.assertEqual(page.eval_on_selector_all("#offline .tag.empty", "a=>a.map(n=>n.dataset.branch)"),
                              ["image", "pdf"])
-            self.assertIn("本次无此类文件", page.text_content("#offline [data-branch=pdf]"))
-            self.assertNotIn("本次无此类文件", page.text_content("#offline [data-branch=text]"))
-            # a stage at work lights only in the branch of the file
+            card = lambda selector: page.locator("#offline "+selector).first
+            self.assertIn("本次无此类文件", card("[data-branch=pdf][data-stage=render]").inner_text())
+            self.assertNotIn("本次无此类文件", card("[data-branch=text][data-stage=chunk]").inner_text())
+            clean(1)
             # at work, finished and failed cards look as they do in the online chain
             page.evaluate("buildState.active=['pdf/chunk','doc'];buildState.ran=['parse','pdf/chunk','doc','text/chunk'];"
                           "buildState.failed=['image'];lamps()")
-            card = lambda selector: page.locator("#offline "+selector).first
             state = lambda selector: (card(selector).get_attribute("class"), card(selector).locator("em").inner_text())
-            self.assertIn("skipped", state("[data-branch=pdf] [data-stage=chunk]")[0])  # no such file
-            self.assertEqual(state("[data-branch=text] [data-stage=chunk]"), ("done", "完成 done"))
+            self.assertIn("skipped", state("[data-branch=pdf][data-stage=chunk]")[0])  # no such file
+            self.assertEqual(state("[data-branch=text][data-stage=chunk]"), ("done", "完成 done"))
             self.assertEqual(state("[data-stage=doc]"), ("running", "运行 running"))
             self.assertEqual(state("[data-stage=image]"), ("failed", "失败 failed"))
             self.assertEqual(state("[data-stage=parse]"), ("done", "完成 done"))
@@ -1177,25 +1211,29 @@ class OcrUi(unittest.TestCase):
             self.assertEqual(online[0], online[1])
             page.evaluate("buildState.active=[];buildState.ran=[];buildState.failed=[];lamps()")
             self.assertEqual(state("[data-stage=doc]"), ("waiting", "建库时执行"))
+            # a stage at work lights only in the branch of the file
             page.evaluate("buildState.active=['pdf/chunk'];lamps()")
-            lamp = lambda kind: page.locator(
-                f"#offline [data-branch={kind}] [data-stage=chunk] .lamp").first.get_attribute("data-lamp")
+            lamp = lambda kind: card(f"[data-branch={kind}][data-stage=chunk] .lamp").get_attribute("data-lamp")
             self.assertEqual((lamp("pdf"), lamp("text") == "green"), ("green", False))
-            self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
 
             page.select_option("#libPipeline", "textpdf")
             page.select_option("#libImpl", "own")
-            self.assertEqual(page.evaluate(shape), dict(
-                text=["chunk"], pdf=["pdftext", "render", "pipeline", "chunk"]))
-            self.assertEqual(page.evaluate(ends)[1][0], "doc")
+            self.assertEqual(page.evaluate(shape), dict(text=["chunk"], pdf=["pdftext", "render", "pipeline", "chunk"]))
             self.assertEqual(page.locator("#offline [data-stage=doc]").count(), 1)
+            clean()
+            # too narrow: the diagram scrolls, it does not wrap
+            wide = row()
             for width in (1024, 375):
                 page.set_viewport_size(dict(width=width, height=900))
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"), width)
+                self.assertEqual(len(row()), len(wide), width)
+                clean()
 
+            page.set_viewport_size(dict(width=1600, height=1000))
             page.select_option("#libPipeline", "plain")
-            self.assertEqual(page.evaluate(shape), {})
-            self.assertFalse(page.evaluate("document.querySelector('#offline').classList.contains('branched')"))
+            self.assertEqual(page.evaluate(shape), dict(text=["chunk"]))
+            self.assertEqual(len(row()), 1)
+            clean()
             browser.close()
 
     def test_the_pipeline_decides_what_ocr_is_offered(self):
