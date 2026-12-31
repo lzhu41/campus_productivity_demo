@@ -5,6 +5,7 @@ import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest import mock
 
 import sysload as load
 
@@ -47,14 +48,53 @@ class LoadTests(unittest.TestCase):
         one = [c["title"] for c in load.grid(records[:1], 1000, 1200)["charts"]]
         self.assertIn("独显 B70 利用率", one)
 
-    def test_an_older_copy_is_made_anew_while_the_samples_last(self):
-        fresh = dict(charts=[1])
+    def test_an_older_copy_is_made_anew_only_while_the_samples_reach_all_of_it(self):
+        def copy(values, **more):
+            return dict(start=0, step=200, size=len(values),
+                        charts=[dict(title="t", unit="%", lines=[dict(name="n", v=values)])], **more)
+        whole, fresh = copy([1, 2, 3, None]), copy([4, 5, 6, None])
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder)/"t.json"
-            path.write_text(json.dumps(dict(charts=[0])), "utf-8")
-            self.assertEqual(load.stored(folder, "t", lambda: None), dict(charts=[0]))
-            self.assertEqual(load.stored(folder, "t", lambda: fresh)["charts"], [1])
-            self.assertEqual(load.stored(folder, "t", lambda: self.fail("kept"))["charts"], [1])
+            path.write_text(json.dumps(whole), "utf-8")
+            # gone, only the tail left, only the padding left: the file is not touched
+            for left in (None, copy([None, None, 6, None]), copy([None, None, None, 7])):
+                got = load.stored(folder, "t", lambda: left)
+                self.assertEqual((got["charts"], got["note"]), (whole["charts"], load.OLD_NOTE), left)
+                self.assertEqual(json.loads(path.read_text("utf-8")), whole)
+            self.assertEqual(load.stored(folder, "t", lambda: fresh)["charts"], fresh["charts"])
+            again = load.stored(folder, "t", lambda: self.fail("kept"))
+            self.assertEqual(again["charts"], fresh["charts"])
+            self.assertNotIn("note", again)
+
+    def test_clearing_out_old_copies_never_fails_the_visitor(self):
+        def make():
+            return dict(charts=[1])
+        real = Path.stat
+
+        def stat(path, *args, **kwargs):
+            if path.stem == "gone":  # removed by another visitor between the listing and the look
+                path.unlink(missing_ok=True)
+                raise FileNotFoundError(str(path))
+            return real(path, *args, **kwargs)
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(load, "KEEP", 2):
+            for name in ("a", "b", "c", "gone", "pinned"):
+                (Path(folder)/(name+".json")).write_text("{}", "utf-8")
+            os.utime(Path(folder)/"pinned.json", (1, 1))
+            os.utime(Path(folder)/"a.json", (2, 2))
+            with mock.patch.object(Path, "stat", stat):
+                self.assertEqual(load.stored(folder, "new", make, ("pinned",))["charts"], [1])
+            kept = sorted(p.stem for p in Path(folder).iterdir())
+            self.assertEqual(len(kept), 3, kept)
+            self.assertIn("pinned", kept)
+            self.assertNotIn("a", kept)
+            with mock.patch.object(Path, "unlink", side_effect=PermissionError("in use")) as unlink:
+                load.trim(Path(folder), ())
+            self.assertTrue(unlink.called)
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(load, "KEEP", 1), \
+                ThreadPoolExecutor(2) as pool:
+            for _ in range(20):
+                for done in [pool.submit(load.stored, folder, name, make) for name in ("x", "y")]:
+                    self.assertEqual(done.result(timeout=10)["charts"], [1])
 
     def test_two_visitors_of_a_new_record_both_get_it(self):
         both = threading.Barrier(2)

@@ -479,40 +479,62 @@ def tunnel(forward, host):
 
 START = """
 python3 - <<'PY'
-import json, time, urllib.request
+import json, os, time, urllib.request
 base = "http://127.0.0.1:48860/"
 op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 token = json.loads(op.open(urllib.request.Request(base+"session", b"{}", {"Content-Type": "application/json"}), timeout=60).read())["token"]
 def rows():
     return json.loads(op.open(base+"services", timeout=60).read())["services"]
-# Required: the basic services off the card and the large model. A card also holds the large
-# model, so its other services may not fit; a service the workbench does not manage is not for this hardware.
+# Required: the large model when the site has one, and the basic services off the card. A card also
+# holds the large model, so its other services may not fit; a service the workbench does not manage
+# is not for this hardware. A service the broker cannot speak for stays in the list: what was
+# required once is not dropped by a later look.
+large = os.environ.get("CAMPUS_LARGE") == "1"
 def chain(r):
     return "/OVMS/" in r["id"] or r["id"] == "B70/vLLM"
-def required(r):
-    return r["id"] == "B70/vLLM" or not r["id"].startswith("B70/")
-for row in [r for r in rows() if chain(r) and r["managed"] and r["state"] == "stopped"]:
-    body = json.dumps(dict(id=row["id"], action="start", confirm=True)).encode()
-    headers = {"Content-Type": "application/json", "X-Workspace": token, "X-Campus-UI": "1"}
-    try:
-        op.open(urllib.request.Request(base+"service", body, headers), timeout=400).read()
-        print("started", row["id"], flush=True)
-    except OSError as exc:
-        print("not started", row["id"], getattr(exc, "read", lambda: b"")().decode()[:200], flush=True)
+def unknown(r):
+    return bool(r.get("unknown"))
+needed, started = {"B70/vLLM"} if large else set(), set()
+def look():
+    final = [r for r in rows() if chain(r)]
+    needed.update(r["id"] for r in final if not r["id"].startswith("B70/") and (r["managed"] or unknown(r)))
+    for row in [r for r in final if r["managed"] and r["state"] == "stopped" and r["id"] not in started]:
+        started.add(row["id"])
+        body = json.dumps(dict(id=row["id"], action="start", confirm=True)).encode()
+        headers = {"Content-Type": "application/json", "X-Workspace": token, "X-Campus-UI": "1"}
+        try:
+            op.open(urllib.request.Request(base+"service", body, headers), timeout=400).read()
+            print("started", row["id"], flush=True)
+        except OSError as exc:
+            print("not started", row["id"], getattr(exc, "read", lambda: b"")().decode()[:200], flush=True)
+    return final
+look()
 for attempt in range(30):
     time.sleep(60 if not attempt else 10)
-    final = rows()
-    needed = [r for r in final if chain(r) and r["managed"] and required(r)]
-    if not any(r["state"] == "loading" for r in needed):
+    final = look()
+    seen = {r["id"]: r for r in final}
+    if final and not any(i not in seen or unknown(seen[i]) or seen[i]["state"] == "loading" for i in needed):
         break
-print("online", sum(r["state"] == "online" for r in final), "of", len(final))
-for r in final:
+every = rows()
+final = [r for r in every if chain(r)]
+seen = {r["id"]: r for r in final}
+print("online", sum(r["state"] == "online" for r in every), "of", len(every))
+for r in every:
     if r["state"] in ("fault", "loading"):
         print(r["id"], r["state"], r.get("error") or r.get("reason") or "")
-failed = [r["id"] for r in needed if r["state"] != "online"]
-others = [r for r in final if chain(r) and r["managed"] and not required(r)]
-print(f"必需 {len(needed)-len(failed)}/{len(needed)} 就绪；可选 {sum(r['state'] == 'online' for r in others)}/{len(others)}；"
-      f"本机硬件不适用 {sum(chain(r) and not r['managed'] for r in final)}")
+def ready(ident):
+    r = seen.get(ident)
+    return bool(r) and r["state"] == "online" and not unknown(r)
+failed = sorted(i for i in needed if not ready(i))
+if not final:
+    failed = ["服务清单为空"]
+for i in failed:
+    if i in needed and (i not in seen or unknown(seen[i])):
+        print(i, "状态无法确认（代理不可用或清单缺项）")
+others = [r for r in final if r["managed"] and r["id"] not in needed]
+unfit = sum(not r["managed"] and not unknown(r) and r["id"] not in needed for r in final)
+print(f"必需 {sum(map(ready, needed))}/{len(needed)} 就绪；可选 {sum(r['state'] == 'online' for r in others)}/{len(others)}；"
+      f"本机硬件不适用 {unfit}")
 if failed:
     print("REQUIRED-FAILED " + " ".join(failed))
 PY
@@ -551,7 +573,8 @@ def provision(host, ident, name, port, hub_port, llm_dir=None, own_card=False, p
               f"systemctl --user disable -q --now {remote}; rm $HOME/.config/systemd/user/{remote}.service\nfi\n")
     subprocess.run(["bash", "-c", "set -e\n"+remove+install(local)], check=True, capture_output=True, timeout=60)
     step("启动模型容器")
-    output = run(host, "sleep 5\n"+START, timeout=1800).strip()
+    large = int(bool(card or local_model))
+    output = run(host, f"sleep 5\nexport CAMPUS_LARGE={large}\n"+START, timeout=1800).strip()
     print(output, flush=True)
     for line in output.splitlines():
         if line.startswith("REQUIRED-FAILED "):

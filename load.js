@@ -123,6 +123,7 @@ function buildLoad(){
   item.append(mark,`${loadStage(key)} ${loadShown.kind==='task'&&spent.length>1?`${count(spent.length)} 次 · 平均 ${num(total/spent.length)}`:num(total)} ms`);return item;
  }));
  if(timeline.lanes.length>LOAD_LANES)timeline.node.firstChild.append(el('small',`另有 ${count(timeline.lanes.length-LOAD_LANES)} 条并发泳道未画出（汇总表包含它们）`));
+ if(loadData.note)$('#loadToggles').append(el('small',loadData.note,'loadNote'));
  // say why a whole kind of curve is missing, rather than leave a gap
  if(!loadData.charts.some(c=>c.title.includes('按服务')))
   $('#loadToggles').append(el('small','这个任务运行时还没有记录分服务数据，所以只有整机曲线（没有按模型服务拆分的 CPU、内存、显存和 GPU 曲线）。重新执行一次任务就能看到。','loadNote'));

@@ -78,7 +78,7 @@ class HubTests(unittest.TestCase):
         script = provision.START.split("<<'PY'\n")[1].rsplit("PY\n", 1)[0]
         row = lambda ident, state, managed=True: dict(id=ident, state=state, managed=managed)
 
-        def outcome(*looks):
+        def outcome(*looks, large=False):
             left = list(looks)
 
             class Handler(BaseHTTPRequestHandler):
@@ -101,7 +101,8 @@ class HubTests(unittest.TestCase):
             with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
                 threading.Thread(target=server.serve_forever, daemon=True).start()
                 out = io.StringIO()
-                with mock.patch.object(time, "sleep", lambda s: None), contextlib.redirect_stdout(out):
+                with mock.patch.object(time, "sleep", lambda s: None), contextlib.redirect_stdout(out), \
+                        mock.patch.dict(os.environ, CAMPUS_LARGE=str(int(large))):
                     exec(script.replace("127.0.0.1:48860", f"127.0.0.1:{server.server_address[1]}"), {})
                 server.shutdown()
             return out.getvalue()
@@ -111,8 +112,24 @@ class HubTests(unittest.TestCase):
         said = outcome([], slow, ready)
         self.assertNotIn("REQUIRED-FAILED", said)
         self.assertIn("必需 1/1 就绪；可选 0/1；本机硬件不适用 1", said)
-        self.assertIn("REQUIRED-FAILED B70/vLLM", outcome([row("B70/vLLM", "fault")]))
+        self.assertIn("REQUIRED-FAILED B70/vLLM", outcome([row("B70/vLLM", "fault")], large=True))
         self.assertIn("REQUIRED-FAILED CPU/OVMS/embed", outcome(slow))
+        # A broker that cannot speak for the services is not the same as services not for this hardware.
+        embed, llm = row("CPU/OVMS/embed", "online"), row("B70/vLLM", "online")
+        lost = lambda r, state="fault": dict(r, state=state, managed=False, unknown=True)
+        for looks in ([[lost(embed), lost(llm)]], [[lost(embed, "loading"), llm]],
+                      [[embed, llm, row("CPU/OVMS/rerank", "loading")], [embed, llm]],
+                      [[dict(embed, state="loading"), llm], [lost(embed), llm]],
+                      [[embed, dict(llm, state="loading")], [embed]], [[embed]], [[]]):
+            said = outcome(*looks, large=True)
+            self.assertIn("REQUIRED-FAILED", said, looks)
+            self.assertNotIn("必需 0/0", said)
+        self.assertIn("状态无法确认", outcome([lost(embed), llm], large=True))
+        self.assertNotIn("REQUIRED-FAILED", outcome([lost(embed), llm], [embed, llm], large=True))
+        unfit = row("B70/vLLM", "fault", False)
+        said = outcome([embed, unfit, row("NPU/OVMS/asr", "stopped", False)])
+        self.assertIn("必需 1/1 就绪；可选 0/0；本机硬件不适用 2", said)
+        self.assertNotIn("REQUIRED-FAILED", said)
 
     def test_an_incomplete_model_folder_is_copied_again(self):
         import model_catalog

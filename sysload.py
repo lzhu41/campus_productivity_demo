@@ -15,6 +15,7 @@ PAD_MS = 3000  # a little before and after, to see the machine settle
 POINTS = 1500
 KEEP = 300
 VERSION = 2  # of a kept copy: 2 tells the cards of one model apart
+OLD_NOTE = "旧版记录：同型号的多张卡可能合并为一条曲线"
 
 
 def grid(records, start, end):
@@ -129,9 +130,36 @@ def of_run(samples, record):
     return cut(samples, start, end, lanes or [dict(name="建库", bars=[[start, end, "建库"]])])
 
 
+def sampled(data):
+    """The slots of the grid for which a copy holds any reading."""
+    return {i for chart in data["charts"] for line in chart["lines"]
+            for i, value in enumerate(line["v"]) if value is not None}
+
+
+def covers(data, kept):
+    return all(data.get(key) == kept.get(key) for key in ("start", "step", "size")) and sampled(kept) <= sampled(data)
+
+
+def trim(folder, pinned):
+    """Drop the oldest copies over KEEP. Another visitor may be doing the same; no failure here
+    takes a chart away from the one who asked."""
+    ages = []
+    for path in folder.glob("*.json"):
+        try:
+            if path.stem not in pinned:
+                ages.append((path.stat().st_mtime, path))
+        except OSError:
+            pass
+    for _, old in sorted(ages)[:-KEEP]:
+        try:
+            old.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def stored(folder, name, make, pinned=()):
     """The kept copy, or one made now if the sampler's file still covers the task. A copy of an
-    earlier version is made anew, and stays when it no longer can be."""
+    earlier version is made anew, unless the samples left no longer reach all that it shows."""
     path = Path(folder)/(name+".json")
     kept = None
     try:
@@ -141,8 +169,11 @@ def stored(folder, name, make, pinned=()):
     except (OSError, ValueError):
         pass
     data = make()
+    old = kept and dict(kept, note=OLD_NOTE)
     if not data or not data["charts"]:
-        return kept or data
+        return old or data
+    if kept and kept.get("charts") and not covers(data, kept):
+        return old
     data = dict(data, version=VERSION)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     # a file of its own: two visitors may open the same record at once
@@ -153,7 +184,5 @@ def stored(folder, name, make, pinned=()):
         os.replace(part, path)
     finally:
         Path(part).unlink(missing_ok=True)
-    unpinned = [p for p in path.parent.glob("*.json") if p.stem not in pinned]
-    for old in sorted(unpinned, key=lambda p: p.stat().st_mtime)[:-KEEP]:
-        old.unlink(missing_ok=True)
+    trim(path.parent, pinned)
     return data

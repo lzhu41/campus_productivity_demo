@@ -28,7 +28,7 @@ class FakePage:
                 raise self.hold
             return dict(held=True)
         self.asked.append(path)
-        reply = dict(services=[]) if self.services is None else self.services
+        reply = dict(services=[dict(id="a", state="stopped", name="a")]) if self.services is None else self.services
         if isinstance(reply, BaseException):
             raise reply
         return reply
@@ -70,7 +70,7 @@ class ReleaseTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             apply.idle(rows+[dict(id="B70/vLLM", state="loading", name="B70/vLLM")])
 
-    def switching(self, page, write_units=True, fail=None, old_answers=True):
+    def switching(self, page, write_units=True, fail=None, old_answers=True, state=None):
         """Run apply.switch on fixtures, with `fail` = (step, exception) raised once at that step."""
         home = self.root/"home"
         units = home/".config/systemd/user"
@@ -108,7 +108,7 @@ class ReleaseTest(unittest.TestCase):
 
         real_write = Path.write_text
         with mock.patch.object(apply, "point", point), mock.patch.object(apply, "systemctl", systemctl), \
-                mock.patch.object(apply, "answers", answers), mock.patch.object(apply, "active", lambda: True), \
+                mock.patch.object(apply, "answers", answers), mock.patch.object(apply, "active", mock.Mock(side_effect=state, return_value=True)), \
                 mock.patch.object(apply.os, "readlink", lambda path: self.pointer), \
                 mock.patch.object(Path, "is_symlink", lambda path: path == self.root/"running"), \
                 mock.patch.object(Path, "home", lambda: home), mock.patch.object(Path, "write_text", write), \
@@ -126,7 +126,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertFalse((units/f"{apply.UNITS[2]}.service").exists())
 
     def test_a_page_that_cannot_be_shown_idle_is_not_switched(self):
-        for reply in (TimeoutError(), ValueError("not JSON"), {}, [1]):
+        for reply in (TimeoutError(), ValueError("not JSON"), {}, [1], dict(services=[]), dict(services={})):
             with self.subTest(reply=reply):
                 self.setUp()
                 page = FakePage(services=reply)
@@ -135,6 +135,29 @@ class ReleaseTest(unittest.TestCase):
                 self.assert_untouched()
                 self.assertEqual(self.commands, [])
                 self.assertEqual(page.asked, ["begin", "services", "end"])
+
+    def test_only_a_service_that_is_certainly_down_needs_no_check(self):
+        def shown(text, code=0):
+            done = mock.Mock(returncode=code, stdout=text)
+            with mock.patch.object(apply.subprocess, "run", return_value=done), \
+                    mock.patch.object(apply.os, "getuid", lambda: 0, create=True):
+                return apply.active()
+        self.assertTrue(shown("LoadState=loaded\nActiveState=active\n"))
+        for down in ("LoadState=loaded\nActiveState=inactive\n", "LoadState=loaded\nActiveState=failed\n",
+                     "LoadState=not-found\nActiveState=inactive\n"):
+            self.assertFalse(shown(down))
+        for text, code in (("", 1), ("", 0), ("LoadState=loaded\nActiveState=activating\n", 0),
+                           ("LoadState=loaded\nActiveState=deactivating\n", 0),
+                           ("LoadState=error\nActiveState=inactive\n", 0)):
+            with self.subTest(text=text), self.assertRaisesRegex(SystemExit, "无法确认"):
+                shown(text, code)
+
+    def test_a_state_that_cannot_be_read_changes_nothing(self):
+        page = FakePage()
+        with self.assertRaisesRegex(SystemExit, "无法确认"):
+            self.switching(page, state=SystemExit("无法确认页面服务状态"))
+        self.assert_untouched()
+        self.assertEqual((self.commands, page.asked), ([], []))
 
     def test_a_page_with_a_task_refuses_the_hold(self):
         page = FakePage(hold=urllib.error.HTTPError("u", 409, "busy", {}, None))

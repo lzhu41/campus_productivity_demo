@@ -73,21 +73,35 @@ def answers(page, version, seconds=120):
 
 
 def active():
-    """Whether the web service runs. One that does not has no task and no in-process model to lose."""
+    """Whether the web service runs. Only a unit that is certainly down (or not there yet) has no
+    task and no in-process model to lose; anything that cannot be told stops the update."""
     env = dict(os.environ, XDG_RUNTIME_DIR=f"/run/user/{os.getuid()}")
-    return subprocess.run(["systemctl", "--user", "is-active", "--quiet", "campus-unified"], env=env).returncode == 0
+    try:
+        done = subprocess.run(["systemctl", "--user", "show", "campus-unified", "-p", "LoadState", "-p", "ActiveState"],
+                              env=env, capture_output=True, text=True, timeout=60)
+        state = dict(line.split("=", 1) for line in done.stdout.split() if "=" in line) if not done.returncode else {}
+    except (OSError, subprocess.SubprocessError):
+        state = {}
+    load, current = state.get("LoadState"), state.get("ActiveState")
+    if current == "active":
+        return True
+    if current in ("inactive", "failed") and load in ("loaded", "not-found"):
+        return False
+    raise SystemExit(f"无法确认页面服务状态（{load or '?'}/{current or '?'}），停止更新；没有做任何改动")
 
 
 def maintenance(page, action):
     """Keep the running page from taking a task while it is switched; an older page cannot be asked."""
     try:
-        page.call("maintenance", dict(action=action))
+        reply = page.call("maintenance", dict(action=action))
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
             return False
         if exc.code == 409:
             raise SystemExit("有任务在运行，稍后再更新；没有做任何改动")
         raise
+    if action == "begin" and reply.get("held") is not True:
+        raise ValueError("the page did not confirm the hold")
     return True
 
 
@@ -107,7 +121,13 @@ def quiet(page):
     held = False
     try:
         held = maintenance(page, "begin")
-        return idle(page.call("services")["services"]), held
+        rows = page.call("services")["services"]
+        if not isinstance(rows, list) or not rows:
+            raise ValueError("no service list")
+        found = idle(rows)
+        if not held:
+            print("旧版页面没有维护接口：只按当前快照判断空闲，此后到重启前进入的任务会被打断")
+        return found, held
     except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException) as exc:
         release(page, held)
         raise SystemExit(f"无法确认页面空闲（{type(exc).__name__}），停止更新；没有做任何改动")
