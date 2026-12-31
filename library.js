@@ -400,7 +400,7 @@ function modelView(){
  $('#libImplNote').textContent=noOcr()?'':(vl()
   ?(impl()==='vl'?'PaddleOCR 官方 PaddleOCRVL 流水线（v1.8）：版面模型 PP-DocLayoutV4 在 CPU 上找出各区域，PaddleOCR-VL-1.8 识别正文、表格和公式，输出 Markdown；版面里的图和图表区域裁出来进图像索引。'
      +(whole()?'整条部署时版面和识别（OpenVINO，FP16）在同一个进程，只支持核显。':'识别模型单独一个服务：B70 上用 vLLM（FP16），核显上用 OpenVINO（FP16），没有 CPU 版。')
-    :'zhaohb/paddleocr_vl_ov 的整条 OpenVINO 流水线：同一页的区域成批识别（每批 8 个）；版面模型是它的 PP-DocLayoutV3（OpenVINO），不是官方的 V4，结果会有差别。')+'PDF 每页渲染后整页识别；扫描页另外整页进图像索引，图片文件和插图不做 OCR。'
+    :'zhaohb/paddleocr_vl_ov 的整条 OpenVINO 流水线：同一页的区域成批识别（每批 8 个）；版面模型是它的 PP-DocLayoutV3（OpenVINO），不是官方的 V4，结果会有差别。')+'PDF 每页渲染后整页识别；图像索引只收版面分析框出的图和图表，扫描页也不整页收（旧版建的库里可能还有整页图，重建后没有）。图片文件和插图不做 OCR。'
   :official()
   ?`PaddleOCR 3.8.0 通用 OCR 流水线原样执行：pypdfium2 放大 2 倍渲染 → 方向分类 → 扭曲矫正 → PP-OCRv5 mobile 检测 → 行方向分类 → 识别；${whole()?'全部在一个服务进程内执行':'只有推理交给模型服务'}。`
   :`本项目实现：固定尺寸输入、长行切段、pdftoppm 渲染。${whole()?'检测、识别和前后处理在一个服务进程内；渲染仍在建库程序内。':''}`)+missing;
@@ -437,6 +437,7 @@ function pipelineView(picture){
  buildState.vl=shown==='multimodal'?vlEmbed()||null:undefined;
  buildState.active=job.active||[];
  buildState.errors=job.errors||[];
+ buildState.running=running;
  // the cards are marked by the last build only while the diagram shows its pipeline
  const same=job.pipeline===shown;
  buildState.ran=same?job.ran||[]:[];
@@ -456,11 +457,11 @@ function pipelineView(picture){
  buildState.std=Object.fromEntries(stdKinds.map(([kind])=>[kind,stdService(kind,device(kind))]));
  buildState.vlSteps={layout:stdService('ocr_vl','CPU'),vlrec:vlRecogniser(device('vlrec'))};
  buildState.service=setup.deploy==='whole'?stdService(wholeRoles[setup.impl],device('whole'))||null:undefined;
- const signature=JSON.stringify([buildState.impl,buildState.deploy,buildState.service?.choice,buildState.service?.state,Object.values(buildState.std).map(s=>[s?.choice,s?.state]),Object.values(buildState.vlSteps).map(s=>[s?.choice,s?.state]),buildState.cut,buildState.chunk,buildState.pdf,light,picture?.id,picture?.state,shown,buildState.vl?.id,buildState.vl?.state,buildState.kinds]);
+ const signature=JSON.stringify([buildState.impl,buildState.deploy,buildState.service?.choice,buildState.service?.state,Object.values(buildState.std).map(s=>[s?.choice,s?.state]),Object.values(buildState.vlSteps).map(s=>[s?.choice,s?.state]),buildState.cut,buildState.chunk,buildState.pdf,running,light,picture?.id,picture?.state,shown,buildState.vl?.id,buildState.vl?.state,buildState.kinds]);
  if(signature!==shown02){
   shown02=signature;
-  const build=current&&(current.kind==='build'||offline.includes(current.options.role));
-  flow(offline,current?(build?displayRow(current)?.nodes:current.offline?.nodes):{},current?.reused);
+  // a build that is running has the diagram, whatever record is left open
+  flow(offline,current&&!running?(replaying()?displayRow(current)?.nodes:current.offline?.nodes):{},!running&&current?.reused);
  }else lamps();
 }
 function gates(online,fits){
@@ -517,13 +518,13 @@ const rate=(stages,key)=>{const row=stages.find(r=>r.key===key);return row&&acti
 const noText=r=>r.no_text_pages?` · 跳过 ${count(r.no_text_pages)} 页无文字层`:'';
 const noRead=r=>r.impl==='none'||r.ocr_used===false;
 const modeName=r=>r.mode==='parallel'?`并行（${noRead(r)?'解析':'OCR'} ${r.workers.ocr} · 文本 ${r.workers.doc}${hasImage(r.pipeline||'light')?` · 图像 ${r.workers.image}`:''}）`:'串行';
-const pipelineName=r=>pipelineNames[r.pipeline||'light']+(r.impl==='none'&&r.pipeline!=='plain'?' · 不使用 OCR':'')+(r.ocr_used===false&&r.impl!=='none'?' · 未调用 OCR':r.pdf==='ocr'?' · PDF 全部 OCR':'')+(r.chunking==='merge'?' · 合并短段落':'')+(cutName(r)==='400 / 40'?'':` · ${cutName(r)} 字`);
+const pipelineName=r=>pipelineNames[r.pipeline||'light']+(r.impl==='none'&&r.pipeline!=='plain'?' · 不使用 OCR':'')+(r.ocr_used===false&&r.impl!=='none'?(r.ocr_warmed?' · 仅预热 OCR，未识别文件':' · 未调用 OCR'):r.pdf==='ocr'?' · PDF 全部 OCR':'')+(r.chunking==='merge'?' · 合并短段落':'')+(cutName(r)==='400 / 40'?'':` · ${cutName(r)} 字`);
 const workers=()=>$('#libMode').value==='serial'?null:Object.fromEntries([...document.querySelectorAll('[data-stage-workers]')].map(s=>[s.dataset.stageWorkers,+s.value]));
 // Stage times of the running build, else of the latest recorded one.
 function perfView(){
  const last=data?.runs[0],live=busy(job.status);
  const warm=(job.stages||[]).find(r=>r.key==='warmup')?.ms||0;
- const run=live?{name:job.name,stages:job.stages||[],pipeline:job.pipeline,impl:job.impl,ocr_used:job.ocr_used,deploy:job.deploy,pdf:job.pdf,chunking:job.chunking,size:job.size,overlap:job.overlap,mode:job.mode,workers:job.workers,seconds:Math.max(0,(job.elapsed_s||0)-warm/1000),models:last?.name===job.name?last.models:{}}:last;
+ const run=live?{name:job.name,stages:job.stages||[],pipeline:job.pipeline,impl:job.impl,ocr_used:job.ocr_used,ocr_warmed:job.ocr_warmed,deploy:job.deploy,pdf:job.pdf,chunking:job.chunking,size:job.size,overlap:job.overlap,mode:job.mode,workers:job.workers,seconds:Math.max(0,(job.elapsed_s||0)-warm/1000),models:last?.name===job.name?last.models:{}}:last;
  $('#libPerfBox').hidden=!run?.stages.length;
  if(run?.stages.length)reportView(live?{...run,kinds:job.kinds}:run);
  if(!run?.stages.length)return;

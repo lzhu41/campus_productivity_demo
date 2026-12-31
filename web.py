@@ -968,6 +968,11 @@ class Handler(BaseHTTPRequestHandler):
                 notes.append(f"{label}的索引由 {built[role]} 生成，当前模型不同 / Model differs, rebuild")
             else:
                 usable[key] = ident
+        # a multimodal search is its whole chain or nothing: a part of it would pass for the result
+        if manifest.get("pipeline") == "multimodal" and set(usable) != set(keys):
+            names = {library.VL_EMBED: "多模态检索", "image": "图像检索", library.VL_RERANK: "多模态重排"}
+            notes += [f"{names[key]}未执行，未选模型 / No model picked" for key in keys if key not in ids]
+            raise InputError("；".join(notes))
         if not set(usable) - {"rerank", library.VL_RERANK}:
             raise InputError("；".join(notes))
         for ident in usable.values():

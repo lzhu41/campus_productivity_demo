@@ -638,7 +638,10 @@ class PipelineBuild(Folders):
                 (work/"scan.png").write_bytes(library.encode(np.full((40, 60, 3), 255, np.uint8), 64))
             return "图书馆文字层".encode() if cmd[0] == "pdftotext" else b"h\nh\n"
 
+        self.ocr_calls = 0
+
         def read_text(image, work, config, trace=None, layout=None):
+            self.ocr_calls += 1  # the warmup swallows what this raises
             if words is None:
                 raise AssertionError("OCR was called")
             return words
@@ -681,6 +684,7 @@ class PipelineBuild(Folders):
         # everything from the cache: nothing is called now, but what is published was read with it
         status, target, progress, _ = self.build("multimodal", mode="ocr")
         self.assertEqual((progress["reused"], progress["ocr_used"]), (progress["done"], False))
+        self.assertEqual((self.ocr_calls, progress["ocr_warmed"]), (0, False))  # nothing to read: no warmup
         self.assertTrue(target.manifest()["ocr_used"])
         self.assertFalse(library.runs(self.root/"runs.jsonl")[0]["ocr_used"])
 
@@ -690,7 +694,13 @@ class PipelineBuild(Folders):
         _, _, pictures, siglip = target.load()
         self.assertEqual((siglip.shape[0], target.vl_vectors().shape[0], pictures[0]["origin"]), (1, 1, "file"))
         self.assertFalse(target.manifest()["ocr_used"])
+        self.assertEqual((self.ocr_calls, progress["ocr_warmed"]), (0, False))
         self.assertFalse(library.libraries(self.root/"libraries")[0]["ocr_used"])
+
+    def test_a_text_layer_leaves_the_warmed_ocr_unused(self):
+        status, target, progress, _ = self.build("textpdf", words="warmup 123")
+        self.assertEqual((status, self.ocr_calls, progress["ocr_used"], progress["ocr_warmed"]), ("done", 1, False, True))
+        self.assertTrue(library.runs(self.root/"runs.jsonl")[0]["ocr_warmed"])
 
     def test_nothing_the_pipeline_reads_publishes_nothing_and_keeps_what_was_there(self):
         only = self.data/"c"
@@ -1378,6 +1388,44 @@ class RerankAlwaysRuns(unittest.TestCase):
                 for data in (dict(picture="aGk="), dict(query="q")):
                     handler.search_generation(target, data)
         self.assertEqual(used, [(True, "vl_rerank:CPU"), (False, "vl_rerank:CPU")])
+
+
+class MultimodalSearchIsWhole(unittest.TestCase):
+    """A multimodal search wants every service of its chain; it does not answer with a part of it."""
+
+    def test_a_missing_service_refuses_the_search(self):
+        import web
+        keys = dict(vllm_vl_embedding="vl", image="siglip", vllm_vl_rerank="rank")
+        built = dict(vllm_vl_embedding="m · INT8", image="m · INT8")
+
+        class Services:
+            last_use, bind = {}, staticmethod(lambda *a: None)
+        with tempfile.TemporaryDirectory() as tmp:
+            handler = web.Handler.__new__(web.Handler)
+            handler.server = mock.Mock()
+            target = library.Library(Path(tmp).resolve(), "demo")
+
+            def refused(data, ids, online, signature, said):
+                handler.library_services = lambda data, wanted: (
+                    Services(), {}, {k: ("m", "INT8") for k in ids}, ids,
+                    {i: 1 for i in online}, {}, "siglip", None)
+                manifest = dict(signature=signature, pipeline="multimodal")
+                with mock.patch.object(web, "office") as office, \
+                        mock.patch.object(library, "query_picture", lambda data: "aGk="), \
+                        mock.patch.object(target, "load", lambda: ([], None, [], None)), \
+                        mock.patch.object(target, "manifest", lambda: manifest):
+                    with self.assertRaisesRegex(InputError, said):
+                        handler.search_generation(target, data)
+                    office.assert_not_called()
+            words, picture, everyone = dict(query="q"), dict(picture="aGk="), set(keys.values())
+            for data in (words, picture):
+                refused(data, keys, everyone-{"rank"}, built, "多模态重排未执行，服务未启动")
+                refused(data, {k: v for k, v in keys.items() if k != "vllm_vl_rerank"}, everyone, built,
+                        "多模态重排未执行，未选模型")
+                refused(data, keys, everyone-{"vl"}, built, "多模态检索未执行")
+                refused(data, keys, everyone, dict(built, vllm_vl_embedding="other"), "Model differs")
+            refused(picture, keys, everyone-{"siglip"}, built, "图像检索未执行")
+            refused(picture, keys, everyone, dict(built, image="other"), "Model differs")
 
 
 class OcrRequired(unittest.TestCase):

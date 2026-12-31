@@ -1195,7 +1195,17 @@ class OcrUi(unittest.TestCase):
             # parsing comes first, left of the three kinds of file, which stand in one column
             lefts = page.eval_on_selector_all("#offline .tag,#offline [data-stage=parse]", "a=>a.map(n=>n.offsetLeft+n.offsetWidth/2)")
             self.assertEqual((len(lefts), lefts[0] < min(lefts[1:]), max(lefts[1:])-min(lefts[1:]) < 2), (4, True, True))
-            clean(1)
+            clean(2)
+            # the cropped figures reach both picture models, each on a line that can be told apart
+            up = page.evaluate("""() => { const q=s=>document.querySelector('#offline '+s);
+                const paths=[...q('.wired').querySelectorAll('path.wire')].map(p=>p.getAttribute('d'));
+                const from=n=>{const e=q(n);return `M${e.offsetLeft+e.offsetWidth} ${e.offsetTop+Math.round(e.offsetHeight/2)}`};
+                const turn=d=>+d.slice(0,d.indexOf('V')).match(/(\\d+)\\D*$/)[1];
+                const crop=paths.filter(d=>d.startsWith(from('[data-stage=figures]')));
+                const words=paths.find(d=>d.startsWith(from('[data-branch=pdf][data-stage=chunk]')));
+                return [crop.length,Math.min(...crop.map(turn))-turn(words)] }""")
+            self.assertEqual(up[0], 2)
+            self.assertGreater(up[1], 8)
             # three rows: text with its model, pictures with theirs, PDF below both
             middle = lambda selector: page.eval_on_selector(f"#offline {selector}", "n=>n.offsetTop+n.offsetHeight/2")
             for tag, stage in (("text", "doc"), ("image", "image")):
@@ -1216,7 +1226,7 @@ class OcrUi(unittest.TestCase):
             card = lambda selector: page.locator("#offline "+selector).first
             self.assertIn("本次无此类文件", card("[data-branch=pdf][data-stage=render]").inner_text())
             self.assertNotIn("本次无此类文件", card("[data-branch=text][data-stage=chunk]").inner_text())
-            clean(1)
+            clean(2)
             # at work, finished and failed cards look as they do in the online chain
             page.evaluate("buildState.active=['pdf/chunk','doc'];buildState.ran=['parse','pdf/chunk','doc','text/chunk'];"
                           "buildState.failed=['image'];lamps()")
@@ -1236,6 +1246,14 @@ class OcrUi(unittest.TestCase):
             page.evaluate("buildState.active=['pdf/chunk'];lamps()")
             lamp = lambda kind: card(f"[data-branch={kind}][data-stage=chunk] .lamp").get_attribute("data-lamp")
             self.assertEqual((lamp("pdf"), lamp("text") == "green"), ("green", False))
+
+            # a question left open in 04 does not take the diagram from the build; a replayed build does
+            page.evaluate("buildState.active=['doc'];current={kind:'chain',status:'done',options:{},route:{},nodes:{}};lamps()")
+            self.assertEqual(state("[data-stage=doc]"), ("running", "运行 running"))
+            page.evaluate("buildState.active=[];lamps();current={kind:'build',status:'done',options:{},route:{}};"
+                          "buildState.active=['doc'];lamps()")
+            self.assertEqual(state("[data-stage=doc]")[0], "waiting")
+            page.evaluate("current=null;buildState.active=[];lamps()")
 
             page.select_option("#libPipeline", "textpdf")
             page.select_option("#libImpl", "own")

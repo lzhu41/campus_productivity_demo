@@ -662,6 +662,7 @@ class Library:
         out, published = None, False
         ocr = impl != "none"
         called, read = [], []  # OCR was called by this build; files that were read with OCR
+        warmed = []  # it was warmed up, which by itself reads no file
         ocr_config = api.config.get("ocr", {}) if ocr else None
         done, failed, today, broken = {}, [], date.today().isoformat(), []
         progress.update(total=len(files), done=0, reused=0, chunks=0, images=0, failed=failed,
@@ -693,9 +694,40 @@ class Library:
             if cancel.is_set() or broken:
                 raise Stopped
 
+        def identify(shown):
+            return hashlib.sha1(shown.encode()).hexdigest()[:16]
+
+        def cache_key(path):
+            info = path.stat()
+            # the way PDFs were read is part of what a cached file is
+            return [info.st_size, info.st_mtime_ns, pipeline,
+                    *([] if spec["ocr_pictures"] else ["no-pic-ocr"]),
+                    *(["ocr"] if pdf == "ocr" else []),
+                    *(["layout-figures"] if "image" in branches else []),
+                    *([impl] if impl != "own" else []),
+                    *(["whole"] if deploy == "whole" else []),
+                    *(["merge"] if chunking == "merge" else []),
+                    *([size, overlap] if (size, overlap) != (UNNAMED_SIZE, UNNAMED_OVERLAP) else [])]
+
+        def unread(shown, path):
+            """A file OCR is for that no earlier generation can give."""
+            kind = TYPES[path.suffix.lower()]
+            if kind not in spec["types"] or not (kind == "pdf" or kind == "image" and spec["ocr_pictures"]):
+                return False
+            ident = identify(shown)
+            if ident in STORE.distrusted(root):
+                return True
+            try:
+                key = cache_key(path)
+            except OSError:
+                return False
+            return not any(source.cached(ident, key, signature) for source in sources)
+
         async def warm(work):
             """First calls are slower; keep them out of the stage times."""
             start = time.perf_counter()
+            # OCR is warmed only for a file that will be read, not for a folder without PDFs or all cached
+            reads = ocr and any(unread(shown, path) for shown, path in files.items())
             try:
                 with lit("doc"):
                     if "vl" in branches:
@@ -706,7 +738,8 @@ class Library:
                 import numpy as np
                 image = np.full((96, 320, 3), 255, np.uint8)
                 cv2.putText(image, "warmup 123", (12, 60), cv2.FONT_HERSHEY_SIMPLEX, 1.4, (0, 0, 0), 2)
-                if ocr:
+                if reads:
+                    warmed.append(True)
                     with lit("ocr"):
                         # every official pipeline process loads now, not during the first files
                         count = (workers or {}).get("ocr", 1) if impl == "official" else 1
@@ -853,18 +886,9 @@ class Library:
                 if cancel.is_set() or broken:
                     return
                 progress["current"] = shown
-                ident = hashlib.sha1(shown.encode()).hexdigest()[:16]
+                ident = identify(shown)
                 try:
-                    info = path.stat()
-                    # the way PDFs were read is part of what a cached file is
-                    key = [info.st_size, info.st_mtime_ns, pipeline,
-                           *([] if spec["ocr_pictures"] else ["no-pic-ocr"]),
-                           *(["ocr"] if pdf == "ocr" else []),
-                           *(["layout-figures"] if "image" in branches else []),
-                           *([impl] if impl != "own" else []),
-                           *(["whole"] if deploy == "whole" else []),
-                           *(["merge"] if chunking == "merge" else []),
-                           *([size, overlap] if (size, overlap) != (UNNAMED_SIZE, UNNAMED_OVERLAP) else [])]
+                    key = cache_key(path)
                     entry = None
                     if ident not in STORE.distrusted(root):
                         for source in sources:  # one entry comes from one generation
@@ -1009,7 +1033,7 @@ class Library:
                     progress["warnings"].append(dict(file="", reason="新的断点未保存 / Checkpoint not saved"))
             STORE.end(root)
             progress["published"] = published
-            progress["ocr_used"] = bool(called)
+            progress["ocr_used"], progress["ocr_warmed"] = bool(called), bool(warmed)
             if not published and state != "done":
                 resumable = status(root)[2]
                 said = ["已取消"] if state == "stopped" else []
@@ -1026,7 +1050,7 @@ class Library:
                               images=progress["images"], seconds=round(time.monotonic()-started, 3),
                               errors=list(progress.get("error_log", [])), kinds=progress["kinds"],
                               pipeline=pipeline, impl=impl, deploy=deploy, pdf=pdf, chunking=chunking, size=size, overlap=overlap, mode="parallel" if workers else "serial",
-                              ocr_used=bool(called), note=progress.get("note", ""),
+                              ocr_used=bool(called), ocr_warmed=bool(warmed), note=progress.get("note", ""),
                               workers=workers, config=config,
                               models={k: v for k, v in (models or {}).items() if k != "doc_model"},
                               stages=table(), timeline=timeline(spans, zero))

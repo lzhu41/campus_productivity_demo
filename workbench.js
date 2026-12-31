@@ -49,7 +49,7 @@ function setPaused(value){
 let draftRoute={},panelKey=null,working=false;
 // What library.js knows about a build: the stages at work and broken, and the picture model
 // of a multimodal pipeline (undefined when the pipeline has no picture stage).
-const buildState={active:[],errors:[],image:undefined,vl:undefined,pdf:undefined,chunk:undefined,cut:undefined,impl:undefined,std:{},deploy:undefined,service:undefined};
+const buildState={active:[],errors:[],image:undefined,vl:undefined,pdf:undefined,chunk:undefined,cut:undefined,impl:undefined,std:{},deploy:undefined,service:undefined,running:false};
 const lampNames={green:'运行中',yellow:'待命',grey:'未启动',loading:'加载中',red:'错误'};
 const steps={offline:{},online:{}};
 let services=[],serviceTime=null,operator=false,fresh=false,endpointId,revision=0,jobs=[];
@@ -980,9 +980,11 @@ function buildKey(node){
  const stage=k==='pipeline'||k==='layout'||k==='vlrec'||k.startsWith('std_')?'ocr':k;
  return branch?`${branch}/${stage}`:stage;
 }
+const replaying=()=>!!current&&(current.kind==='build'||offline.includes(current.options.role));
 // A build highlights the cards of 02 the way a question highlights those of the online chain.
 function buildMark(node){
- if(current||node.matches('.empty'))return;  // a test task picked in history marks its own
+ // a replayed test or build record marks its own cards; a question left open does not take the diagram
+ if(replaying()&&!buildState.running||node.matches('.empty'))return;
  const key=buildKey(node),state=buildState.active.includes(key)?'running':buildState.failed?.includes(key)?'failed':
   buildState.ran?.includes(key)?'done':null;
  const caption=node.querySelector('em');
@@ -1005,7 +1007,7 @@ function lampState(node){
  else{
   const stand=side==='online'?vlService(k):undefined;
   used=stand!==undefined?[stand]:(k==='ocr'?ocrRoles:[k]).filter(isModel)
-   .map(key=>current?endpointFor(key,current.route[key]):effective(key));
+   .map(key=>current&&!(side==='offline'&&buildState.running)?endpointFor(key,current.route[key]):effective(key));
  }
  const build=side==='offline',stage=buildKey(node);
  if(used.some(s=>s?.state==='fault')||build&&buildState.errors.includes(stage)||node.classList.contains('failed'))return 'red';
@@ -1183,7 +1185,7 @@ function wired(make){
   if(node.matches('.empty'))node.append(el('small','本次无此类文件'));
   return node;
  };
- const wire=(from,to,branch,after,under)=>edges.push({from,to,branch,after,under});
+ const wire=(from,to,branch,after,under,own)=>edges.push({from,to,branch,after,under,own});
  const pdfRow=multimodal?3:2,first=3;
  const parse=put(pick('parse'),1,`1 / span ${plain?1:pdfRow}`);
  const chunks=plain?3:first+reading.length,models=plain?4:chunks+1;
@@ -1208,7 +1210,8 @@ function wired(make){
   wire(at,words,'pdf');wire(words,doc,'pdf');
   if(multimodal){
    const crop=put(pick('figures'),chunks,4,'pdf');
-   wire(at,crop,'pdf');wire(crop,doc,'pdf');wire(crop,pictures,'pdf',null,true);
+   wire(at,crop,'pdf');wire(crop,doc,'pdf',null,false,true);
+   grid.classList.add('forked');wire(crop,pictures,'pdf',null,true);
   }
  }
  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
@@ -1219,7 +1222,8 @@ function wired(make){
  return [grid];
 }
 // Each line leaves a node to the right, turns in the gap after it and enters the next from the left;
-// one that goes under a node turns up below its middle and enters from there.
+// one that goes under a node turns up below its middle and enters from there. A line with its own
+// rail turns further right and enters lower, so that it does not run along another into the same node.
 function drawWires(svg,edges){
  const shape=(tag,attributes)=>{
   const node=document.createElementNS(svg.namespaceURI,tag);
@@ -1228,10 +1232,10 @@ function drawWires(svg,edges){
  };
  const middle=n=>n.offsetTop+Math.round(n.offsetHeight/2);
  const parts=[],lines=[],right=n=>n.offsetLeft+n.offsetWidth;
- for(const {from,to,branch,after,under} of edges){
+ for(const {from,to,branch,after,under,own} of edges){
   if(!from.offsetWidth||!to.offsetWidth)continue;  // folded away
-  const x=right(from),turn=under?to.offsetLeft+Math.round(to.offsetWidth/2):right(after||from)+11,end=to.offsetLeft;
-  const start=middle(from),stop=under?to.offsetTop+to.offsetHeight:middle(to);
+  const x=right(from),turn=under?to.offsetLeft+Math.round(to.offsetWidth/2):right(after||from)+(own?25:11),end=to.offsetLeft;
+  const start=middle(from),stop=under?to.offsetTop+to.offsetHeight:middle(to)+(own?24:0);
   // a pixel of rounding is no step
   lines.push({x,turn,end,start,under,stop:Math.abs(stop-start)<3?start:stop,kind:buildState.kinds?.[branch]===false?'wire empty':'wire'});
  }
