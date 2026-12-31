@@ -369,6 +369,32 @@ class Build(Folders):
         self.assertEqual(session.indexes, {"own": "kept"})
         self.assertFalse((session.root/ident).exists())
 
+    @unittest.skipUnless(importlib.util.find_spec("faiss"), "faiss required")
+    def test_a_library_of_an_older_manifest_is_searched_and_published(self):
+        from campus import load
+        from types import SimpleNamespace
+        api = Api()
+        api.model = "e"
+        _, target, _ = self.build(api)
+        path = target.path/"manifest.json"
+        built = json.loads(path.read_text("utf-8"))
+        later = ("pipeline", "impl", "ocr_used", "pdf", "chunking", "size", "overlap")
+        for old in (None, "light", "text"):
+            manifest = {k: v for k, v in built.items() if k not in later}
+            path.write_text(json.dumps(dict(manifest, **{"pipeline": old} if old else {})), "utf-8")
+            with self.subTest(pipeline=old):
+                row = library.libraries(self.root/"libraries")[0]
+                self.assertEqual((row["pipeline"], row["size"]), (old or "light", library.UNNAMED_SIZE))
+                chunks, matrix, _, _ = target.load()
+                self.assertEqual(library.nearest(chunks, matrix, vector("图书馆"), 1)[0]["file"],
+                                 "datasets/a/deep/two.txt")
+                session = SimpleNamespace(root=self.root/f"old-{old}", indexes={}, index_specs={}, index_pipelines={})
+                session.root.mkdir()
+                library.publish(self.root/"libraries", session)
+                (ident,) = session.indexes
+                self.assertEqual(session.index_pipelines[ident], old or "light")
+                self.assertTrue(load(session.root/ident, api)(vector("图书馆")))
+
     def test_bad_file_is_listed_and_cancel_keeps_progress(self):
         (self.data/"a"/"bad.txt").write_bytes(b"\xff\xfe\x00")
         status, _, progress = self.build(Api())

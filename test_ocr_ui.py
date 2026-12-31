@@ -101,15 +101,16 @@ class OcrUi(unittest.TestCase):
             self.assertEqual(page.evaluate("route().query_embedding"), "UHD770")
             browser.close()
 
-    def page_for(self, pw, session, services, board, library=False):
+    def page_for(self, pw, session, services, board, library=False, pipeline="textpdf"):
         """The page on fixtures; every request is answered here, so none reaches the network."""
         html = Path("index.html").read_text("utf8").replace("{{mode}}", "external")
         html = html.replace("{{report}}", "false").replace("{{samples}}", "false")
         browser = pw.chromium.launch(channel=os.getenv("BROWSER_CHANNEL"))
         page = browser.new_page()
         page.set_default_timeout(5000)
-        if library:  # an empty browser would start on the multimodal pipeline, whose OCR is PaddleOCR-VL only
-            page.add_init_script("if(!localStorage.libraryPipeline)localStorage.libraryPipeline='textpdf'")
+        # an empty browser would start on the multimodal pipeline, whose OCR is PaddleOCR-VL only
+        if library and pipeline:  # None: as a browser that was never here
+            page.add_init_script(f"if(!localStorage.libraryPipeline)localStorage.libraryPipeline='{pipeline}'")
         page.route("**/*", lambda r: r.fulfill(status=404, body=""))
         page.route("http://fixture/", lambda r: r.fulfill(content_type="text/html", body=html))
         for name in ("workbench.js", "deployment.js", "load.js", *(["library.js"] if library else [])):
@@ -133,9 +134,10 @@ class OcrUi(unittest.TestCase):
         page.route("**/board", on_board)
         return browser, page
 
-    def open(self, pw, session, services, board=None, library=False):
+    def open(self, pw, session, services, board=None, library=False, pipeline="textpdf"):
         board = board if board is not None else [s["id"] for s in services]
-        browser, page = self.page_for(pw, session, services, dict(list=board, active=None, combos=[]), library)
+        browser, page = self.page_for(pw, session, services, dict(list=board, active=None, combos=[]), library,
+                                      pipeline)
         previews = []
 
         def preview(r):
@@ -209,6 +211,24 @@ class OcrUi(unittest.TestCase):
             page.reload()
             page.wait_for_function("document.querySelector('#libChips small')?.textContent.startsWith('4.0 s')")
             browser.close()
+    def test_b_the_first_visit_picks_a_pipeline_the_machine_can_run(self):
+        plain = [service(f"CPU/{role}", [role], "CPU") for role in ("det", "rec", "doc")]
+        able = plain+[service("B70/vl", ["vllm_vl_embedding", "vl_embedding"], "B70", pictures=True),
+                      service("B70/rank", ["vl_rerank"], "B70", pictures=True)]
+        with sync_playwright() as pw:
+            for services, stored, shown in ((able, None, "multimodal"), (plain, None, "textpdf"),
+                                            (able, "light", "textpdf"), (able, "text", "textpdf")):
+                with self.subTest(vl=services is able, stored=stored):
+                    browser, page, _ = self.open(pw, session_for(services, ["det", "rec", "doc"]), services,
+                                                 library=True, pipeline=stored)
+                    self.library(page)
+                    page.goto("http://fixture/")
+                    page.wait_for_function(f"document.querySelector('#libPipeline').value==='{shown}'")
+                    page.wait_for_selector('#serviceList [data-endpoint]', state="attached")
+                    self.assertEqual(page.input_value("#libPipeline"), shown)
+                    self.assertEqual(page.is_disabled('#libPipeline option[value="multimodal"]'), services is plain)
+                    browser.close()
+
     def test_a_02_offers_only_the_models_of_the_device_boxes(self):
         services = [service("CPU/rr", ["rerank"], "CPU"), service("UHD770/rr", ["rerank"], "UHD770", "stopped")]
         with sync_playwright() as pw:
