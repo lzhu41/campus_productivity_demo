@@ -249,6 +249,7 @@ def install_models(host, root, config, name, card):
     for entry in [e for e in wanted if e["memory"] >= memory]:
         print(f"内存 {memory} GB 装不下 {entry['title']}，跳过", flush=True)
     wanted = [e for e in wanted if e["memory"] < memory]
+    missing = []
     have = set(present(host, root, wanted))
     need = sum(e["size"] for e in wanted if e["id"] not in have and e["parts"])
     free = int(run(host, "df -BG --output=avail $HOME | tail -1 | tr -dc 0-9").strip())
@@ -262,6 +263,7 @@ def install_models(host, root, config, name, card):
             if not all(Path(BARN.get(p["path"], "/nonexistent")).is_dir() if p["kind"] == "dir"
                        else (BUNDLE/"images"/p["archive"]).is_file() for p in entry["parts"]):
                 print("cifa 模型仓库里没有 "+entry["title"]+"，跳过", flush=True)
+                missing.append(entry)
                 continue
         for part in entry["parts"]:
             if part["kind"] == "dir":
@@ -269,6 +271,11 @@ def install_models(host, root, config, name, card):
             else:
                 load_image(host, part["ref"], part["archive"])
         done.append(entry["id"])
+    required = [e["title"] for e in missing if e["required"]]
+    if missing:
+        print(f"模型仓库缺 {len(missing)} 项（必需 {len(required)}，可选 {len(missing)-len(required)}）", flush=True)
+    if required:
+        raise Failed("缺少必需模型 "+"、".join(required))
     return done
 
 
@@ -478,7 +485,13 @@ op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 token = json.loads(op.open(urllib.request.Request(base+"session", b"{}", {"Content-Type": "application/json"}), timeout=60).read())["token"]
 def rows():
     return json.loads(op.open(base+"services", timeout=60).read())["services"]
-for row in [r for r in rows() if ("/OVMS/" in r["id"] or r["id"] == "B70/vLLM") and r["managed"] and r["state"] == "stopped"]:
+# Required: the basic services off the card and the large model. A card also holds the large
+# model, so its other services may not fit; a service the workbench does not manage is not for this hardware.
+def chain(r):
+    return "/OVMS/" in r["id"] or r["id"] == "B70/vLLM"
+def required(r):
+    return r["id"] == "B70/vLLM" or not r["id"].startswith("B70/")
+for row in [r for r in rows() if chain(r) and r["managed"] and r["state"] == "stopped"]:
     body = json.dumps(dict(id=row["id"], action="start", confirm=True)).encode()
     headers = {"Content-Type": "application/json", "X-Workspace": token, "X-Campus-UI": "1"}
     try:
@@ -486,12 +499,22 @@ for row in [r for r in rows() if ("/OVMS/" in r["id"] or r["id"] == "B70/vLLM") 
         print("started", row["id"], flush=True)
     except OSError as exc:
         print("not started", row["id"], getattr(exc, "read", lambda: b"")().decode()[:200], flush=True)
-time.sleep(60)
-final = rows()
+for attempt in range(30):
+    time.sleep(60 if not attempt else 10)
+    final = rows()
+    needed = [r for r in final if chain(r) and r["managed"] and required(r)]
+    if not any(r["state"] == "loading" for r in needed):
+        break
 print("online", sum(r["state"] == "online" for r in final), "of", len(final))
 for r in final:
     if r["state"] in ("fault", "loading"):
         print(r["id"], r["state"], r.get("error") or r.get("reason") or "")
+failed = [r["id"] for r in needed if r["state"] != "online"]
+others = [r for r in final if chain(r) and r["managed"] and not required(r)]
+print(f"必需 {len(needed)-len(failed)}/{len(needed)} 就绪；可选 {sum(r['state'] == 'online' for r in others)}/{len(others)}；"
+      f"本机硬件不适用 {sum(chain(r) and not r['managed'] for r in final)}")
+if failed:
+    print("REQUIRED-FAILED " + " ".join(failed))
 PY
 """
 
@@ -528,7 +551,11 @@ def provision(host, ident, name, port, hub_port, llm_dir=None, own_card=False, p
               f"systemctl --user disable -q --now {remote}; rm $HOME/.config/systemd/user/{remote}.service\nfi\n")
     subprocess.run(["bash", "-c", "set -e\n"+remove+install(local)], check=True, capture_output=True, timeout=60)
     step("启动模型容器")
-    print(run(host, "sleep 5\n"+START, timeout=1800).strip(), flush=True)
+    output = run(host, "sleep 5\n"+START, timeout=1800).strip()
+    print(output, flush=True)
+    for line in output.splitlines():
+        if line.startswith("REQUIRED-FAILED "):
+            raise Failed("必需服务未就绪 "+line.split(" ", 1)[1])
     step(f"完成: http://cifa.sh.intel.com:{port}/")
 
 

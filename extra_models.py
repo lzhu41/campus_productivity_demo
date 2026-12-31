@@ -148,8 +148,13 @@ def recogniser(worker):
     url = worker.ready["url"]
 
     def read(png):
-        reply = httpx.post(url+"/chat/completions", json=vllm_pooling.ocr_body(png), timeout=120, trust_env=False)
-        return reply.raise_for_status().json()["choices"][0]["message"]["content"]
+        # the inference thread answers a RuntimeError and goes on; anything else would end it
+        try:
+            reply = httpx.post(url+"/chat/completions", json=vllm_pooling.ocr_body(png), timeout=120,
+                               trust_env=False)
+            return reply.raise_for_status().json()["choices"][0]["message"]["content"]
+        except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as exc:
+            raise RuntimeError("Recogniser failed") from exc
     read.url, read.worker = url, worker
     return read
 

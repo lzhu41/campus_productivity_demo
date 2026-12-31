@@ -75,6 +75,13 @@ class ObserveTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(services.settle("doc", "online", "7"), "online")
         self.assertEqual(services.settle("doc", "busy", "7"), "online")
         self.assertEqual(services.settle("doc", "busy", "8"), "fault", "another process on the port")
+        self.assertEqual(services.settle("doc", "busy", None), "fault", "first silence, socket unknown")
+        self.assertEqual(services.settle("new", "busy", None), "fault", "never answered, socket unknown")
+        services.settle("doc", "online", "7")
+        self.assertEqual(services.settle("doc", "fault", "7"), "fault")  # e.g. another model answers
+        self.assertEqual(services.settle("doc", "busy", "7"), "fault", "what it answered before is void")
+        self.assertEqual(services.settle("both", "online", (None, "i")), "online")
+        self.assertEqual(services.settle("both", "busy", (None, "i")), "fault")
 
         def unbound(request):
             raise httpx.ConnectError("fixture socket absent", request=request)

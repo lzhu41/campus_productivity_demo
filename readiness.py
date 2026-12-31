@@ -323,11 +323,14 @@ class Services:
     def settle(self, ident, state, identity):
         """A service at full load answers its probe late. The same one that answered before is
         still online; anything else that stays silent is a fault."""
-        if state == "online":
+        known = all(identity) if isinstance(identity, tuple) else bool(identity)
+        if state == "busy":
+            return "online" if known and self.answered.get(ident) == identity else "fault"
+        if state == "online" and known:
             self.answered[ident] = identity
-        if state != "busy":
-            return state
-        return "online" if self.answered.get(ident) == identity else "fault"
+        else:  # said to be faulty or stopped: what it answered before no longer counts
+            self.answered.pop(ident, None)
+        return state
 
     async def observe(self, chosen):
         if not chosen:
@@ -352,6 +355,7 @@ class Services:
             # Without a broker verdict the endpoint itself is still observed.
             if managed and not managed.get("foreign"):
                 if managed.get("state") != "online":
+                    self.answered.pop(ident, None)
                     return managed.get("state", "fault"), None
                 state, socket_id = await see(ident)
                 state = self.settle(ident, state, (socket_id, managed.get("instance")))

@@ -199,13 +199,18 @@ async def ask(args, api, search, ms):
     with stage(ms, "answer"):
         answer = await api.answer(question, events, {k: v["text"] for k, v in selected.items()}, ms, **more)
         refs = list(dict.fromkeys(re.findall(r"\[(\d+)\]", answer)))
+        # the schedule can only be cited when it was looked up, whether or not it held anything
+        looked_up = plan.get("tool") == "calendar"
+        cited = looked_up and "[日程]" in answer
         if history:
             # a follow-up may only rework what was already said, so it is kept and marked, not thrown away
             refs = [k for k in refs if k in selected]
-            if not refs and "[日程]" not in answer:
+            if not refs and not cited:
                 answer += "\n（这一轮的回答没有引用本次检索到的资料）"
-        elif any(k not in selected for k in refs) or (not refs and "[日程]" not in answer):
+        elif any(k not in selected for k in refs) or (not refs and not cited):
             raise ValueError("回答缺少有效引用")
+        if not looked_up and "[日程]" in answer:
+            answer += "\n（这一轮没有查询日程，[日程] 标注没有依据）"
         for key in refs:
             item = selected[key]
             page = f" · p.{item['page']}" if "page" in item else ""

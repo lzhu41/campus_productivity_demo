@@ -30,6 +30,37 @@ class CaseOne(unittest.IsolatedAsyncioTestCase):
             for expected in ("护目镜", "14:00", "[日程]", "[1] course/2030-04-08-lab.md#1"):
                 self.assertIn(expected, answer)
 
+    async def test_the_schedule_is_cited_only_when_it_was_looked_up(self):
+        class Api(Demo):
+            def __init__(self, plan, reply):
+                super().__init__()
+                self.planned, self.reply = plan, reply
+
+            async def plan(self, question, **_):
+                return self.planned
+
+            async def answer(self, *args, **_):
+                return self.reply
+
+        looked, skipped = dict(tool="calendar", date="2001-01-01"), dict(tool="none")
+        with tempfile.TemporaryDirectory() as tmp:
+            await campus.build(Path("samples/docs"), Path(tmp), Demo())
+            search = campus.load(Path(tmp), Demo())
+
+            def ask(plan, reply, history=None):
+                args = Namespace(text="实验", audio=None, calendar=Path("samples/calendar.json"), history=history)
+                return campus.ask(args, Api(plan, reply), search, {})
+            # looked up and found nothing is still looked up
+            self.assertEqual(await ask(looked, "这天没有安排 [日程]"), "这天没有安排 [日程]")
+            with self.assertRaises(ValueError):
+                await ask(skipped, "这天没有安排 [日程]")
+            self.assertIn("没有查询日程", await ask(skipped, "戴护目镜 [1][日程]"))
+            before = [dict(role="user", content="问"), dict(role="assistant", content="答")]
+            follow = await ask(skipped, "没有安排 [日程]", before)
+            for words in ("没有引用本次检索到的资料", "没有查询日程"):
+                self.assertIn(words, follow)
+            self.assertEqual(await ask(looked, "没有安排 [日程]", before), "没有安排 [日程]")
+
     def test_reject_write_before_read(self):
         with self.assertRaises(ValueError):
             campus.calendar(Path("missing"), {"tool": "write", "date": "2030-04-08"})

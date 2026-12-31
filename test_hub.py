@@ -50,6 +50,70 @@ class HubTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 hub.save_table(dict(platforms={"A": ["no-such-model"]}))
 
+    def test_a_missing_required_model_fails_the_deployment(self):
+        from unittest import mock
+        import provision
+        entry = lambda required: dict(id="m", title="m", precision="", memory=0, size=1, required=required,
+                                      parts=[dict(kind="dir", path="models/x")])
+
+        def run(host, script, timeout=900):
+            return "64\n" if "MemTotal" in script else "900\n" if script.startswith("df") else ""
+        for required in (False, True):
+            with mock.patch.object(provision, "run", run), mock.patch.object(provision, "BARN", {}), \
+                    mock.patch.object(provision.model_catalog, "selected", lambda *a: [entry(required)]):
+                if required:
+                    with self.assertRaises(provision.Failed):
+                        provision.install_models("h", "/r", None, "x", False)
+                else:
+                    self.assertEqual(provision.install_models("h", "/r", None, "x", False), [])
+
+    def test_a_required_service_that_does_not_come_up_is_reported(self):
+        import contextlib
+        import io
+        import threading
+        import time
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from unittest import mock
+        import provision
+        script = provision.START.split("<<'PY'\n")[1].rsplit("PY\n", 1)[0]
+        row = lambda ident, state, managed=True: dict(id=ident, state=state, managed=managed)
+
+        def outcome(*looks):
+            left = list(looks)
+
+            class Handler(BaseHTTPRequestHandler):
+                def log_message(self, *args):
+                    pass
+
+                def reply(self, value):
+                    data = json.dumps(value).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+
+                def do_POST(self):
+                    self.rfile.read(int(self.headers["Content-Length"]))
+                    self.reply(dict(token="t"))
+
+                def do_GET(self):
+                    self.reply(dict(services=left.pop(0) if len(left) > 1 else left[0]))
+            with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+                threading.Thread(target=server.serve_forever, daemon=True).start()
+                out = io.StringIO()
+                with mock.patch.object(time, "sleep", lambda s: None), contextlib.redirect_stdout(out):
+                    exec(script.replace("127.0.0.1:48860", f"127.0.0.1:{server.server_address[1]}"), {})
+                server.shutdown()
+            return out.getvalue()
+        card = row("B70/OVMS/embed", "fault")
+        slow = [row("CPU/OVMS/embed", "loading"), card]
+        ready = [row("CPU/OVMS/embed", "online"), card, row("x/OVMS/npu", "stopped", False)]
+        said = outcome([], slow, ready)
+        self.assertNotIn("REQUIRED-FAILED", said)
+        self.assertIn("必需 1/1 就绪；可选 0/1；本机硬件不适用 1", said)
+        self.assertIn("REQUIRED-FAILED B70/vLLM", outcome([row("B70/vLLM", "fault")]))
+        self.assertIn("REQUIRED-FAILED CPU/OVMS/embed", outcome(slow))
+
     def test_an_incomplete_model_folder_is_copied_again(self):
         import model_catalog
         from provision import whole

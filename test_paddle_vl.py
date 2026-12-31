@@ -20,6 +20,35 @@ import std_ocr
 import vllm_pooling
 
 
+class RecogniserTests(unittest.TestCase):
+    @unittest.skipUnless(importlib.util.find_spec("httpx"), "httpx required")
+    def test_a_failed_recognition_leaves_the_inference_thread_running(self):
+        import httpx
+        import queue
+        from concurrent.futures import Future
+
+        import ir_worker
+        request = httpx.Request("POST", "http://x")
+        replies = [httpx.Response(500, request=request), httpx.ReadTimeout("late"),
+                   httpx.Response(200, json={}, request=request),
+                   httpx.Response(200, json={"choices": [{"message": {"content": "字"}}]}, request=request)]
+
+        def post(*args, **kwargs):
+            reply = replies.pop(0)
+            if isinstance(reply, Exception):
+                raise reply
+            return reply
+        read = extra_models.recogniser(mock.Mock(ready=dict(url="http://x")))
+        jobs, futures = queue.Queue(), [Future() for _ in range(4)]
+        with mock.patch.object(httpx, "post", post):
+            threading.Thread(target=ir_worker.run_jobs, args=(jobs, read, "ocrvl_ov"), daemon=True).start()
+            for future in futures:
+                jobs.put(((b"png",), future))
+            for future in futures[:3]:
+                self.assertIsInstance(future.exception(timeout=10), RuntimeError)
+            self.assertEqual(json.loads(futures[3].result(timeout=10)[0]), "字")
+
+
 class BackendTests(unittest.TestCase):
     def test_each_pipeline_gets_its_layout_model_and_recogniser(self):
         folder = Path("/w/paddleocr-vl")
