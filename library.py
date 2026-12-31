@@ -14,17 +14,22 @@ new or changed.
 """
 import asyncio
 import base64
+import errno
 import functools
 import hashlib
 import importlib.util
+import io
 import itertools
 import json
+import logging
 import os
 import re
 import shutil
 import tempfile
 import threading
 import time
+import uuid
+import zipfile
 from contextlib import contextmanager, nullcontext
 from datetime import date
 from pathlib import Path
@@ -33,8 +38,11 @@ import std_ocr
 import vllm_pooling
 from campus import Trace, matrix, split_text
 from ingest import InputError, poppler
+from library_store import (LEGACY, STORE, Conflict, Fatal, Gone, adopt, folder, manifest_of, status,
+                           sync_generation)
 
 RUNS_LOCK = threading.Lock()  # a build finishing and a rename write the same file
+log = logging.getLogger("library")
 
 TYPES = {".txt": "text", ".md": "text", ".pdf": "pdf", ".png": "image", ".jpg": "image", ".jpeg": "image"}
 SAMPLES = Path("samples/library")
@@ -570,23 +578,35 @@ PAGE_STATS = ("no_text_pages", "scan_pages")  # counted for files taken from the
 
 
 class Library:
-    """One directory under private/libraries/: manifest, per-file cache and thumbnails."""
+    """One directory under private/libraries/: manifest, per-file cache and thumbnails.
 
-    def __init__(self, base, name):
+    Its content is in generations (library_store): gen names one, without it the published one."""
+
+    def __init__(self, base, name, gen=None):
         if not isinstance(name, str) or not NAME.fullmatch(name) or name.endswith((".", " ")):
             raise InputError("名称限 40 字内的文字、数字、空格、-、_、. / Invalid name")
-        self.name, self.path = name, base / name
+        self.name, self.base, self.root, self.gen = name, base, base/name, gen
+
+    @property
+    def path(self):
+        gen = self.gen or status(self.root)[1]
+        return folder(self.root, gen) if gen else self.root
 
     def manifest(self):
-        try:
-            return json.loads((self.path/"manifest.json").read_text("utf-8"))
-        except (OSError, ValueError):
-            return None
+        gen = self.gen or status(self.root)[1]
+        return manifest_of(self.root, gen) if gen else None
 
     def write(self, path, data):
+        """Always a new file: the old one may be shared with another generation."""
         tmp = path.with_name(path.name+".tmp")
-        tmp.write_bytes(data)
-        tmp.replace(path)
+        try:
+            tmp.write_bytes(data)
+            tmp.replace(path)
+        except OSError as exc:
+            tmp.unlink(missing_ok=True)
+            if exc.errno in (errno.ENOSPC, errno.EIO):
+                raise Fatal("写入失败 / Write failed: "+str(exc)[:200]) from exc
+            raise
 
     def cached(self, ident, key, signature):
         try:
@@ -595,6 +615,28 @@ class Library:
             return None
         complete = (self.path/"cache"/f"{ident}.npz").is_file()
         return entry if complete and entry["key"] == key and entry["signature"] == signature else None
+
+    def take(self, ident, key, signature, full, target):
+        """The cache entry of one file, carried into the target; None if it is not all there."""
+        import numpy as np
+        entry = self.cached(ident, key, signature)
+        if not entry:
+            return None
+        try:
+            with np.load(self.path/"cache"/f"{ident}.npz") as vectors:
+                for kind in ("text", "image", "vlimage"):
+                    vectors[kind]
+            names = [f"cache/{ident}.npz"]
+            for image in entry["images"]:
+                names.append(f"thumbs/{image['thumb']}.jpg")
+                if full:
+                    names.append(f"thumbs/{image['thumb']}.full.jpg")
+        except (OSError, ValueError, KeyError, TypeError, EOFError, zipfile.BadZipFile):
+            return None
+        names.append(f"cache/{ident}.json")
+        if not all((self.path/name).is_file() for name in names):
+            return None
+        return entry if adopt(self.path, target.path, names) else None
 
     async def build(self, files, skipped, dirs, signature, api, image_kind, progress, cancel, healthy,
                     reuse=False, models=None, runs=None, workers=None, config=None, pipeline="textpdf",
@@ -612,8 +654,13 @@ class Library:
         import numpy as np
         spec = PIPELINES[pipeline]
         branches = spec["branches"]
-        for sub in ("cache", "thumbs"):
-            (self.path/sub).mkdir(parents=True, exist_ok=True)
+        root = self.root
+        published, previous, pending = status(root)
+        if published == "broken":
+            raise InputError("资料库损坏，请删除后重建 / Library broken, delete it first")
+        prior = published != "never"
+        sources = [Library(self.base, self.name, gen) for gen in (previous, pending) if gen] if reuse else []
+        out, published = None, False
         ocr = impl != "none" and need_ocr is not False
         ocr_config = api.config.get("ocr", {}) if ocr else None
         done, failed, today, broken = {}, [], date.today().isoformat(), []
@@ -749,9 +796,9 @@ class Library:
                         spent["image_ms"] += (time.perf_counter()-start)*1000
                     for offset, (page, origin, image) in enumerate(batch, first):
                         thumb = f"{ident}-{offset}"
-                        (self.path/"thumbs"/f"{thumb}.jpg").write_bytes(encode(image, 240, 80))
+                        out.write(out.path/"thumbs"/f"{thumb}.jpg", encode(image, 240, 80))
                         if "vl" in branches:  # the reranker looks at the picture again when searching
-                            (self.path/"thumbs"/f"{thumb}.full.jpg").write_bytes(encode(image, VL_SIDE))
+                            out.write(out.path/"thumbs"/f"{thumb}.full.jpg", encode(image, VL_SIDE))
                         images.append(dict(page=page, origin=origin, thumb=thumb))
 
             async def embed_both():
@@ -779,9 +826,11 @@ class Library:
             entry = dict(file=shown, key=key, signature=signature, chunks=chunks, images=images, warnings=warnings,
                          **{name: trace.counts.get(name, 0) for name in PAGE_STATS})
             with lit("save"):
-                np.savez(self.path/"cache"/f"{ident}.npz", text=np.asarray(text_rows, dtype="float32"),
+                packed = io.BytesIO()
+                np.savez(packed, text=np.asarray(text_rows, dtype="float32"),
                          image=np.asarray(image_rows, dtype="float32"), vlimage=np.asarray(vl_rows, dtype="float32"))
-                self.write(self.path/"cache"/f"{ident}.json", json.dumps(entry, ensure_ascii=False).encode())
+                out.write(out.path/"cache"/f"{ident}.npz", packed.getvalue())
+                out.write(out.path/"cache"/f"{ident}.json", json.dumps(entry, ensure_ascii=False).encode())
             account(TYPES[path.suffix.lower()], files=1, pages=trace.counts.get("pages", 0),
                     page_ocr=trace.counts.get("page_ocr", 0), ocr_images=trace.counts.get("ocr", 0),
                     chunks=len(chunks), chars=sum(len(c["text"]) for c in chunks), images=len(images),
@@ -810,7 +859,12 @@ class Library:
                            *(["whole"] if deploy == "whole" else []),
                            *(["merge"] if chunking == "merge" else []),
                            *([size, overlap] if (size, overlap) != (UNNAMED_SIZE, UNNAMED_OVERLAP) else [])]
-                    entry = self.cached(ident, key, signature) if reuse else None
+                    entry = None
+                    if ident not in STORE.distrusted(root):
+                        for source in sources:  # one entry comes from one generation
+                            entry = source.take(ident, key, signature, "vl" in branches, out)
+                            if entry:
+                                break
                     if entry:
                         progress["reused"] += 1
                     else:
@@ -821,6 +875,9 @@ class Library:
                         finally:
                             shutil.rmtree(work, ignore_errors=True)
                 except Stopped:
+                    return
+                except Fatal as exc:
+                    broken.append(exc)
                     return
                 except Skipped as exc:
                     progress["skipped_count"] += 1
@@ -845,45 +902,113 @@ class Library:
                 progress["done"] += 1
                 progress["stages"] = table()
 
-        status, started = "failed", time.monotonic()
+        def checkpoint():
+            """Keep what this unpublished build finished, for the next one to reuse."""
+            shutil.rmtree(out.path/"index", ignore_errors=True)
+            for attempt in range(2):
+                if not done:
+                    return
+                out.prune(done)
+                out.write(out.path/"manifest.json", json.dumps(manifest(False), ensure_ascii=False).encode())
+                bad = sync_generation(self.base, root, out.gen)
+                if not bad:
+                    STORE.point(root, "PENDING", out.gen)
+                    return
+                discard(bad)
+
+        def discard(bad):
+            """Files that could not be made durable: their entries are computed again next time,
+            and never taken from another generation that shares them."""
+            idents = {path.name[:16] for path in bad if path.parent.name in ("cache", "thumbs")}
+            STORE.distrust(root, idents)
+            for ident in idents:
+                done.pop(ident, None)
+            out.prune(done)
+
+        def manifest(complete):
+            return dict(name=self.name, pipeline=pipeline, impl=impl, deploy=deploy, pdf=pdf, chunking=chunking,
+                        size=size, overlap=overlap, ocr_used=ocr, dirs=dirs, signature=signature,
+                        files=dict(sorted(done.items(), key=lambda item: item[1])), total=len(files),
+                        chunks=progress["chunks"], images=progress["images"], failed=failed[:200],
+                        skipped_count=progress["skipped_count"], complete=complete,
+                        updated=int(time.time()*1000), doc_model=list((models or {}).get("doc_model", [])),
+                        previous_published_gen=previous)
+
+        state, started = "failed", time.monotonic()
         idle_until = since = int(time.time()*1000)
         zero = time.perf_counter()
+        out = Library(self.base, self.name, STORE.begin(root))
         try:
+            for sub in ("cache", "thumbs"):
+                (out.path/sub).mkdir()
             with tempfile.TemporaryDirectory() as tmp:
                 await warm(Path(tmp))
                 started, since = time.monotonic(), int(time.time()*1000)
                 zero = time.perf_counter()
                 queue = iter(files.items())  # shared: each worker takes the next file
                 await asyncio.gather(*(worker(queue, tmp) for _ in range(inflight)))
-                if broken:
-                    raise broken[0]
-                status = "done" if progress["done"] == len(files) else "stopped"
             done = dict(sorted(done.items(), key=lambda item: item[1]))
-            manifest = dict(name=self.name, pipeline=pipeline, impl=impl, deploy=deploy, pdf=pdf, chunking=chunking, size=size, overlap=overlap,
-                            ocr_used=ocr,
-                            dirs=dirs, signature=signature, files=done,
-                            total=len(files),
-                            chunks=progress["chunks"], images=progress["images"], failed=failed[:200],
-                            skipped_count=progress["skipped_count"], complete=status == "done",
-                            updated=int(time.time()*1000), doc_model=list((models or {}).get("doc_model", [])))
             start = time.perf_counter()
-            if status == "done" and not done and not failed:  # nothing this pipeline reads: nothing changes
+            # cancelled, then a service lost, then nothing but failures, then nothing to read
+            if cancel.is_set():
+                state = "stopped"
+            elif broken:
+                raise broken[0]
+            elif not done and failed:
+                progress["note"] = "没有文件建库成功 / Every file failed"
+            elif not done:  # nothing this pipeline reads: nothing changes
+                state = "done"
                 progress["note"] = "0 个可索引文件：所选目录没有本流水线能处理的文件 / Nothing this pipeline reads"
-                if not self.manifest():
-                    shutil.rmtree(self.path, ignore_errors=True)
             else:
                 with lit("index"):
-                    self.index(done, api.model if hasattr(api, "model") else "", today)
+                    out.index(done, api.model if hasattr(api, "model") else "", today)
                 with lit("save"):
-                    self.write(self.path/"manifest.json", json.dumps(manifest, ensure_ascii=False).encode())
-                if status == "done":
-                    self.prune(done)
+                    out.write(out.path/"manifest.json", json.dumps(manifest(True), ensure_ascii=False).encode())
+                    out.prune(done)
+                    bad = sync_generation(self.base, root, out.gen)
+                    if bad:
+                        discard(bad)
+                        raise OSError(f"{len(bad)} 个文件写盘失败，未发布 / Files not durable, not published")
+                    if getattr(cancel, "commit", lambda: not cancel.is_set())():
+                        durable = STORE.point(root, "CURRENT", out.gen)
+                        published, state = True, "done"
+                        if not durable:
+                            progress["warnings"].append(dict(file="", reason="发布可能未持久化 / May not be durable"))
+                        STORE.drop_pending(root)
+                        STORE.trust(root)
+                    else:
+                        state = "stopped"
                 add("save", start, len(done))
             progress["stages"] = table()
-            return status
+            return state
+        except Exception as exc:
+            if published:  # it is out; what failed afterwards does not take that back
+                log.warning("after publishing %s: %s", self.name, exc)
+                progress["warnings"].append(dict(file="", reason=str(exc)[:200]))
+                return state
+            if cancel.is_set():
+                state = "stopped"
+                return state
+            raise
         finally:
+            if not published:
+                try:
+                    checkpoint()
+                except (OSError, Fatal) as exc:
+                    log.warning("checkpoint of %s: %s", self.name, exc)
+                    progress["warnings"].append(dict(file="", reason="新的断点未保存 / Checkpoint not saved"))
+            STORE.end(root)
+            progress["published"] = published
+            if not published and state != "done":
+                resumable = status(root)[2]
+                said = ["已取消"] if state == "stopped" else []
+                if prior:
+                    said += ["旧版仍可检索", *(["勾选“复用”可从断点续建"] if resumable else [])]
+                else:
+                    said += ["未发布（可续建）" if resumable else "未发布，无断点"]
+                progress["hint"] = "，".join(said)
             if runs:
-                record = dict(ts=int(time.time()*1000), name=self.name, dirs=dirs, status=status,
+                record = dict(ts=int(time.time()*1000), name=self.name, dirs=dirs, status=state, published=published,
                               files=progress["done"], total=len(files), failed=len(failed),
                               skipped=progress["skipped_count"], reused=progress["reused"], chunks=progress["chunks"],
                               **{name: progress[name] for name in PAGE_STATS},
@@ -900,8 +1025,12 @@ class Library:
                     except OSError:
                         pass  # no sample file: the record simply has no load figures
                     progress["resources"] = record.get("resources", [])
-                with RUNS_LOCK, runs.open("a", encoding="utf-8") as out:
-                    out.write(json.dumps(record, ensure_ascii=False)+"\n")
+                try:
+                    with RUNS_LOCK, runs.open("a", encoding="utf-8") as record_file:
+                        record_file.write(json.dumps(record, ensure_ascii=False)+"\n")
+                except OSError as exc:
+                    log.warning("run record of %s: %s", self.name, exc)
+                    progress["warnings"].append(dict(file="", reason="运行记录未保存 / Run record not saved"))
 
     def index(self, done, model, today):
         """The text index in the form the online chain reads (campus.load)."""
@@ -1022,24 +1151,48 @@ def nearest(rows, matrix, vector, limit):
     return [dict(rows[i], score=round(float(scores[i]), 4)) for i in order]
 
 
+class Job:
+    """One build as the server tracks it. It is also the build's cancel flag."""
+
+    def __init__(self, lock, number):
+        self.lock, self.number, self.id = lock, number, uuid.uuid4().hex
+        self.state, self.event = "running", threading.Event()
+        self.is_set, self.set, self.wait = self.event.is_set, self.event.set, self.event.wait
+
+    def commit(self):
+        """The point of no return: from here a cancel is refused."""
+        with self.lock:
+            if self.state != "running" or self.event.is_set():
+                return False
+            self.state = "committing"
+            return True
+
+
 class Builder:
-    """The one build of this server: a thread, its progress and its cancel flag."""
+    """The one build of this server: a thread, its progress and its job."""
 
     def __init__(self):
         self.lock = threading.Lock()
-        self.cancel = threading.Event()
         self.state = dict(status="idle")
+        self.job = None
+        self.boot = uuid.uuid4().hex  # a page tells a restarted server from an old answer
+        self.seq = self.jobs = self.list_ver = 0
 
     def view(self):
+        """A snapshot and its number, taken together: a later number is never older."""
         with self.lock:
             state = dict(self.state)
-        for key in ("failed", "skipped", "warnings"):
-            if key in state:
-                state[key] = list(state[key])
-        activity, running = state.pop("activity", {}), state["status"] == "running"
-        for key in ("errors", "error_log"):
-            if key in state:
-                state[key] = list(state[key])
+            for key in ("failed", "skipped", "warnings", "errors", "error_log"):
+                if key in state:
+                    state[key] = list(state[key])
+            activity = dict(state.pop("activity", {}))
+            if self.job:
+                state.update(id=self.job.id, job_seq=self.job.number)
+                if state["status"] == "running":
+                    state["status"] = self.job.state
+            self.seq += 1
+            state.update(seq=self.seq, boot=self.boot)
+        running = state["status"] in ("running", "cancelling", "committing")
         now = time.monotonic()
         if running:
             state["elapsed_s"] = round(now-state["started"], 1)
@@ -1048,22 +1201,48 @@ class Builder:
         state.pop("started", None)
         return state
 
+    def changed(self):
+        """The library list or the run records are different now."""
+        with self.lock:
+            self.list_ver += 1
+
+    def cancel(self, ident):
+        if not isinstance(ident, str) or not ident:
+            raise InputError("缺少任务标识 / job_id required")
+        with self.lock:
+            job = self.job
+            if not job or job.id != ident:
+                raise Conflict("不是当前任务 / Not the current job")
+            if job.state != "running":
+                raise Conflict(dict(committing="正在发布，无法取消 / Publishing",
+                                    cancelling="正在取消 / Already cancelling").get(job.state, "任务已结束 / Job has ended"))
+            job.state = "cancelling"
+            job.set()
+
     def start(self, name, work, finish, **shown):
         """work(progress, cancel) runs in its own thread and returns the final status."""
-        self.cancel.clear()
         progress = dict(shown, status="running", name=name, started=time.monotonic(), total=0, done=0)
         with self.lock:
+            self.jobs += 1
+            job = self.job = Job(self.lock, self.jobs)
             self.state = progress
 
         def run():
+            status, message = "failed", ""
             try:
-                status, message = work(progress, self.cancel), ""
+                status = work(progress, job)
             except Exception as exc:
-                status, message = "failed", str(exc)[:300] or type(exc).__name__
+                message = str(exc)[:300] or type(exc).__name__
             finally:
+                # the job has ended before its slot is free for the next one
+                with self.lock:
+                    if status == "failed" and job.state == "cancelling":
+                        status = "stopped"
+                    progress.update(elapsed_s=round(time.monotonic()-progress["started"], 1), message=message,
+                                    current="", status=status)
+                    job.state = status
+                    self.list_ver += 1
                 finish()
-            progress.update(elapsed_s=round(time.monotonic()-progress["started"], 1), message=message,
-                            current="", status=status)
 
         threading.Thread(target=run, daemon=True).start()
 
@@ -1072,34 +1251,43 @@ def libraries(base):
     rows = []
     for path in sorted(base.iterdir()) if base.is_dir() else []:
         try:
-            manifest = Library(base, path.name).manifest()
+            Library(base, path.name)
         except InputError:
             continue
-        if manifest:
-            rows.append(dict({k: manifest[k] for k in ("name", "dirs", "total", "chunks", "images",
-                                                       "complete", "updated", "failed", "signature")},
-                             files=len(manifest["files"]), pipeline=manifest.get("pipeline", "light"),
-                             impl=manifest.get("impl", "own"), ocr_used=manifest.get("ocr_used", True),
-                             pdf=manifest.get("pdf", "text"), chunking=manifest.get("chunking", "paragraph"),
-                             size=manifest.get("size", UNNAMED_SIZE), overlap=manifest.get("overlap", UNNAMED_OVERLAP)))
+        if not path.is_dir():
+            continue
+        with STORE.lock:  # the generation is not reclaimed while its manifest is read
+            published, gen, pending = status(path)
+            manifest = manifest_of(path, gen or pending) if gen or pending else None
+        if published == "broken":
+            manifest = dict(name=path.name, dirs=[], total=0, chunks=0, images=0, complete=False, updated=0,
+                            failed=[], signature={}, files={})
+        if not manifest:
+            continue
+        state = ("broken" if published == "broken" else "unpublished" if published == "never"
+                 else "pending" if pending else "ready")
+        rows.append(dict({k: manifest[k] for k in ("name", "dirs", "total", "chunks", "images",
+                                                   "complete", "updated", "failed", "signature")},
+                         files=len(manifest["files"]), pipeline=manifest.get("pipeline", "light"),
+                         impl=manifest.get("impl", "own"), ocr_used=manifest.get("ocr_used", True),
+                         pdf=manifest.get("pdf", "text"), chunking=manifest.get("chunking", "paragraph"),
+                         size=manifest.get("size", UNNAMED_SIZE), overlap=manifest.get("overlap", UNNAMED_OVERLAP),
+                         state=state))
     return rows
 
 
 def delete(base, name):
     library = Library(base, name)
-    if not library.manifest():
+    if not library.root.is_dir():
         raise InputError("资料库不存在 / Library not found")
-    shutil.rmtree(library.path)
+    STORE.remove([library.root])
 
 
 def clear(base):
     """Remove every library; the folders it was built from and the run records stay."""
-    removed = 0
-    for path in list(base.iterdir()) if base.is_dir() else []:
-        if path.is_dir() and not path.is_symlink():
-            shutil.rmtree(path)
-            removed += 1
-    return removed
+    roots = [path for path in (base.iterdir() if base.is_dir() else []) if path.is_dir() and not path.is_symlink()]
+    STORE.remove(roots)
+    return len(roots)
 
 
 def runs(path, limit=50):
@@ -1233,28 +1421,33 @@ def publish(base, session):
     """Offer each library's text index to this browser session, next to its own indexes.
 
     The online chain searches it with the models of the library's pipeline."""
-    wanted = {}
+    wanted = set()
     for path in sorted(base.iterdir()) if base.is_dir() else []:
         try:
-            manifest = Library(base, path.name).manifest()
+            Library(base, path.name)
+            with STORE.read(path) as gen:  # held until the index is copied
+                source = Library(base, path.name, gen)
+                manifest = source.manifest()
+                if not (manifest and manifest.get("doc_model") and (source.path/"index"/"manifest.json").is_file()):
+                    continue
+                version = manifest["updated"] if gen == LEGACY else gen
+                ident = "lib-"+hashlib.sha1(f"{path.name}:{version}".encode()).hexdigest()[:16]
+                wanted.add(ident)
+                if ident in session.indexes:
+                    continue
+                shutil.copytree(source.path/"index", session.root/ident, dirs_exist_ok=True)
+                if manifest.get("pipeline") == "multimodal":
+                    # its words were embedded by the multimodal model; a Runtime build used to record BGE's name
+                    copied = session.root/ident/"manifest.json"
+                    state = json.loads(copied.read_text("utf-8"))
+                    if state["model"] != vllm_pooling.MODELS[VL_EMBED][0]:
+                        state["model"] = vllm_pooling.MODELS[VL_EMBED][0]
+                        copied.write_text(json.dumps(state, ensure_ascii=False), "utf-8")
+                session.index_specs[ident] = tuple(manifest["doc_model"])
+                session.index_pipelines[ident] = manifest.get("pipeline", "light")
+                session.indexes[ident] = path.name
         except InputError:
             continue
-        if manifest and manifest.get("doc_model") and (path/"index"/"manifest.json").is_file():
-            ident = "lib-"+hashlib.sha1(f"{path.name}:{manifest['updated']}".encode()).hexdigest()[:16]
-            wanted[ident] = (path, manifest)
-    for ident, (path, manifest) in wanted.items():
-        if ident not in session.indexes:
-            shutil.copytree(path/"index", session.root/ident, dirs_exist_ok=True)
-            if manifest.get("pipeline") == "multimodal":
-                # its words were embedded by the multimodal model; a Runtime build used to record BGE's name
-                copied = session.root/ident/"manifest.json"
-                state = json.loads(copied.read_text("utf-8"))
-                if state["model"] != vllm_pooling.MODELS[VL_EMBED][0]:
-                    state["model"] = vllm_pooling.MODELS[VL_EMBED][0]
-                    copied.write_text(json.dumps(state, ensure_ascii=False), "utf-8")
-            session.index_specs[ident] = tuple(manifest["doc_model"])
-            session.index_pipelines[ident] = manifest.get("pipeline", "light")
-            session.indexes[ident] = path.name
     for ident in [i for i in session.indexes if i.startswith("lib-") and i not in wanted]:
         session.indexes.pop(ident)
         session.index_specs.pop(ident, None)
@@ -1262,9 +1455,11 @@ def publish(base, session):
         shutil.rmtree(session.root/ident, ignore_errors=True)
 
 
-def thumbnail(base, name, ident):
+def thumbnail(base, name, ident, gen):
+    """One picture of the generation a search answered from."""
     library = Library(base, name)
-    if not re.fullmatch(r"[0-9a-f]{16}-\d{1,5}", ident):
+    if not re.fullmatch(r"[0-9a-f]{16}-\d{1,5}", ident) or not gen:
         return None
-    path = library.path/"thumbs"/f"{ident}.jpg"
-    return path.read_bytes() if path.is_file() else None
+    with STORE.read(library.root, gen):
+        path = folder(library.root, gen)/"thumbs"/f"{ident}.jpg"
+        return path.read_bytes() if path.is_file() else None

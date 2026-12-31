@@ -175,6 +175,88 @@ class OcrUi(unittest.TestCase):
         page.route("**/library/job", lambda r: r.fulfill(json=dict(job=dict(status="idle"))))
         return posts
 
+    def test_late_answers_of_a_build_do_not_take_the_page_back(self):
+        services = [service("CPU/doc", ["doc"], "CPU"), service("CPU/rr", ["rerank"], "CPU")]
+        with sync_playwright() as pw:
+            browser, page, _ = self.open(pw, session_for(services, ["doc", "rerank"]), services, library=True)
+
+            def job(seq, status, done=0, ident="a", boot="one", **more):
+                return dict(seq=seq, status=status, done=done, total=9, id=ident, boot=boot, name=ident, **more)
+
+            def listed(version, *names, state="ready"):
+                rows = [dict(name=name, pipeline="textpdf", files=1, total=1, chunks=1, images=0, complete=True,
+                             updated=1700000000000, dirs=["sample"], state=state) for name in names]
+                return dict(libraries=rows, folders=[dict(id="sample", text=1)], datasets="/d", runs=[],
+                            presets=[], list_ver=version, boot=now["job"]["boot"], job=now["job"])
+            now = dict(job=job(1, "running", 1))
+            now["list"] = listed(1, "half", state="unpublished")
+            polls, synced, posted = [], [], []
+
+            def answer(r):
+                if r.request.method == "POST":
+                    posted.append(r.request.post_data_json)
+                    return r.fulfill(json=dict(job=now["job"]))
+                r.fulfill(json=dict(now["list"], job=now["job"]))
+
+            def polled(r):
+                polls.append(1)
+                r.fulfill(json=dict(job=now["job"]))
+
+            def session(r):
+                if r.request.method == "POST":
+                    synced.append(1)
+                r.fallback()
+            page.route("**/library", answer)
+            page.route("**/library/job", polled)
+            page.route("**/session", session)
+            page.goto("http://fixture/")
+            state = lambda: page.text_content("#libState")
+            shows = lambda words: page.wait_for_function(
+                "w => (document.querySelector('#libState').textContent+document.querySelector('#libSummary')"
+                ".textContent).includes(w)", arg=words, timeout=15000)
+
+            def settle():
+                seen = len(polls)
+                while len(polls) < seen+2:
+                    page.wait_for_timeout(200)
+            shows("文件 1 / 9")
+            self.assertIn("（未发布，可续建）", page.text_content("#libSelect"))
+            self.assertTrue(page.is_disabled("#libSearch"))
+            page.click("#libCancel")
+            page.wait_for_timeout(200)
+            self.assertEqual(posted[-1], dict(action="cancel", job_id="a"))
+            now["job"] = job(3, "running", 3)
+            shows("文件 3 / 9")
+            now["job"] = job(2, "running", 2)
+            settle()
+            self.assertIn("文件 3 / 9", page.text_content("#libSummary"))
+            now["job"] = job(4, "committing", 9)
+            shows("正在发布")
+            self.assertTrue(page.is_hidden("#libCancel"))
+            before = len(synced)
+            now["list"] = listed(3, "a")
+            now["job"] = job(6, "done", 9, published=True)
+            shows("建库完成")
+            page.wait_for_function("document.querySelector('#libSelect').value === 'a'")
+            now["job"] = job(5, "running", 5)  # answered before the build ended, arriving after
+            settle()
+            self.assertIn("建库完成", state())
+            self.assertEqual(len(synced), before+1)
+            now["list"] = listed(2, "old")  # an older list
+            page.eval_on_selector("#libReload", "e => e.click()")
+            page.wait_for_timeout(500)
+            self.assertNotIn("old", page.text_content("#libSelect"))
+            # a short build that was never seen running is wrapped up too, and publishes nothing here
+            now["list"] = listed(4, "a", "b", state="pending")
+            now["job"] = job(8, "stopped", ident="b", published=False, hint="已取消，旧版仍可检索")
+            shows("旧版仍可检索")
+            page.wait_for_function("document.querySelector('#libSelect').textContent.includes('有未完成的重建')")
+            self.assertEqual(len(synced), before+1)
+            # a restarted server numbers from the start again
+            now["job"] = job(1, "running", 7, ident="c", boot="two")
+            shows("c · 建库中")
+            browser.close()
+
     def test_b_a_configuration_shows_the_time_of_what_it_actually_ran_on(self):
         services = [service(f"{device}/{role}", [role], device)
                     for role in ("det", "rec", "doc") for device in ("CPU", "UHD770")]

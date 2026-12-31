@@ -81,6 +81,17 @@ function cutView(doc,rank,docRole,rankRole){
  return sized&&lapped;
 }
 const statuses={done:'完成',stopped:'已取消',failed:'失败',running:'进行中'};
+const busy=status=>['running','cancelling','committing'].includes(status);
+const ended=job=>job.id&&['done','failed','stopped'].includes(job.status);
+const unsearchable=found=>['unpublished','broken'].includes(found?.state);
+// Answers arrive in any order: the server numbers its job snapshots and its lists. A restarted server starts over.
+let boot,seq=0,listVer=0;
+const wrapped=new Set();
+function adopt(next){
+ if(next.boot!==boot){boot=next.boot;seq=listVer=0;wrapped.clear()}
+ if(next.seq!==undefined){if(next.seq<=seq)return;seq=next.seq}
+ job=next;
+}
 let stdSeen='';
 let data=null,job={status:'idle'},picked=new Set(JSON.parse(localStorage.libraryFolders||'[]')),models='';
 const fail=e=>{const node=$('#libError');node.textContent=e?e.message:'';if(e)unfold(node);if(e)node.scrollIntoView({block:'nearest'})};
@@ -427,7 +438,7 @@ function modelView(){
 // 02 shows what a build is doing: its stage lamps and, for a multimodal pipeline, the picture card.
 let shown02='';
 function pipelineView(picture){
- const running=job.status==='running',shown=running?job.pipeline:pipeline(),light=hasImage(shown);
+ const running=busy(job.status),shown=running?job.pipeline:pipeline(),light=hasImage(shown);
  buildState.vl=shown==='multimodal'?vlEmbed()||null:undefined;
  buildState.active=job.active||[];
  buildState.errors=job.errors||[];
@@ -451,13 +462,13 @@ function pipelineView(picture){
  }else lamps();
 }
 function gates(online,fits){
- const running=job.status==='running';
+ const running=busy(job.status);
  gate('libClear',running?'正在建库':!data?.libraries.length?'没有资料库':'');
  gate('libBuild',running?'正在建库 / Building':!picked.size?'请勾选目录 / Pick a folder':!fits?'分块参数超出范围 / Fix the chunk size':!online?'请先在模型编排中启动未启动的模型 / Start the models first':'');
- $('#libCancel').hidden=!running;
+ $('#libCancel').hidden=job.status!=='running';
  const none=!$('#libSelect').value,found=data?.libraries.find(l=>l.name===$('#libSelect').value);
- gate('libSearch',none?'请先建库 / Build a library first':'');
- gate('libPictureButton',none?'请先建库 / Build a library first':found&&!hasImage(found.pipeline||'light')?'该资料库没有图像索引 / No picture index':'');
+ gate('libSearch',none?'请先建库 / Build a library first':unsearchable(found)?'该资料库还没有可检索的版本 / Nothing published':'');
+ gate('libPictureButton',none?'请先建库 / Build a library first':unsearchable(found)?'该资料库还没有可检索的版本 / Nothing published':found&&!hasImage(found.pipeline||'light')?'该资料库没有图像索引 / No picture index':'');
  gate('libDelete',none?'没有资料库':running?'正在建库':'');
 }
 function folderView(){
@@ -475,24 +486,25 @@ function folderView(){
 }
 function libraryList(){
  const select=$('#libSelect'),chosen=job.status==='done'?job.name:select.value;
- select.replaceChildren(...data.libraries.map(l=>new Option(l.name+(pipelines.includes(l.pipeline)?'':'（旧）'),l.name)));
+ const marks={unpublished:'（未发布，可续建）',pending:'（有未完成的重建，可续建）',broken:'（损坏）'};
+ select.replaceChildren(...data.libraries.map(l=>new Option(l.name+(pipelines.includes(l.pipeline)?'':'（旧）')+(marks[l.state]||''),l.name)));
  if(data.libraries.some(l=>l.name===chosen))select.value=chosen;
  libraryInfo();
 }
 function libraryInfo(){
  const found=data.libraries.find(l=>l.name===$('#libSelect').value);
- $('#libInfo').textContent=found?`${pipelineName(found)} · ${count(found.files)} / ${count(found.total)} 个文件 · 文本 ${count(found.chunks)} 块 · 图片 ${count(found.images)} 张`
+ $('#libInfo').textContent=found?.state==='broken'?'资料库损坏，只能删除 / Broken, delete only':found?`${pipelineName(found)} · ${count(found.files)} / ${count(found.total)} 个文件 · 文本 ${count(found.chunks)} 块 · 图片 ${count(found.images)} 张`
   +`${found.complete?'':' · 未建完'} · ${new Date(found.updated).toLocaleString()} · ${found.dirs.join('、')}`:'';
 }
 function jobView(){
- const running=job.status==='running',bar=$('#libProgress');
+ const running=busy(job.status),bar=$('#libProgress');
  bar.hidden=!running;
  if(job.total){bar.max=job.total;bar.value=job.done}else bar.removeAttribute('value');
- const states={running:'建库中 / Building',done:'建库完成 / Built',stopped:'已取消，已处理的文件保留 / Cancelled',failed:'建库失败 / Failed'};
+ const states={running:'建库中 / Building',cancelling:'正在取消 / Cancelling',committing:'正在发布 / Publishing',done:'建库完成 / Built',stopped:'已取消 / Cancelled',failed:'建库失败 / Failed'};
  $('#libState').textContent=states[job.status]?`${job.name} · ${states[job.status]}`:'';
  $('#libSummary').textContent=job.status==='idle'?'':
   `文件 ${count(job.done)} / ${count(job.total)}（沿用缓存 ${count(job.reused||0)}）· 文本 ${count(job.chunks||0)} 块 · 图片 ${count(job.images||0)} 张`+noText(job)
-  +(job.note?` · ${job.note}`:'')+(running&&job.elapsed_s!=null?` · 已用 ${num(job.elapsed_s)} s`:'')+(running&&job.current?` · ${job.current}`:'')+(job.message?` · ${job.message}`:'');
+  +(job.hint?` · ${job.hint}`:'')+(job.note?` · ${job.note}`:'')+(running&&job.elapsed_s!=null?` · 已用 ${num(job.elapsed_s)} s`:'')+(running&&job.current?` · ${job.current}`:'')+(job.message?` · ${job.message}`:'');
  const rows=[...(job.failed||[]).map(r=>['失败',r]),...(job.warnings||[]).map(r=>['提示',r]),...(job.skipped||[]).map(r=>['跳过',r])];
  const box=$('#libProblems');box.hidden=!rows.length;
  box.querySelector('summary').textContent=`失败 ${count(job.failed?.length||0)} · 跳过 ${count(job.skipped_count||0)} · 提示 ${count(job.warnings?.length||0)}`;
@@ -507,7 +519,7 @@ const pipelineName=r=>pipelineNames[r.pipeline||'light']+(r.impl==='none'&&r.pip
 const workers=()=>$('#libMode').value==='serial'?null:Object.fromEntries([...document.querySelectorAll('[data-stage-workers]')].map(s=>[s.dataset.stageWorkers,+s.value]));
 // Stage times of the running build, else of the latest recorded one.
 function perfView(){
- const last=data?.runs[0],live=job.status==='running';
+ const last=data?.runs[0],live=busy(job.status);
  const warm=(job.stages||[]).find(r=>r.key==='warmup')?.ms||0;
  const run=live?{name:job.name,stages:job.stages||[],pipeline:job.pipeline,impl:job.impl,ocr_used:job.ocr_used,deploy:job.deploy,pdf:job.pdf,chunking:job.chunking,size:job.size,overlap:job.overlap,mode:job.mode,workers:job.workers,seconds:Math.max(0,(job.elapsed_s||0)-warm/1000),models:last?.name===job.name?last.models:{}}:last;
  $('#libPerfBox').hidden=!run?.stages.length;
@@ -565,9 +577,9 @@ function compareView(){
  const add=(name,read,better,show=num)=>{
   const values=list.map(read);
   if(values.every(v=>v==null||v===''))return;
-  const numbers=values.filter((v,i)=>typeof v==='number'&&produced(list[i]));
+  const numbers=values.filter((v,i)=>typeof v==='number'&&sample(list[i]));
   const best=better&&numbers.length>1&&new Set(numbers).size>1?Math[better](...numbers):null;
-  const line=el('tr','');line.append(el('td',name),...values.map((v,i)=>el('td',v==null||v===''?'—':typeof v==='number'?show(v):v,v===best&&produced(list[i])?'best':'')));
+  const line=el('tr','');line.append(el('td',name),...values.map((v,i)=>el('td',v==null||v===''?'—':typeof v==='number'?show(v):v,v===best&&sample(list[i])?'best':'')));
   lines.push(line);
  };
  const short=(r,k)=>r.models?.[k]||null;
@@ -701,13 +713,15 @@ const configKey=(c,placed=true)=>{
 const sameConfig=(saved,now)=>configKey(saved,!!saved.services)===configKey(now,!!saved.services);
 // A build that indexed nothing has no time worth comparing.
 const produced=r=>!r.note&&(r.chunks||0)+(r.images||0)>0;
+// only a published build measures what a configuration does
+const sample=r=>r.published!==false&&produced(r);
 function chipView(){
  if(!data||!info)return;
  const now=currentConfig();
  $('#libChips').replaceChildren(...data.presets.map(p=>{
   const chip=el('span','','lib-chip'),use=el('button',p.name),drop=el('button','×');
   const over=el('button','覆盖'),rename=el('button','改名');over.type=rename.type='button';
-  const key=configKey(p),run=key&&data.runs.find(r=>r.status==='done'&&!r.reused&&produced(r)&&r.config&&configKey(r.config)===key);
+  const key=configKey(p),run=key&&data.runs.find(r=>r.status==='done'&&!r.reused&&sample(r)&&r.config&&configKey(r.config)===key);
   const wire=route(),same=sameConfig(p,now)&&(!!p.services||Object.entries(p.route).every(([k,v])=>wire[k]===v||noOcr()&&(k==='det'||k==='rec')));
   use.type=drop.type='button';use.setAttribute('aria-pressed',same);
   use.append(el('small',run?`${num(run.seconds)} s / ${count(run.files)} 文件`:'未实测'));
@@ -756,28 +770,43 @@ async function syncIndexes(){
  info.indexes=session.indexes;info.index_models=session.index_models;info.index_pipelines=session.index_pipelines;indexes(info.indexes);
 }
 async function reload(changed=false){
- data=await get('/library');job=data.job;
+ const next=await get('/library');
+ adopt(next.job);
+ if(next.list_ver===undefined||next.boot===boot&&next.list_ver>=listVer){
+  // what had ended before the page was opened needs no wrapping up
+  if(!data&&ended(job))wrapped.add(job.id);
+  listVer=next.list_ver||0;data=next;
+ }
  folderView();libraryList();jobView();runsView();perfView();modelView();chipView();
  if(changed)await syncIndexes();
+}
+// Once for every job seen to have ended, whether or not it was seen running.
+async function wrapUp(){
+ if(!data||!ended(job)||wrapped.has(job.id))return false;
+ const id=job.id;wrapped.add(id);
+ try{await reload(job.published===true)}catch(e){wrapped.delete(id);throw e}
+ return true;
 }
 let timer;
 async function poll(){
  clearTimeout(timer);
  try{
   const before=job.status;
-  job=(await get('/library/job')).job;
+  adopt((await get('/library/job')).job);
   jobView();
-  if(before==='running'&&job.status!=='running')await reload(true);else{perfView();modelView()}
+  if(!job.id&&busy(before)&&!busy(job.status))await reload(true);
+  else if(!await wrapUp()){perfView();modelView()}
  }catch{}
- clearTimeout(timer);timer=setTimeout(poll,job.status==='running'||job.active?.length?1000:5000);
+ clearTimeout(timer);timer=setTimeout(poll,busy(job.status)||job.active?.length?1000:5000);
 }
 function results(found){
  $('#libResults').scrollTop=0;
  const steps={text:'文本检索',rerank:'重排',image:'图像检索',vl:'多模态召回'};
  $('#libNote').textContent=[...found.notes,...Object.entries(found.ms).map(([k,v])=>`${steps[k]} ${num(v)} ms`)].join(' · ');
- const name=encodeURIComponent($('#libSelect').value);
+ const name=encodeURIComponent($('#libSelect').value),gen=encodeURIComponent(found.gen||'');
  const source=r=>{
-  const image=el('img','');image.src=`/library/thumb/${name}/${r.thumb}`;image.alt=r.file;image.loading='lazy';
+  const image=el('img','');image.src=`/library/thumb?name=${name}&gen=${gen}&id=${r.thumb}`;image.alt=r.file;image.loading='lazy';
+  image.onerror=()=>image.replaceWith(el('small','结果已过期，请重新检索 / Results expired'));
   return image;
  };
  const where=r=>`${r.file}${r.origin==='file'?'':` · 第 ${r.page} 页`}${{scan:' · 扫描页',figure:' · 插图'}[r.origin]||''}`;
@@ -838,14 +867,16 @@ $('#libBuild').onclick=async()=>{
  if(pipeline()==='multimodal'&&!vlEmbed())return fail(Error('请在 02 选择多模态向量（01 需先部署）'));
  forgetJump();fail();gate('libBuild','启动中');
  try{
-  job=(await post('library',{action:'build',pipeline:pipeline(),pdf:pdfMode(),chunking:chunking(),...cut(),ocr:ocrSetup(),name:$('#libName').value.trim(),dirs:[...picked],route:route(),image:imagePick()?.id||'',...pipeline()==='multimodal'?{vl:{vllm_vl_embedding:vlEmbed().id}}:{},
-   reuse:$('#libReuse').checked,workers:workers()})).job;
+  adopt((await post('library',{action:'build',pipeline:pipeline(),pdf:pdfMode(),chunking:chunking(),...cut(),ocr:ocrSetup(),name:$('#libName').value.trim(),dirs:[...picked],route:route(),image:imagePick()?.id||'',...pipeline()==='multimodal'?{vl:{vllm_vl_embedding:vlEmbed().id}}:{},
+   reuse:$('#libReuse').checked,workers:workers()})).job);
   // A short build may already be over before the first poll.
-  if(job.status==='running'){jobView();poll()}else await reload(true);
+  if(busy(job.status)){jobView();poll()}
+  else if(!job.id)await reload(true);
+  else await wrapUp();
  }catch(e){fail(e)}
  modelView();
 };
-$('#libCancel').onclick=()=>post('library',{action:'cancel'}).catch(fail);
+$('#libCancel').onclick=()=>post('library',{action:'cancel',job_id:job.id}).catch(fail);
 $('#libDelete').onclick=async()=>{
  const name=$('#libSelect').value;
  if(!confirm(`删除资料库 ${name}？原始文件不受影响。`))return;

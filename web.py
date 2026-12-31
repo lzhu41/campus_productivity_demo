@@ -256,16 +256,21 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(404)
         if self.path == "/library":
             srv = self.server
+            version = srv.builder.list_ver  # read first: a change during the listing asks for another
             return self.respond(200, folders=library.folders(srv.datasets), datasets=str(srv.datasets),
+                                list_ver=version, boot=srv.builder.boot,
                                 libraries=library.libraries(srv.libraries), job=srv.builder.view(),
                                 runs=library.runs(srv.libraries.parent/"library-runs.jsonl"),
                                 presets=library.presets(srv.libraries.parent/"library-presets.json"))
         if self.path == "/library/job":
             return self.respond(200, job=self.server.builder.view())
-        if self.path.startswith("/library/thumb/"):
-            name, _, ident = self.path.removeprefix("/library/thumb/").partition("/")
+        if self.path.startswith("/library/thumb?"):
+            asked = {key: values[0] for key, values in parse_qs(urlsplit(self.path).query).items()}
             try:
-                data = library.thumbnail(self.server.libraries, unquote(name), ident)
+                data = library.thumbnail(self.server.libraries, asked.get("name"), asked.get("id", ""),
+                                         asked.get("gen"))
+            except library.Gone as exc:
+                return self.respond(410, error=str(exc))
             except InputError:
                 data = None
             return self.send(200, data, "image/jpeg") if data else self.send(404)
@@ -778,13 +783,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(403, error="仅允许工作台页面 / Workbench page only")
         action = data.get("action")
         if action == "cancel":
-            srv.builder.cancel.set()
+            srv.builder.cancel(data.get("job_id"))
             return self.respond(200, job=srv.builder.view())
         if action == "clear":
             if not desk.slot.acquire(blocking=False):
                 raise BlockingIOError
             try:
                 removed = library.clear(srv.libraries)
+                srv.builder.changed()
             finally:
                 desk.slot.release()
             return self.respond(200, removed=removed)
@@ -793,6 +799,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise BlockingIOError
             try:
                 library.delete(srv.libraries, data.get("name"))
+                srv.builder.changed()
             finally:
                 desk.slot.release()
             return self.respond(200, removed=data["name"])
@@ -804,12 +811,14 @@ class Handler(BaseHTTPRequestHandler):
                 library.pin_run(runs, data.get("ts"), data.get("pinned"))
             else:
                 library.delete_run(runs, data.get("ts"))
+            srv.builder.changed()
             return self.respond(200, runs=library.runs(runs))
         if action == "preset":
             # no config removes the named one
             with desk.lock:
                 rows = library.save_preset(srv.libraries.parent/"library-presets.json",
                                            data.get("name"), data.get("config"), data.get("rename"))
+            srv.builder.changed()
             return self.respond(200, presets=rows)
         if action == "build":
             return self.library_build(data)
@@ -825,6 +834,8 @@ class Handler(BaseHTTPRequestHandler):
         transferred = False
         try:
             target = library.Library(srv.libraries, data.get("name"))
+            if library.status(target.root)[0] == "broken":
+                raise InputError("资料库损坏，请删除后重建 / Library broken, delete it first")
             pipeline = data.get("pipeline", "textpdf")
             if pipeline not in library.PIPELINES:
                 raise InputError("无效流水线 / Unknown pipeline")
@@ -932,8 +943,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def library_search(self, data):
         """Words or a picture, searched the way the library's pipeline says."""
+        target = library.Library(self.server.libraries, data.get("name"))
+        with library.STORE.read(target.root) as gen:  # one generation from recall to the last picture
+            return self.search_generation(library.Library(self.server.libraries, target.name, gen), data)
+
+    def search_generation(self, target, data):
         srv = self.server
-        target = library.Library(srv.libraries, data.get("name"))
         query, picture = data.get("query"), data.get("picture")
         if picture is None:
             if not isinstance(query, str) or not 0 < len(query.strip()) <= 200:
@@ -1002,11 +1017,21 @@ class Handler(BaseHTTPRequestHandler):
                 lap("image")
             return found, ms
 
+        used = {ident: instances[ident] for ident in usable.values()}
         try:
             found, ms = asyncio.run(office(srv.mode, config, operation))
+        except InputError:
+            raise
         except (RuntimeError, OSError, ValueError, KeyError, IndexError, TypeError) as exc:
-            raise InputError("检索失败 / Search failed: "+type(exc).__name__) from exc
-        return self.respond(200, notes=notes, ms=ms, **found)
+            raise InputError("服务已停止或已更换，请重试 / Service changed: "+type(exc).__name__) from exc
+        # what a replaced service answered is not passed off as this search's result
+        try:
+            unchanged = same_instances(asyncio.run(services.observe(tuple(used))), used)
+        except Exception:
+            unchanged = False
+        if not unchanged:
+            raise InputError("服务已更换，请重试 / Service changed")
+        return self.respond(200, notes=notes, ms=ms, gen=target.gen, **found)
 
     def prepare_task(self, session, data):
         srv, prepare = self.server, self.path != "/preview"
@@ -1091,6 +1116,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(413)
             data = json.loads(self.rfile.read(size).decode("utf-8"))
             return self.work(data)
+        except library.Conflict as exc:
+            return self.respond(409, error=str(exc))
         except InputError as exc:
             return self.respond(400, error=str(exc))
         except PermissionError:
@@ -1139,6 +1166,7 @@ if __name__ == "__main__":
         server.boards = args.workspaces.parent/"boards.json"
         server.datasets = args.workspaces.resolve().parent.parent/"datasets"
         server.builder = library.Builder()
+        library.STORE.startup(server.libraries)
         server.report, server.samples = args.report, args.samples
         server.export_lock = threading.Lock()
         server.config = {} if args.mode == "demo" else tomllib.loads(args.config.read_text("utf-8-sig"))

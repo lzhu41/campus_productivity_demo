@@ -1,9 +1,12 @@
 import asyncio
+import errno
 import importlib.util
 import json
+import os
 import shutil
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import patch
 import urllib.error
@@ -13,6 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 import library
+import library_store
 import metrics_export
 from ingest import InputError
 
@@ -357,7 +361,7 @@ class Build(Folders):
         hit = load(session.root/ident, api)(vector("图书馆"))[0]
         self.assertEqual((hit["source"], bool(hit["date"])), ("datasets/a/deep/two.txt", True))
         # a multimodal library built with the Runtime models recorded BGE's name; it reads as the VL model's
-        built = self.root/"libraries"/"demo"/"manifest.json"
+        built = library.Library(self.root/"libraries", "demo").path/"manifest.json"
         built.write_text(json.dumps(dict(json.loads(built.read_text("utf-8")), pipeline="multimodal")), "utf-8")
         other = SimpleNamespace(root=self.root/"other", indexes={}, index_specs={}, index_pipelines={})
         other.root.mkdir()
@@ -409,8 +413,11 @@ class Build(Folders):
                     cancel.set()
                 return await super().embed(role, texts)
         status, target, progress = self.build(Stop(), cancel=cancel)
-        self.assertEqual(status, "stopped")
-        self.assertFalse(target.manifest()["complete"])
+        self.assertEqual((status, progress["published"], progress["hint"]), ("stopped", False, "已取消，未发布（可续建）"))
+        self.assertIsNone(target.manifest())  # nothing is published, only a checkpoint
+        self.assertEqual(library.libraries(self.root/"libraries")[0]["state"], "unpublished")
+        point = library.status(target.root)[2]
+        self.assertFalse(library.manifest_of(target.root, point)["complete"])
         status, _, progress = self.build(Api())
         self.assertEqual((status, progress["reused"]), ("done", len(target.manifest()["files"])-2))
 
@@ -657,9 +664,10 @@ class PipelineBuild(Folders):
         self.assertFalse(target.path.exists())
         self.assertIn("0 个可索引文件", library.runs(self.root/"runs.jsonl")[0]["note"])
         self.build("plain", ["datasets/a"])
-        before = self.root.joinpath("libraries", "demo", "manifest.json").read_bytes()
+        kept = library.Library(self.root/"libraries", "demo")
+        before = (kept.path/"manifest.json").read_bytes()
         self.build("plain", ["datasets/c"])
-        self.assertEqual(self.root.joinpath("libraries", "demo", "manifest.json").read_bytes(), before)
+        self.assertEqual((kept.path/"manifest.json").read_bytes(), before)
 
     def test_what_another_pipeline_cached_is_not_reused(self):
         self.build("plain", ["datasets/a"])
@@ -798,9 +806,385 @@ class Cut(unittest.TestCase):
             (Path(tmp)/"old").mkdir()
             manifest = dict(name="old", dirs=[], total=0, chunks=0, images=0, complete=True, updated=0,
                             failed=0, signature={}, files={})
-            with patch.object(library.Library, "manifest", lambda self: manifest):
-                row = library.libraries(Path(tmp))[0]
+            (Path(tmp)/"old"/"manifest.json").write_text(json.dumps(manifest), "utf-8")
+            row = library.libraries(Path(tmp))[0]
         self.assertEqual((row["chunking"], row["size"], row["overlap"]), ("paragraph", 400, 40))
+
+
+def release(base, name="demo", marker="x"):
+    """One published generation, written the way a build does it."""
+    root = base/name
+    previous = library.status(root)[1]
+    gen = library.STORE.begin(root)
+    out = library.folder(root, gen)
+    (out/"thumbs").mkdir()
+    (out/"thumbs"/"0123456789abcdef-0.jpg").write_text(marker)
+    manifest = dict(name=name, dirs=[], total=0, chunks=0, images=0, complete=True, updated=1, failed=[],
+                    signature={}, files={}, previous_published_gen=previous)
+    (out/"manifest.json").write_text(json.dumps(manifest), "utf-8")
+    library.STORE.point(root, "CURRENT", gen)
+    library.STORE.end(root)
+    return gen
+
+
+class Generations(unittest.TestCase):
+    """Who reads what, and what may be removed."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name).resolve()
+        self.root = self.base/"demo"
+
+    def gens(self):
+        return sorted(p.name for p in (self.root/"gens").iterdir())
+
+    def legacy(self):
+        (self.root/"thumbs").mkdir(parents=True)
+        (self.root/"thumbs"/"0123456789abcdef-0.jpg").write_text("legacy")
+        (self.root/"manifest.json").write_text(json.dumps(dict(
+            name="demo", dirs=[], total=0, chunks=0, images=0, complete=True, updated=1, failed=[],
+            signature={}, files={})), "utf-8")
+
+    def checkpoint(self, age=0):
+        gen = library.STORE.begin(self.root)
+        (library.folder(self.root, gen)/"manifest.json").write_bytes(
+            (self.root/"manifest.json").read_bytes() if (self.root/"manifest.json").exists() else json.dumps(dict(
+                name="demo", dirs=[], total=0, chunks=0, images=0, complete=False, updated=1, failed=[],
+                signature={}, files={})).encode())
+        library.STORE.point(self.root, "PENDING", gen)
+        library.STORE.end(self.root)
+        then = time.time()-age
+        os.utime(self.root/"PENDING", (then, then))
+        return gen
+
+    def picture(self, gen):
+        return library.thumbnail(self.base, "demo", "0123456789abcdef-0", gen)
+
+    def test_a_slow_reader_outlives_two_publications(self):
+        first = release(self.base, marker="one")
+        with library.STORE.read(self.root) as held:
+            second, third = release(self.base, marker="two"), release(self.base, marker="three")
+            self.assertEqual((held, self.picture(first)), (first, b"one"))
+            self.assertEqual(self.gens(), sorted([first, second, third]))
+        self.assertEqual(self.gens(), sorted([second, third]))
+        self.assertEqual(self.picture(second), b"two")
+        for gone in (first, "not-a-generation"):
+            with self.assertRaises(library.Gone):
+                self.picture(gone)
+
+    def test_nothing_is_deleted_while_one_library_is_read(self):
+        release(self.base)
+        release(self.base, "other")
+        with library.STORE.read(self.root):
+            with self.assertRaises(library.Conflict):
+                library.delete(self.base, "demo")
+            with self.assertRaises(library.Conflict):
+                library.clear(self.base)
+            self.assertEqual(sorted(p.name for p in self.base.iterdir()), ["demo", "other"])
+        self.assertEqual(library.clear(self.base), 2)
+
+    def test_the_old_layout_is_served_until_its_successor_is_replaced(self):
+        self.legacy()
+        with library.STORE.read(self.root) as held:
+            release(self.base)
+            self.assertEqual((held, self.picture("legacy")), ("legacy", b"legacy"))
+        self.assertTrue((self.root/"manifest.json").is_file())  # the generation before the current one
+        release(self.base)
+        self.assertFalse(any((self.root/part).exists() for part in ("manifest.json", "thumbs")))
+        with self.assertRaises(library.Gone):
+            self.picture("legacy")
+
+    def test_a_broken_pointer_is_reported_and_never_falls_back(self):
+        self.legacy()
+        (self.root/"CURRENT").write_text("1700000000000-0123abcd\n")
+        self.assertEqual(library.libraries(self.base)[0]["state"], "broken")
+        with self.assertRaisesRegex(InputError, "损坏"), library.STORE.read(self.root):
+            pass
+        library.STORE.startup(self.base)
+        self.assertTrue((self.root/"thumbs").is_dir())
+        library.delete(self.base, "demo")
+        self.assertFalse(self.root.exists())
+
+    def test_an_old_checkpoint_expires_without_taking_the_library(self):
+        week = 8*86400
+        self.legacy()
+        self.checkpoint(week)
+        library.STORE.startup(self.base)
+        self.assertEqual((library.status(self.root)[0], library.status(self.root)[2]), ("legacy", None))
+        self.assertEqual(self.picture("legacy"), b"legacy")
+        shutil.rmtree(self.root)
+        fresh = self.checkpoint()
+        library.STORE.startup(self.base)
+        self.assertEqual(library.status(self.root)[2], fresh)
+        self.assertEqual(library.libraries(self.base)[0]["state"], "unpublished")
+        os.utime(self.root/"PENDING", (time.time()-week,)*2)
+        library.STORE.startup(self.base)
+        self.assertFalse(self.root.exists())
+
+    def test_the_published_one_before_survives_a_newer_failed_one(self):
+        first, second = release(self.base), release(self.base)
+        (self.root/"gens"/"9999999999999-0123abcd").mkdir()  # left by a build that died
+        library.STORE.startup(self.base)
+        self.assertEqual(self.gens(), sorted([first, second]))
+
+    def test_an_unsynced_directory_keeps_both_sides_of_a_pointer(self):
+        for name in ("CURRENT", "PENDING"):
+            with self.subTest(name=name):
+                shutil.rmtree(self.root, ignore_errors=True)
+                first = release(self.base)
+                old = first if name == "CURRENT" else self.checkpoint()
+                gen = library.STORE.begin(self.root)
+                (library.folder(self.root, gen)/"manifest.json").write_bytes(
+                    (library.folder(self.root, first)/"manifest.json").read_bytes())
+                broken = threading.Event()
+                broken.set()
+
+                def sync(path):
+                    if broken.is_set():
+                        raise OSError("no")
+                with mock.patch.object(library_store, "fsync_dir", sync), \
+                        mock.patch.object(library_store, "SYNC_RETRY", .02):
+                    self.assertFalse(library.STORE.point(self.root, name, gen))
+                    library.STORE.end(self.root)
+                    self.assertLessEqual({old, gen}, set(self.gens()))
+                    broken.clear()
+                    for _ in range(200):
+                        if not library.STORE.unsynced.get(self.root):
+                            break
+                        time.sleep(.02)
+                self.assertFalse(library.STORE.unsynced.get(self.root))
+                library.STORE.startup(self.base)
+                self.assertIn(gen, self.gens())
+
+    def test_a_link_that_cannot_be_made_is_copied_and_a_broken_disk_stops(self):
+        source, target = self.base/"from", self.base/"to"
+        for folder in (source, target):
+            folder.mkdir()
+        (source/"a").write_text("a")
+        (source/"b").write_text("b")
+
+        def fail(number):
+            def link(*args):
+                raise OSError(number, "no")
+            return link
+        with mock.patch.object(os, "link", fail(errno.EXDEV)):
+            self.assertTrue(library_store.adopt(source, target, ["a", "b"]))
+        self.assertEqual((target/"b").read_text(), "b")
+        shutil.rmtree(target)
+        target.mkdir()
+        with mock.patch.object(os, "link", fail(errno.EIO)):
+            self.assertFalse(library_store.adopt(source, target, ["a", "b"]))
+        self.assertEqual(list(target.iterdir()), [])
+        for number in (errno.ENOSPC, errno.EPERM):
+            with mock.patch.object(os, "link", fail(number)), \
+                    mock.patch.object(shutil, "copyfile", side_effect=OSError("torn")), \
+                    self.assertRaises(library_store.Fatal):
+                library_store.adopt(source, target, ["a", "b"])
+            self.assertEqual(list(target.iterdir()), [])
+
+
+class Jobs(unittest.TestCase):
+    """One cancel means one job, and publishing cannot be cancelled."""
+
+    def start(self, builder, work):
+        done = threading.Event()
+        builder.start("demo", work, done.set)
+        return done
+
+    def test_cancel_and_commit_exclude_each_other(self):
+        builder = library.Builder()
+        gate, committed, leave = threading.Event(), threading.Event(), threading.Event()
+
+        def first(progress, cancel):
+            gate.wait(5)
+            return "stopped" if not cancel.commit() else "done"
+        done = self.start(builder, first)
+        a = builder.view()
+        with self.assertRaises(InputError):
+            builder.cancel(None)
+        builder.cancel(a["id"])
+        self.assertEqual(builder.view()["status"], "cancelling")
+        with self.assertRaises(library.Conflict):
+            builder.cancel(a["id"])
+        gate.set()
+        done.wait(5)
+        self.assertEqual(builder.view()["status"], "stopped")
+
+        def second(progress, cancel):
+            self.assertTrue(cancel.commit())
+            committed.set()
+            leave.wait(5)
+            return "done"
+        done = self.start(builder, second)
+        committed.wait(5)
+        b = builder.view()
+        self.assertEqual(b["status"], "committing")
+        for ident in (a["id"], b["id"]):  # the job before, and one that is publishing
+            with self.assertRaises(library.Conflict):
+                builder.cancel(ident)
+        before = builder.list_ver
+        leave.set()
+        done.wait(5)
+        last = builder.view()
+        with self.assertRaises(library.Conflict):
+            builder.cancel(b["id"])
+        self.assertEqual((last["status"], last["job_seq"], last["boot"]), ("done", 2, a["boot"]))
+        self.assertLess(a["seq"], b["seq"])
+        self.assertLess(b["seq"], last["seq"])
+        self.assertGreater(builder.list_ver, before)
+
+
+@unittest.skipUnless(importlib.util.find_spec("numpy"), "numpy required")
+class Publication(Folders):
+    build = Build.build
+
+    def current(self):
+        root = self.root/"libraries"/"demo"
+        return library.status(root)[1]
+
+    def stopping(self):
+        cancel = threading.Event()
+
+        class Stop(Api):
+            async def embed(self, role, texts):
+                if texts != [library.WARMUP]:
+                    cancel.set()
+                return await super().embed(role, texts)
+        return self.build(Stop(), cancel=cancel)
+
+    def change(self):
+        for path in [self.data/"a"/"one.md", self.data/"a"/"deep"/"two.txt", self.data/"b"/"three.md"]:
+            path.write_text(path.read_text("utf-8")+" 更新", "utf-8")
+
+    def test_a_cancelled_rebuild_leaves_the_library_and_is_resumed(self):
+        self.build(Api())
+        first = self.current()
+        self.change()
+        status, target, progress = self.stopping()
+        self.assertEqual((status, self.current()), ("stopped", first))
+        self.assertIn("旧版仍可检索", progress["hint"])
+        self.assertEqual(len(library.Library(target.base, "demo", first).load()[0]), 3)
+        self.assertEqual(library.libraries(target.base)[0]["state"], "pending")
+        api = Api()
+        status, _, progress = self.build(api)
+        self.assertEqual((status, progress["published"], progress["reused"], api.embedded), ("done", True, 1, 2))
+        self.assertNotEqual(self.current(), first)
+        self.assertIsNone(library.status(target.root)[2])
+        self.assertEqual(len(target.load()[0]), 3)
+
+    def test_the_old_layout_is_reused_on_its_first_migration(self):
+        _, target, _ = self.build(Api())
+        old = target.path
+        for part in ("manifest.json", "cache", "thumbs"):
+            (old/part).rename(target.root/part)
+        shutil.rmtree(target.root/"gens")
+        (target.root/"CURRENT").unlink()
+        self.assertEqual(library.status(target.root)[0], "legacy")
+        api = Api()
+        status, _, progress = self.build(api)
+        self.assertEqual((status, progress["reused"], api.embedded), ("done", 3, 0))
+        self.assertEqual(library.status(target.root)[0], "current")
+        self.assertEqual(len(library.Library(target.base, "demo", "legacy").load()[0]), 3)
+
+    def test_a_file_that_cannot_be_made_durable_is_computed_again(self):
+        self.build(Api())
+        first = self.current()
+        bad = sorted((library.Library(self.root/"libraries", "demo").path/"cache").glob("*.npz"))[0].name
+        real = library_store.fsync_file
+
+        def sync(path):
+            if path.name == bad:
+                raise OSError(errno.EIO, "no")
+            real(path)
+        with mock.patch.object(library_store, "fsync_file", sync), self.assertRaises(OSError):
+            self.build(Api())
+        self.assertEqual(self.current(), first)
+        self.assertEqual(len(library.Library(self.root/"libraries", "demo").load()[0]), 3)
+        api = Api()
+        status, target, progress = self.build(api)
+        self.assertEqual((status, progress["reused"], api.embedded), ("done", 2, 1))
+        self.assertNotEqual(self.current(), first)
+        self.assertFalse((target.root/"RECOMPUTE").exists())
+
+    def test_cancel_while_indexing_and_failures_around_the_commit(self):
+        self.build(Api())
+        first = self.current()
+        cancel = threading.Event()
+        with mock.patch.object(library.Library, "index", lambda *a: cancel.set()):
+            status, _, progress = self.build(Api(), cancel=cancel)
+        self.assertEqual((status, progress["published"], self.current()), ("stopped", False, first))
+        with mock.patch.object(library.Library, "index", side_effect=OSError("full")), self.assertRaises(OSError):
+            self.build(Api())
+        self.assertEqual(self.current(), first)
+        self.assertIsNotNone(library.status(self.root/"libraries"/"demo")[2])
+        with mock.patch.object(library.STORE, "drop_pending", side_effect=OSError("late")):
+            status, _, progress = self.build(Api())
+        self.assertEqual((status, progress["published"]), ("done", True))
+        self.assertNotEqual(self.current(), first)
+        self.assertIn("late", [row["reason"] for row in progress["warnings"]])
+
+    def test_a_full_disk_publishes_nothing(self):
+        self.build(Api())
+        first = self.current()
+        self.change()
+        with mock.patch.object(Path, "write_bytes", side_effect=OSError(errno.ENOSPC, "full")), \
+                self.assertRaises(library_store.Fatal):
+            self.build(Api())
+        self.assertEqual(self.current(), first)
+
+    def test_when_every_file_fails_nothing_is_published(self):
+        self.build(Api())
+        first = self.current()
+        self.change()
+
+        class Broken(Api):
+            async def embed(self, role, texts):
+                if texts != [library.WARMUP]:
+                    raise RuntimeError("bad")
+                return await super().embed(role, texts)
+        status, _, progress = self.build(Broken())
+        self.assertEqual((status, progress["published"], self.current()), ("failed", False, first))
+
+
+class Searching(unittest.TestCase):
+    def test_a_replaced_service_has_its_answer_dropped(self):
+        import web
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            gen = release(base)
+            found = []
+
+            class Services:
+                last_use = {}
+
+                def __init__(self, seen):
+                    self.seen = seen
+
+                async def observe(self, ids):
+                    return {ident: ("online", self.seen) for ident in ids}
+
+            async def office(*args):
+                return dict(text=[], images=[]), {}
+            handler = web.Handler.__new__(web.Handler)
+            handler.server = mock.Mock(libraries=base, mode="demo")
+            handler.server.catalog.native = set()
+            handler.respond = lambda status, **body: found.append((status, body))
+            manifest = dict(signature={}, pipeline="plain")
+            with mock.patch.object(web, "office", office), \
+                    mock.patch.object(library.Library, "load", lambda self: ([], None, [], None)), \
+                    mock.patch.object(library.Library, "manifest", lambda self: manifest):
+                for seen in ("same", "other"):
+                    handler.library_services = lambda data, keys, seen=seen: (
+                        Services(seen), {}, dict(query_embedding=("m", "i")), dict(query_embedding="X/doc"),
+                        {"X/doc": "same"}, None, None, None)
+                    ask = lambda: handler.library_search(dict(name="demo", query="q"))
+                    if seen == "same":
+                        ask()
+                    else:
+                        with self.assertRaisesRegex(InputError, "服务已更换"):
+                            ask()
+            self.assertEqual((found[0][0], found[0][1]["gen"], len(found)), (200, gen, 1))
 
 
 class Routes(unittest.TestCase):
@@ -833,9 +1217,12 @@ class Routes(unittest.TestCase):
                     self.assertEqual((status, json.loads(body)["job"]["status"]), (200, "idle"))
                     self.assertEqual(call("/library.js")[0], 200)
                     self.assertEqual(call("/library/job")[0], 200)
-                    self.assertEqual(call("/library/thumb/demo/0123456789abcdef-0")[0], 404)
+                    thumb = "/library/thumb?name=demo&id=0123456789abcdef-0"
+                    self.assertEqual(call(thumb)[0], 404)
+                    self.assertEqual(call(thumb+"&gen=1700000000000-0123abcd")[0], 410)
                     self.assertEqual(call("/library", {"action": "cancel"}, page=False)[0], 403)
-                    self.assertEqual(call("/library", {"action": "cancel"})[0], 200)
+                    self.assertEqual(call("/library", {"action": "cancel"})[0], 400)
+                    self.assertEqual(call("/library", {"action": "cancel", "job_id": "gone"})[0], 409)
                     self.assertEqual(json.loads(call("/library", {"action": "clear"})[1]), {"removed": 0})
                     config = dict(route=dict(det="CPU"), image="siglip:CPU", workers=None, pipeline="textpdf")
                     save = lambda **kw: call("/library", dict(action="preset", **kw))

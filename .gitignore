@@ -87,6 +87,7 @@
 !/ctl.py
 !/test_release.py
 !/library.py
+!/library_store.py
 !/library.js
 !/test_library.py
 !/std_ocr.py
