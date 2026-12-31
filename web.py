@@ -43,6 +43,9 @@ from readiness import ROUTE_KEYS, TTL, Services, modality
 from workbench import Workbench, profile, validate, load_results, results_csv, next_thread
 
 
+MAINTENANCE_LIMIT = 900  # seconds: longer than any switch and its rollback
+
+
 def live_point(point):
     """Convert group averages for the live API only; each core already averages SMT."""
     if point.get("source") != "cpu":
@@ -369,11 +372,37 @@ class Handler(BaseHTTPRequestHandler):
     def respond(self, status, **obj):
         self.send(status, json.dumps(obj).encode())
 
+    def maintenance(self, data):
+        """Hold the task slot while a release is switched in, so no task starts and is then cut off."""
+        srv = self.server
+        desk = srv.desk
+        if self.headers.get("X-Campus-UI") != "1" or data.get("action") not in ("begin", "end"):
+            return self.respond(403, error="仅用于版本更新 / Release updates only")
+
+        def end():
+            with desk.lock:
+                timer, srv.maintenance = getattr(srv, "maintenance", None), None
+            if timer:
+                timer.cancel()
+                desk.slot.release()
+
+        if data["action"] == "end":
+            end()
+        else:
+            if not desk.slot.acquire(blocking=False):
+                raise BlockingIOError
+            srv.maintenance = threading.Timer(MAINTENANCE_LIMIT, end)  # an update that died lets go
+            srv.maintenance.daemon = True
+            srv.maintenance.start()
+        return self.respond(200, held=data["action"] == "begin")
+
     def work(self, data):
         srv = self.server
         desk = srv.desk
         if not isinstance(data, dict):
             raise InputError("无效请求 / Invalid request")
+        if self.path == "/maintenance":  # apply.py, which has no workspace of its own
+            return self.maintenance(data)
         incoming = self.headers.get("X-Workspace")
         token, session = desk.session(incoming, self.path == "/session")
         if self.path in ("/session", "/refresh", "/preview", "/trial", "/prepare", "/start") \
@@ -1047,7 +1076,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(403, error="仅允许同源 SSH 操作 / Local same-origin requests only")
         if self.path not in ("/session", "/service", "/deployment", "/preview", "/trial", "/prepare", "/start", "/poll",
                              "/stop", "/refresh", "/export", "/sampling", "/upload", "/library", "/board", "/record",
-                             "/tts"):
+                             "/tts", "/maintenance"):
             return self.send(404)
         if self.headers.get_content_type() != "application/json":
             return self.send(415)
