@@ -4,8 +4,11 @@ import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import sys
 import tempfile
+import time
 import unittest
+from unittest import mock
 
 import container_broker
 import extra_models
@@ -136,6 +139,60 @@ class SetupTests(unittest.TestCase):
         client = native_pool.Client(None, "http://127.0.0.1:1/x", "secret", dict(rec_url="u", concurrency=16))
         self.assertEqual(native_pool.Pipeline(client).extra["rec_url"], "u")
         self.assertNotIn("secret", repr(client))
+
+
+# answers the handshake, then a request only when told to; "hang" leaves it unanswered
+FAKE_PIPELINE = """import json, sys, time
+print(json.dumps(dict(ready=True)), flush=True)
+for line in sys.stdin:
+    if json.loads(line).get("hang"):
+        time.sleep(600)
+    print(json.dumps(dict(text="ok", spent={})), flush=True)
+"""
+
+
+class SilentPipelineTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.home = Path(folder.name)
+        (self.home/"venv"/"bin").mkdir(parents=True)
+        fake = self.home/"fake.py"
+        fake.write_text(FAKE_PIPELINE, "utf-8")
+        real = std_ocr.subprocess.Popen
+        for target, name, value in ((std_ocr.subprocess, "Popen", lambda command, **kw: real(
+                [sys.executable, str(fake)], **kw)), (std_ocr, "REPLY_TIMEOUT", 3), (std_ocr, "CANCEL_GRACE", 0.2)):
+            patcher = mock.patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.pool = std_ocr.Pool(self.home)
+        self.addCleanup(self.pool.close)
+
+    def test_a_request_without_a_reply_is_given_up_and_the_worker_replaced(self):
+        with self.assertRaisesRegex(RuntimeError, "超时"):
+            self.pool.ask(dict(hang=True))
+        self.assertIsNotNone(self.pool.workers[0].process.poll())
+        self.assertEqual(self.pool.ask({})["text"], "ok")
+        self.assertEqual(len(self.pool.workers), 2)
+
+    def test_cancel_ends_a_request_that_does_not_return(self):
+        std_ocr.REPLY_TIMEOUT = 60
+        self.pool.cancel = threading.Event()
+        self.assertEqual(self.pool.ask({})["text"], "ok")
+        threading.Timer(0.5, self.pool.cancel.set).start()
+        start = time.monotonic()
+        with self.assertRaisesRegex(RuntimeError, "取消"):
+            self.pool.ask(dict(hang=True))
+        self.assertLess(time.monotonic()-start, 20)
+        with self.assertRaisesRegex(RuntimeError, "取消"):
+            self.pool.ask({})
+
+    def test_a_service_worker_starts_a_new_process_after_losing_one(self):
+        worker = std_ocr.Worker(self.home/"venv"/"bin"/"python", self.home)
+        self.addCleanup(worker.close)
+        with self.assertRaisesRegex(RuntimeError, "超时"):
+            worker.ask(dict(hang=True))
+        self.assertEqual(worker.ask({})["text"], "ok")
 
 
 if __name__ == "__main__":

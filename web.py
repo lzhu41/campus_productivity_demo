@@ -853,6 +853,9 @@ class Handler(BaseHTTPRequestHandler):
             pool = std_ocr.Pool(home, (workers or {}).get("ocr", 1)) if official and not service_role else None
 
             def work(progress, cancel):
+                if pool:
+                    pool.cancel = cancel  # a request that does not return is given up with the build
+
                 async def operation(api):
                     services.bind(api, bound, instances)
                     if pool:
@@ -874,12 +877,14 @@ class Handler(BaseHTTPRequestHandler):
                 return asyncio.run(office(srv.mode, config, operation))
 
             def finish():
-                if pool:
-                    pool.close()
-                services.release()
-                with srv.health_lock:
-                    srv.health = None
-                desk.slot.release()
+                try:
+                    if pool:
+                        pool.close()
+                finally:  # the task slot is freed whatever closing did
+                    services.release()
+                    with srv.health_lock:
+                        srv.health = None
+                    desk.slot.release()
 
             srv.builder.start(target.name, work, finish, pipeline=pipeline,
                               mode="parallel" if workers else "serial", workers=workers, pdf=pdf, chunking=chunking,

@@ -820,6 +820,8 @@ class Library:
                     progress["skipped_count"] += 1
                     progress["skipped"] = [*progress["skipped"], dict(file=shown, reason=str(exc))][:200]
                 except Exception as exc:  # one bad file must not end the batch
+                    if cancel.is_set():
+                        return  # what a cancelled request ends with says nothing about the file
                     try:
                         await healthy()  # but a service that went away must
                     except Exception as gone:

@@ -11,7 +11,9 @@ import os
 import queue
 import subprocess
 import sys
+import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 # service kind -> (model folder, official model name)
@@ -143,14 +145,54 @@ def serve(local=None):
         print(json.dumps(dict(answer, spent=spent), ensure_ascii=False), file=reply, flush=True)
 
 
+# A pipeline process that stops answering must not hold the build and its task slot for ever.
+START_TIMEOUT, REPLY_TIMEOUT = 280, 300  # seconds: loading the pipeline; one request
+CANCEL_GRACE = 10  # a cancelled request that is still healthy returns within this
+
+
 class Worker:
-    def __init__(self, python, cache, *local, script=__file__):
-        env = dict(os.environ, PADDLE_PDX_CACHE_HOME=str(cache), PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK="True")
-        with (Path(python).parents[2]/"worker.log").open("w") as log:
-            self.process = subprocess.Popen([str(python), str(Path(script).resolve()), *map(str, local)], env=env, text=True,
-                                            encoding="utf-8", stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                            stderr=log)
-        self.ready = self.reply()
+    def __init__(self, python, cache, *local, script=__file__, cancel=None):
+        self.command = [str(python), str(Path(script).resolve()), *map(str, local)]
+        self.env = dict(os.environ, PADDLE_PDX_CACHE_HOME=str(cache), PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK="True")
+        self.log, self.cancel = Path(python).parents[2]/"worker.log", cancel
+        self.start()
+
+    def start(self):
+        with self.log.open("w") as log:
+            self.process = subprocess.Popen(self.command, env=self.env, text=True, encoding="utf-8",
+                                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log)
+        with self.deadline(START_TIMEOUT):
+            self.ready = self.reply()
+
+    @contextmanager
+    def deadline(self, seconds):
+        """Kill the process when the exchange inside takes too long, which ends the blocked pipe call."""
+        done, expired = threading.Event(), []
+
+        def watch():
+            end, cancelled = time.monotonic()+seconds, False
+            while not done.wait(0.1):
+                if not cancelled and self.cancel is not None and self.cancel.is_set():
+                    cancelled, end = True, min(end, time.monotonic()+CANCEL_GRACE)
+                if time.monotonic() >= end:
+                    expired.append("已取消 / Cancelled" if cancelled else "超时 / Timed out")
+                    self.process.kill()
+                    return
+
+        watcher = threading.Thread(target=watch, daemon=True)
+        watcher.start()
+        try:
+            yield
+        except (OSError, ValueError, RuntimeError):
+            done.set()
+            watcher.join()
+            self.process.kill()
+            self.process.wait()
+            if expired:
+                raise RuntimeError(f"官方流水线无响应，{expired[0]} / Official pipeline gave no reply") from None
+            raise
+        finally:
+            done.set()
 
     def reply(self):
         line = self.process.stdout.readline()
@@ -159,16 +201,25 @@ class Worker:
         return json.loads(line)
 
     def ask(self, request):
-        self.process.stdin.write(json.dumps(request)+"\n")
-        self.process.stdin.flush()
-        return self.reply()
+        if self.process.poll() is not None:  # a service replaces the process it lost
+            self.close()
+            self.start()
+        with self.deadline(REPLY_TIMEOUT):
+            self.process.stdin.write(json.dumps(request)+"\n")
+            self.process.stdin.flush()
+            return self.reply()
 
     def close(self):
-        self.process.stdin.close()
+        try:
+            self.process.stdin.close()
+        except OSError:
+            pass  # it died with a request still in the pipe
         try:
             self.process.wait(10)
         except subprocess.TimeoutExpired:
             self.process.kill()
+            self.process.wait()
+        self.process.stdout.close()
 
 
 class Pool:
@@ -176,7 +227,7 @@ class Pool:
 
     def __init__(self, home, size=1):
         self.home, self.idle = Path(home), queue.Queue()
-        self.workers = []
+        self.workers, self.cancel = [], None
         for _ in range(size):
             self.idle.put(None)
 
@@ -187,8 +238,10 @@ class Pool:
     def ask(self, request):
         worker = self.idle.get()
         try:
+            if self.cancel is not None and self.cancel.is_set():
+                raise RuntimeError("已取消 / Cancelled")
             if worker is None or worker.process.poll() is not None:
-                worker = Worker(self.python(self.home), self.home/"paddlex")
+                worker = Worker(self.python(self.home), self.home/"paddlex", cancel=self.cancel)
                 self.workers.append(worker)
             answer = worker.ask(request)
         finally:
@@ -200,7 +253,6 @@ class Pool:
     def close(self):
         for worker in self.workers:
             worker.close()
-
 
 if __name__ == "__main__":
     serve(tuple(sys.argv[1:3]) or None)
