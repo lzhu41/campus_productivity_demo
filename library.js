@@ -85,10 +85,15 @@ const busy=status=>['running','cancelling','committing'].includes(status);
 const ended=job=>job.id&&['done','failed','stopped'].includes(job.status);
 const unsearchable=found=>['unpublished','broken'].includes(found?.state);
 // Answers arrive in any order: the server numbers its job snapshots and its lists. A restarted server starts over.
+// asked is the instance known when the request left: a late answer never brings an earlier one back.
 let boot,seq=0,listVer=0;
-const wrapped=new Set();
-function adopt(next){
- if(next.boot!==boot){boot=next.boot;seq=listVer=0;wrapped.clear()}
+const wrapped=new Set(),retired=new Set();
+function adopt(next,asked){
+ if(next.boot!==boot){
+  if(retired.has(next.boot)||asked!==boot)return;
+  if(boot!==undefined)retired.add(boot);
+  boot=next.boot;seq=listVer=0;wrapped.clear();
+ }
  if(next.seq!==undefined){if(next.seq<=seq)return;seq=next.seq}
  job=next;
 }
@@ -770,8 +775,8 @@ async function syncIndexes(){
  info.indexes=session.indexes;info.index_models=session.index_models;info.index_pipelines=session.index_pipelines;indexes(info.indexes);
 }
 async function reload(changed=false){
- const next=await get('/library');
- adopt(next.job);
+ const asked=boot,next=await get('/library');
+ adopt(next.job,asked);
  if(next.list_ver===undefined||next.boot===boot&&next.list_ver>=listVer){
   // what had ended before the page was opened needs no wrapping up
   if(!data&&ended(job))wrapped.add(job.id);
@@ -792,18 +797,19 @@ async function poll(){
  clearTimeout(timer);
  try{
   const before=job.status;
-  adopt((await get('/library/job')).job);
+  const asked=boot;
+  adopt((await get('/library/job')).job,asked);
   jobView();
   if(!job.id&&busy(before)&&!busy(job.status))await reload(true);
   else if(!await wrapUp()){perfView();modelView()}
  }catch{}
  clearTimeout(timer);timer=setTimeout(poll,busy(job.status)||job.active?.length?1000:5000);
 }
-function results(found){
+function results(found,library=''){
  $('#libResults').scrollTop=0;
  const steps={text:'文本检索',rerank:'重排',image:'图像检索',vl:'多模态召回'};
  $('#libNote').textContent=[...found.notes,...Object.entries(found.ms).map(([k,v])=>`${steps[k]} ${num(v)} ms`)].join(' · ');
- const name=encodeURIComponent($('#libSelect').value),gen=encodeURIComponent(found.gen||'');
+ const name=encodeURIComponent(library),gen=encodeURIComponent(found.gen||'');
  const source=r=>{
   const image=el('img','');image.src=`/library/thumb?name=${name}&gen=${gen}&id=${r.thumb}`;image.alt=r.file;image.loading='lazy';
   image.onerror=()=>image.replaceWith(el('small','结果已过期，请重新检索 / Results expired'));
@@ -827,6 +833,7 @@ function results(found){
  }));
 }
 const vlMissing='请在 02 选择多模态向量 / 重排（01 需先部署）';
+let searches=0;
 async function search(extra){
  // A step the search needs and has no model is stopped here, before the server picks one itself.
  const kind=data?.libraries.find(l=>l.name===$('#libSelect').value)?.pipeline||'light';
@@ -834,9 +841,17 @@ async function search(extra){
   .filter(role=>(extraRole(role)||isModel(role))&&!chainService(role));
  if(absent.length){$('#libNote').textContent='';return fail(Error(kind==='multimodal'?vlMissing:absent.map(noModel).join('；')))}
  fail();$('#libNote').textContent='检索中 / Searching';
+ const name=$('#libSelect').value,number=++searches;
+ // an answer for a library no longer selected, or overtaken by a newer search, is dropped
+ const late=()=>{
+  if(number!==searches)return true;
+  if($('#libSelect').value===name)return false;
+  $('#libNote').textContent='';return true;
+ };
  try{
-  results(await post('library',{action:'search',name:$('#libSelect').value,route:route(),image:imagePick()?.id||'',...vlChoice()?{vl:vlChoice()}:{},...extra}));
- }catch(e){$('#libNote').textContent='';fail(e)}
+  const found=await post('library',{action:'search',name,route:route(),image:imagePick()?.id||'',...vlChoice()?{vl:vlChoice()}:{},...extra});
+  if(!late())results(found,name);
+ }catch(e){if(!late()){$('#libNote').textContent='';fail(e)}}
 }
 $('#libPipeline').value=!localStorage.libraryPipeline?'multimodal':pipelines.includes(localStorage.libraryPipeline)?localStorage.libraryPipeline:'textpdf';
 $('#libPdf').value=localStorage.libraryPdf==='text'?'text':'ocr';
@@ -867,8 +882,9 @@ $('#libBuild').onclick=async()=>{
  if(pipeline()==='multimodal'&&!vlEmbed())return fail(Error('请在 02 选择多模态向量（01 需先部署）'));
  forgetJump();fail();gate('libBuild','启动中');
  try{
+  const asked=boot;
   adopt((await post('library',{action:'build',pipeline:pipeline(),pdf:pdfMode(),chunking:chunking(),...cut(),ocr:ocrSetup(),name:$('#libName').value.trim(),dirs:[...picked],route:route(),image:imagePick()?.id||'',...pipeline()==='multimodal'?{vl:{vllm_vl_embedding:vlEmbed().id}}:{},
-   reuse:$('#libReuse').checked,workers:workers()})).job);
+   reuse:$('#libReuse').checked,workers:workers()})).job,asked);
   // A short build may already be over before the first poll.
   if(busy(job.status)){jobView();poll()}
   else if(!job.id)await reload(true);

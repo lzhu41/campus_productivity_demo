@@ -1024,11 +1024,14 @@ class Library:
                         record["resources"] = await asyncio.to_thread(measure, since, record["ts"], idle_until)
                     except OSError:
                         pass  # no sample file: the record simply has no load figures
+                    except Exception as exc:  # statistics never decide how a build ended
+                        log.warning("load figures of %s: %s", self.name, exc)
+                        progress["warnings"].append(dict(file="", reason="负载统计失败 / Load figures failed"))
                     progress["resources"] = record.get("resources", [])
                 try:
                     with RUNS_LOCK, runs.open("a", encoding="utf-8") as record_file:
                         record_file.write(json.dumps(record, ensure_ascii=False)+"\n")
-                except OSError as exc:
+                except Exception as exc:
                     log.warning("run record of %s: %s", self.name, exc)
                     progress["warnings"].append(dict(file="", reason="运行记录未保存 / Run record not saved"))
 

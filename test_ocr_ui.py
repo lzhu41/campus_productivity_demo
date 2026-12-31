@@ -255,6 +255,16 @@ class OcrUi(unittest.TestCase):
             # a restarted server numbers from the start again
             now["job"] = job(1, "running", 7, ident="c", boot="two")
             shows("c · 建库中")
+            # what the instance before answered, arriving now: a poll and a whole list
+            now["job"] = job(99, "done", 9, ident="old", published=True)
+            now["list"] = dict(listed(99, "gone"), boot="one")
+            before = len(synced)
+            settle()
+            page.eval_on_selector("#libReload", "e => e.click()")
+            page.wait_for_timeout(500)
+            self.assertIn("c · 建库中", state())
+            self.assertNotIn("gone", page.text_content("#libSelect"))
+            self.assertEqual(len(synced), before)
             browser.close()
 
     def test_b_a_configuration_shows_the_time_of_what_it_actually_ran_on(self):
@@ -507,6 +517,43 @@ class OcrUi(unittest.TestCase):
             page.wait_for_timeout(500)
             self.assertEqual([(p["action"], p["vl"]) for p in posts],
                              [("build", {"vllm_vl_embedding": "vl_embedding:UHD770"})])
+            browser.close()
+
+    def test_g_a_search_answered_after_another_library_was_picked_is_dropped(self):
+        services = [service("CPU/q", ["query_embedding"], "CPU"), service("CPU/rr", ["rerank"], "CPU")]
+        rows = [dict(name=name, pipeline="textpdf", files=1, total=1, chunks=1, images=0, complete=True,
+                     updated=1700000000000, dirs=["sample"]) for name in ("aaa", "bbb")]
+        data = dict(libraries=rows, folders=[dict(id="sample", text=1)], datasets="/d", runs=[], presets=[],
+                    job=dict(status="idle"))
+        held = []
+        with sync_playwright() as pw:
+            browser, page, _ = self.open(pw, session_for(services, ["query_embedding", "rerank"]), services,
+                                         library=True)
+            page.route("**/library", lambda r: held.append(r) if r.request.method == "POST"
+                       else r.fulfill(json=data))
+            page.route("**/library/job", lambda r: r.fulfill(json=dict(job=dict(status="idle"))))
+            asked = []
+            page.on("request", lambda r: asked.append(r.url) if "/library/thumb" in r.url else None)
+            page.goto("http://fixture/")
+            page.wait_for_function("document.querySelector('#libSelect').value==='aaa' && chainService('rerank')")
+
+            def ask():
+                page.fill("#libQuery", "clock")
+                page.click("#libSearch")
+                page.wait_for_timeout(300)
+                return held[-1]
+
+            def reply(route, words):
+                route.fulfill(json=dict(notes=[], ms={}, gen="g1", images=[dict(file=words, thumb="t", score=1,
+                                                                                page=1, origin="file")], text=[]))
+                page.wait_for_timeout(500)
+            first = ask()
+            page.select_option("#libSelect", "bbb")
+            reply(first, "from-aaa")
+            self.assertNotIn("from-aaa", page.inner_html("#libImages"))
+            self.assertNotIn("检索中", page.text_content("#libNote"))
+            reply(ask(), "from-bbb")
+            self.assertEqual(asked, ["http://fixture/library/thumb?name=bbb&gen=g1&id=t"])
             browser.close()
 
     def test_h_a_multimodal_library_asks_with_the_runtime_models(self):

@@ -95,7 +95,7 @@ class Folders(unittest.TestCase):
 @unittest.skipUnless(importlib.util.find_spec("numpy"), "numpy required")
 class Build(Folders):
     def build(self, api, dirs=("datasets",), signature=SIGNATURE, cancel=None, progress=None, reuse=True,
-              workers=None, pipeline="textpdf"):
+              workers=None, pipeline="textpdf", measure=None):
         files, skipped = library.scan(self.data, list(dirs))
         target = library.Library(self.root/"libraries", "demo")
         progress = {} if progress is None else progress
@@ -105,7 +105,7 @@ class Build(Folders):
         status = asyncio.run(target.build(files, skipped, list(dirs), signature, api, "siglip",
                                           progress, cancel or threading.Event(), healthy, reuse,
                                           dict(doc="e · INT8", doc_model=["e", "INT8"]), self.root/"runs.jsonl",
-                                          workers, None, pipeline))
+                                          workers, None, pipeline, measure))
         return status, target, progress
 
     def test_incremental_search_and_delete(self):
@@ -976,12 +976,96 @@ class Generations(unittest.TestCase):
         with mock.patch.object(os, "link", fail(errno.EIO)):
             self.assertFalse(library_store.adopt(source, target, ["a", "b"]))
         self.assertEqual(list(target.iterdir()), [])
-        for number in (errno.ENOSPC, errno.EPERM):
-            with mock.patch.object(os, "link", fail(number)), \
-                    mock.patch.object(shutil, "copyfile", side_effect=OSError("torn")), \
-                    self.assertRaises(library_store.Fatal):
+        with mock.patch.object(os, "link", fail(errno.ENOSPC)), self.assertRaises(library_store.Fatal):
+            library_store.adopt(source, target, ["a", "b"])
+        self.assertEqual(list(target.iterdir()), [])
+        real = open
+
+        def broken(failing):
+            def opened(path, mode):
+                if ("w" in mode) == (failing == "write") and Path(path).name.startswith("b"):
+                    raise OSError(errno.EIO if failing == "read" else errno.ENOSPC, "no")
+                return real(path, mode)
+            return mock.patch.object(library_store, "open", opened, create=True)
+        with mock.patch.object(os, "link", fail(errno.EXDEV)):
+            with broken("read"):  # computed anew
+                self.assertFalse(library_store.adopt(source, target, ["a", "b"]))
+            self.assertEqual(list(target.iterdir()), [])
+            with broken("write"), self.assertRaises(library_store.Fatal):
                 library_store.adopt(source, target, ["a", "b"])
             self.assertEqual(list(target.iterdir()), [])
+
+    def failing_sync(self):
+        broken = threading.Event()
+        broken.set()
+        real = library_store.fsync_dir
+
+        def sync(path):
+            if broken.is_set():
+                raise OSError("no")
+            real(path)
+        for patch in (mock.patch.object(library_store, "fsync_dir", sync),
+                      mock.patch.object(library_store, "SYNC_RETRY", .02)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        return broken
+
+    def settled(self):
+        for _ in range(200):
+            if self.root not in library.STORE.retrying:
+                time.sleep(.1)  # the cleanup that follows
+                return
+            time.sleep(.02)
+        self.fail("still retrying")
+
+    def test_a_removed_checkpoint_is_kept_until_the_removal_is_durable(self):
+        release(self.base)
+        pending = self.checkpoint()
+        broken = self.failing_sync()
+        library.STORE.drop_pending(self.root)
+        library.STORE.cleanup(self.root)
+        self.assertIn(pending, self.gens())  # a power cut may bring PENDING back
+        broken.clear()
+        self.settled()
+        self.assertNotIn(pending, self.gens())
+
+    def test_a_failed_sync_at_start_stops_readers_from_reclaiming(self):
+        release(self.base)
+        stray = "9999999999999-0123abcd"
+        (self.root/"gens"/stray).mkdir()
+        broken = self.failing_sync()
+        library.STORE.startup(self.base)
+        with library.STORE.read(self.root):
+            pass
+        self.assertIn(stray, self.gens())
+        broken.clear()
+        self.settled()
+        self.assertNotIn(stray, self.gens())
+
+    def test_a_change_made_while_a_retry_is_succeeding_stays_protected(self):
+        first = release(self.base)
+        pending = self.checkpoint()
+        entered, leave, calls = threading.Event(), threading.Event(), []
+
+        def sync(path):
+            calls.append(1)
+            if len(calls) == 2:  # the retry: it succeeds, but only after the next change has failed
+                entered.set()
+                leave.wait(5)
+                return
+            if len(calls) < 4:
+                raise OSError("no")
+        with mock.patch.object(library_store, "fsync_dir", sync), \
+                mock.patch.object(library_store, "SYNC_RETRY", .2):
+            self.assertFalse(library.STORE.point(self.root, "CURRENT", first))
+            self.assertTrue(entered.wait(5))
+            library.STORE.drop_pending(self.root)
+            leave.set()
+            time.sleep(.05)
+            library.STORE.cleanup(self.root)
+            self.assertIn(pending, self.gens())
+            self.settled()
+        self.assertNotIn(pending, self.gens())
 
 
 class Jobs(unittest.TestCase):
@@ -1101,11 +1185,20 @@ class Publication(Folders):
             self.build(Api())
         self.assertEqual(self.current(), first)
         self.assertEqual(len(library.Library(self.root/"libraries", "demo").load()[0]), 3)
+        library.STORE.suspect.clear()  # a restart: only what is on disk is still known
         api = Api()
         status, target, progress = self.build(api)
         self.assertEqual((status, progress["reused"], api.embedded), ("done", 2, 1))
         self.assertNotEqual(self.current(), first)
         self.assertFalse((target.root/"RECOMPUTE").exists())
+
+    def test_failed_load_figures_do_not_turn_a_published_build_into_a_failed_one(self):
+        self.build(Api())
+        first = self.current()
+        status, target, progress = self.build(Api(), measure=mock.Mock(side_effect=TypeError("bad sample")))
+        self.assertEqual((status, progress["published"]), ("done", True))
+        self.assertNotEqual(self.current(), first)
+        self.assertIn("负载统计失败", str(progress["warnings"]))
 
     def test_cancel_while_indexing_and_failures_around_the_commit(self):
         self.build(Api())

@@ -116,6 +116,22 @@ def sync_generation(base, root, gen):
     return bad
 
 
+class Unreadable(OSError):
+    """The file being copied from, not the one being written."""
+
+
+def copy(source, target):
+    def reading(call, *args):
+        try:
+            return call(*args)
+        except OSError as exc:
+            raise Unreadable(str(exc)) from exc
+
+    with reading(open, source, "rb") as reader, open(target, "wb") as writer:
+        while chunk := reading(reader.read, 1 << 20):
+            writer.write(chunk)
+
+
 def adopt(source, target, names):
     """Take the files of one cache entry into a new generation, the last name last.
     Shared files are never rewritten in place. False: unreadable, to be computed anew."""
@@ -132,11 +148,16 @@ def adopt(source, target, names):
                 if exc.errno == errno.ENOSPC:
                     raise Fatal("磁盘空间不足 / No space left") from exc
                 try:
-                    shutil.copyfile(source/name, temp)
+                    copy(source/name, temp)
+                except Unreadable:
+                    raise
                 except OSError as broken:
                     raise Fatal("复制缓存失败 / Cache copy failed: "+str(broken)[:200]) from broken
         for index, name in enumerate(names):
-            os.replace(made[index], target/name)
+            try:
+                os.replace(made[index], target/name)
+            except OSError as broken:
+                raise Fatal("复制缓存失败 / Cache copy failed: "+str(broken)[:200]) from broken
             made[index] = target/name
     except (OSError, Fatal) as exc:
         for path in made:
@@ -155,7 +176,10 @@ class Store:
         self.refs = {}  # {(root, generation): readers}
         self.building = {}  # {root: the generation being written}
         self.deleting = set()
-        self.unsynced = {}  # {root: generations a pointer may or may not name after a crash}
+        # {root: {change: applied}}, pointer changes a crash may still undo: nothing is reclaimed
+        self.unsynced = {}
+        self.retrying = set()
+        self.changes = 0
         self.suspect = {}  # {root: entries whose files could not be made durable}
 
     def distrusted(self, root):
@@ -168,9 +192,14 @@ class Store:
         with self.lock:
             entries = self.distrusted(root) | set(idents)
             self.suspect[root] = entries
+            temp = root/f"RECOMPUTE.tmp-{secrets.token_hex(4)}"
             try:
-                (root/"RECOMPUTE").write_text(json.dumps(dict(entries=sorted(entries))), "utf-8")
+                temp.write_text(json.dumps(dict(entries=sorted(entries))), "utf-8")
+                fsync_file(temp)
+                os.replace(temp, root/"RECOMPUTE")
+                fsync_dir(root)
             except OSError as exc:  # still known until a restart
+                temp.unlink(missing_ok=True)
                 log.warning("library %s: %s", root.name, exc)
 
     def trust(self, root):
@@ -235,7 +264,7 @@ class Store:
 
     def protected(self, root):
         published, current, pending = status(root)
-        keep = {current, pending, self.building.get(root), *self.unsynced.get(root, ())}
+        keep = {current, pending, self.building.get(root)}
         keep.update(gen for (path, gen), count in self.refs.items() if path == root and count)
         if published == "current":
             keep.add(manifest_of(root, current).get("previous_published_gen"))
@@ -246,7 +275,7 @@ class Store:
         trash = []
         try:
             with self.lock:
-                if root in self.deleting or not root.is_dir():
+                if root in self.deleting or root in self.unsynced or not root.is_dir():
                     return
                 published, _, pending = status(root)
                 if published == "broken":
@@ -269,7 +298,8 @@ class Store:
             for path in trash:
                 shutil.rmtree(path, ignore_errors=True)
             with self.lock:
-                if (root.is_dir() and root not in self.building and status(root)[0] == "never"
+                if (root.is_dir() and root not in self.building and root not in self.unsynced
+                        and status(root)[0] == "never"
                         and not status(root)[2] and not any(path == root for path, _ in self.refs)):
                     for name in ("PENDING", "RECOMPUTE"):
                         (root/name).unlink(missing_ok=True)
@@ -281,53 +311,68 @@ class Store:
 
     def point(self, root, name, gen):
         """Write CURRENT or PENDING. False: replaced, but not known to survive a power cut."""
-        old = pointer(root, name)
         temp = root/f"{name}.tmp-{secrets.token_hex(4)}"
         try:
             temp.write_text(gen+"\n", "ascii")
             fsync_file(temp)
-            os.replace(temp, root/name)
+            return self.change(root, lambda: os.replace(temp, root/name))
         except OSError:
             temp.unlink(missing_ok=True)
             raise
+
+    def drop_pending(self, root):
+        self.change(root, lambda: (root/"PENDING").unlink(missing_ok=True))
+
+    def change(self, root, apply):
+        """Replace or remove a pointer and make that durable. It is on record before it happens,
+        so no other thread reclaims in between."""
+        with self.lock:
+            self.changes += 1
+            number = self.changes
+            self.unsynced.setdefault(root, {})[number] = False
+        try:
+            apply()
+        except BaseException:
+            self.settle(root, [number])
+            raise
+        with self.lock:
+            self.unsynced.setdefault(root, {})[number] = True
+        return self.sync(root)
+
+    def settle(self, root, numbers):
+        with self.lock:
+            open_changes = self.unsynced.get(root, {})
+            for number in numbers:
+                open_changes.pop(number, None)
+            if not open_changes:
+                self.unsynced.pop(root, None)
+
+    def sync(self, root):
+        """An fsync covers the changes applied before it began, and no later one."""
+        with self.lock:
+            covered = [number for number, applied in self.unsynced.get(root, {}).items() if applied]
         try:
             fsync_dir(root)
         except OSError as exc:
-            log.warning("%s of %s may not be durable: %s", name, root.name, exc)
+            log.warning("library %s may not be durable: %s", root.name, exc)
             with self.lock:
-                first = root not in self.unsynced
-                before = {old} if old else {LEGACY} if name == "CURRENT" else set()
-                self.unsynced.setdefault(root, set()).update(before | {gen})
-            if first:
-                threading.Thread(target=self.resync, args=(root,), daemon=True).start()
+                if root not in self.retrying:
+                    self.retrying.add(root)
+                    threading.Thread(target=self.resync, args=(root,), daemon=True).start()
             return False
+        self.settle(root, covered)
         return True
 
     def resync(self, root):
         while True:
             time.sleep(SYNC_RETRY)
-            with self.lock:
-                covered = set(self.unsynced.get(root, ()))
-            if not covered or not root.is_dir():
-                break
-            try:
-                fsync_dir(root)
-            except OSError:
-                continue
-            with self.lock:
-                self.unsynced.get(root, set()).difference_update(covered)
-                if not self.unsynced.get(root):
+            self.sync(root)
+            with self.lock:  # leaving and a new failure's look for this thread exclude each other
+                if root not in self.unsynced or not root.is_dir():
+                    self.unsynced.pop(root, None)
+                    self.retrying.discard(root)
                     break
-        with self.lock:
-            self.unsynced.pop(root, None)
         self.cleanup(root)
-
-    def drop_pending(self, root):
-        (root/"PENDING").unlink(missing_ok=True)
-        try:
-            fsync_dir(root)
-        except OSError:
-            pass  # a checkpoint that comes back is removed or resumed like any other
 
     def busy(self, root):
         return root in self.building or any(path == root for path, _ in self.refs)
@@ -354,7 +399,8 @@ class Store:
             if not root.is_dir() or root.is_symlink():
                 continue
             try:
-                fsync_dir(root)
+                if not self.change(root, lambda: None):
+                    continue  # nothing is reclaimed until a sync succeeds
                 published, _, pending = status(root)
                 if published == "broken":
                     log.warning("library %s is broken; it can only be deleted", root.name)
