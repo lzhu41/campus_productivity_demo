@@ -743,6 +743,18 @@ function alignPicks(){
   setChain(role,best);
  }
 }
+// A row with a role is picked in 02; without one it is part of 01's OCR setup.
+const chips=(id,rows)=>$(id).replaceChildren(...rows.map(([name,s,role])=>
+ el('span',`${name}：${s?`${s.model} · ${s.precision} · ${deviceName(s.device)}`:role&&!ocrRoles.includes(role)?known()?'01 未部署':'…':'01 未选择'}${s?.state==='online'?'':s?'（未启动）':''}`,
+    s?.state==='online'?'lib-on':'lib-off')));
+// The services the question 04 is set to ask would call; they are picked in 02, not here.
+function onlineModels(){
+ if(!info||mode==='demo')return;
+ const pictures=vlIndex($('#index').value);
+ chips('#onlineModels',[...$('#onlineMode').value==='audio'?[['语音识别','asr']]:[],['大模型','answer'],
+  ...pictures?[['多模态向量','vl_embedding'],['多模态重排','vl_rerank']]:[['查询向量','query_embedding'],['重排','rerank']]
+ ].map(([name,role])=>[name,chainService(role),role]));
+}
 // Redraws 02 and 04 when a picked service or its state has changed.
 let picked='';
 function syncPicks(){
@@ -765,7 +777,7 @@ function serviceView(){
  $('#serviceCounts').textContent=fresh?`${n('online')}/${services.length} 在线 · ${n('loading')} 加载中 · ${n('fault')} 故障 · ${clock(serviceTime)}`+(paused?' · 监控已暂停':''):'状态不可用 / Stale';
  // an OCR service is selected only by clicking its row in the OCR setup
  if(endpointId==null){const boxed=services.filter(s=>!isOcr(s));endpointId=(boxed.find(isRunning)||boxed[0])?.id}
- boardView();deployedView();endpointView();afterServices();
+ boardView();deployedView();endpointView();afterServices();onlineModels();
 }
 async function refreshServices(){
  const seq=++revision;
@@ -831,6 +843,7 @@ function requestPlan(side){
  return plan;
 }
 function syncSteps(){
+ onlineModels();
  if(!info)return;
  for(const [side,step] of Object.entries(steps)){
   const plan=requestPlan(side),status=$('#'+side+'Prep');

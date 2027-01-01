@@ -161,10 +161,6 @@ function searchModels(rows){
   :'查询向量和重排都在 02 选择。')+'查询向量要和建库时的文本向量一致。');
  chips('#libSearchModels',rows);
 }
-// A row with a role is picked in 02; without one it is part of 01's OCR setup.
-const chips=(id,rows)=>$(id).replaceChildren(...rows.map(([name,s,role])=>
- el('span',`${name}：${s?`${s.model} · ${s.precision} · ${deviceName(s.device)}`:role&&!ocrRoles.includes(role)?known()?'01 未部署':'…':'01 未选择'}${s?.state==='online'?'':s?'（未启动）':''}`,
-    s?.state==='online'?'lib-on':'lib-off')));
 function ocrView(){
  if(!info)return;
  const steps=ocrSteps();

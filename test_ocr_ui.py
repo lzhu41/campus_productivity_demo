@@ -570,6 +570,41 @@ class OcrUi(unittest.TestCase):
             self.assertEqual(page.inner_text("#libImages"), "")
             browser.close()
 
+    def test_h_online_lists_the_models_the_question_calls(self):
+        services = [service("B70/vLLM", llm_roles, "B70", model="big-llm"),
+                    service("CPU/q", ["query_embedding"], "CPU", model="text-embed"),
+                    service("CPU/rr", ["rerank"], "CPU", model="text-rank"),
+                    service("CPU/asr", ["asr"], "CPU", model="whisper"),
+                    service("vle:CPU", ["vl_embedding"], "CPU", model="vl-embed", pictures=True, choice="e"),
+                    service("vlr:CPU", ["vl_rerank"], "CPU", "stopped", model="vl-rank", pictures=True, choice="r")]
+        session = session_for(services, [*llm_roles, "query_embedding", "rerank", "asr"],
+                              indexes={"txt": "Text", "mm": "Pictures"},
+                              index_models={"txt": ["text-embed", "INT8"], "mm": ["vl-embed", "INT8"]},
+                              index_pipelines={"txt": "textpdf", "mm": "multimodal"})
+        with sync_playwright() as pw:
+            browser, page, _ = self.open(pw, session, services)
+            page.goto("http://fixture/")
+            page.wait_for_function("document.querySelectorAll('#onlineModels span').length")
+
+            def listed():
+                return [(line.split("：")[0], line.split("：")[1].split(" · ")[0], "未启动" in line)
+                        for line in page.locator("#onlineModels span").all_inner_texts()]
+            page.select_option("#index", "txt")
+            text = [("大模型", "big-llm", False), ("查询向量", "text-embed", False), ("重排", "text-rank", False)]
+            self.assertEqual(listed(), text)
+            page.select_option("#onlineMode", "audio")
+            self.assertEqual(listed(), [("语音识别", "whisper", False), *text])
+            page.select_option("#onlineMode", "text")
+            page.select_option("#index", "mm")
+            self.assertEqual(listed(), [("大模型", "big-llm", False), ("多模态向量", "vl-embed", False),
+                                        ("多模态重排", "vl-rank", True)])
+            services[-1]["state"] = "online"
+            page.evaluate("refreshServices()")
+            page.wait_for_function("!document.querySelector('#onlineModels').innerText.includes('未启动')")
+            self.assertEqual(page.locator("#onlineModels :is(select,button,input)").count(), 0)
+            self.assertEqual(page.locator("#onlineModels .lib-on").count(), 3)
+            browser.close()
+
     def test_h_a_multimodal_library_asks_with_the_runtime_models(self):
         services = [service(f"{key}:{device}", [key], device, state, model=f"Qwen3-VL-{key}",
                             choice=f"{key}:{device}", pictures=True)
