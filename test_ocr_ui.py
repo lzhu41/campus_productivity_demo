@@ -39,6 +39,12 @@ def in_view(page, selector):
         return r.bottom > 0 && r.top < innerHeight; }""", arg=selector)
 
 
+def serve_chart(page):
+    """The built diagram script and its styles, which the page asks for under their version."""
+    for name in ("chart.js", "chart.css"):
+        page.route(f"**/{name}*", (lambda path: lambda r: r.fulfill(path=path))(name))
+
+
 @unittest.skipUnless(sync_playwright, "optional Playwright browser test")
 class OcrUi(unittest.TestCase):
     def test_one_row_per_model_start_stop(self):
@@ -63,6 +69,7 @@ class OcrUi(unittest.TestCase):
             page = browser.new_page(viewport={"width": 375, "height": 850})
             page.set_default_timeout(5000)
             page.route("http://fixture/", lambda r: r.fulfill(content_type="text/html", body=html))
+            serve_chart(page)
             page.route("**/workbench.js", lambda r: r.fulfill(path="workbench.js"))
             page.route("**/deployment.js", lambda r: r.fulfill(path="deployment.js"))
             page.route("**/library.js", lambda r: r.fulfill(content_type="text/javascript", body=""))
@@ -114,6 +121,7 @@ class OcrUi(unittest.TestCase):
             page.add_init_script(f"if(!localStorage.libraryPipeline)localStorage.libraryPipeline='{pipeline}'")
         page.route("**/*", lambda r: r.fulfill(status=404, body=""))
         page.route("http://fixture/", lambda r: r.fulfill(content_type="text/html", body=html))
+        serve_chart(page)
         for name in ("workbench.js", "deployment.js", "load.js", *(["library.js"] if library else [])):
             page.route("**/"+name, (lambda path: lambda r: r.fulfill(path=path))(name))
         if not library:
@@ -1291,6 +1299,36 @@ class OcrUi(unittest.TestCase):
             self.assertEqual(page.evaluate(text, dict(roles=["vl_embedding"])), "参数 1.7B（文本部分）")
             browser.close()
 
+    def test_the_diagrams_neither_move_nor_take_the_scrolling(self):
+        services = [service("CPU/rr", ["rerank"], "CPU")]
+        with sync_playwright() as pw:
+            browser, page, _ = self.open(pw, session_for(services, ["rerank"]), services, library=True)
+            self.library(page)
+            page.set_viewport_size(dict(width=1200, height=600))
+            page.goto("http://fixture/")
+            page.wait_for_selector("#offline path.wire", state="attached")
+            self.assertEqual(page.locator("#flows .react-flow__attribution").count(), 2)
+            for side in ("#offline", "#online"):
+                card = page.locator(side+" article").first
+                card.scroll_into_view_if_needed()
+                box, y = card.bounding_box(), page.evaluate("scrollY")
+                page.mouse.move(box["x"]+box["width"]/2, box["y"]+5)
+                page.mouse.wheel(0, 120)
+                page.wait_for_function("y=>scrollY>y", arg=y)
+                card.scroll_into_view_if_needed()
+                box = card.bounding_box()
+                page.mouse.move(box["x"]+box["width"]/2, box["y"]+5)
+                page.mouse.down()
+                page.mouse.move(box["x"]+box["width"]/2+60, box["y"]+45, steps=5)
+                page.mouse.up()
+                page.keyboard.press("Escape")
+                after = card.bounding_box()
+                self.assertEqual((after["x"], after["width"]), (box["x"], box["width"]), side)
+            page.locator("#online [data-stage=rerank]").focus()
+            page.keyboard.press("Space")
+            page.wait_for_selector("#nodeModel", state="visible")
+            browser.close()
+
     def test_the_build_diagram_forks_by_kind_of_file(self):
         services = [service("CPU/rr", ["rerank"], "CPU"),
                     service("B70/vl", ["vllm_vl_embedding", "vl_embedding"], "B70", pictures=True),
@@ -1327,14 +1365,16 @@ class OcrUi(unittest.TestCase):
                 }
                 // every crossing is a hop
                 for(const [a,b,y] of flat)for(const [x,c,d] of up)if(a<x&&x<b&&c<y&&y<d)bad.push(['cross',x,y]);
+                const from=grid.getBoundingClientRect();
                 for(const n of grid.querySelectorAll('article,.tag')){
-                    const l=n.offsetLeft+1,r=l+n.offsetWidth-2,t=n.offsetTop+1,d=t+n.offsetHeight-2;
+                    const at=n.getBoundingClientRect(),l=at.left-from.left+1,r=l+at.width-2,t=at.top-from.top+1,d=t+at.height-2;
                     for(const [a,b,y] of flat)if(a<r&&b>l&&y>t&&y<d)bad.push(['through',n.textContent.slice(0,12),a,b,y]);
                     for(const [x,c,e] of up)if(x>l&&x<r&&c<d&&e>t)bad.push(['through',n.textContent.slice(0,12),x,c,e]);
                 }
                 return [flat.length,bad,hops.size] }"""
             row = lambda: page.eval_on_selector_all(
-                "#offline .wired>article", "a=>[...new Set(a.map(n=>Math.round(n.offsetTop+n.offsetHeight/2)))]")
+                "#offline .wired article",  # the middles, those a pixel apart counted once
+                "a=>a.map(n=>n.getBoundingClientRect().top+n.offsetHeight/2).sort((x,y)=>x-y).filter((v,i,a)=>!i||v-a[i-1]>2)")
 
             def clean(hops=0):
                 page.wait_for_selector("#offline path.wire", state="attached")
@@ -1354,13 +1394,14 @@ class OcrUi(unittest.TestCase):
                 self.assertEqual(page.locator(f"#offline [data-stage={stage}]").count(), 1, stage)
             self.assertEqual(page.locator("#offline [data-stage=pdftext]").count(), 0)
             # parsing comes first, left of the three kinds of file, which stand in one column
-            lefts = page.eval_on_selector_all("#offline .tag,#offline [data-stage=parse]", "a=>a.map(n=>n.offsetLeft+n.offsetWidth/2)")
+            lefts = page.eval_on_selector_all("#offline .tag,#offline [data-stage=parse]", "a=>a.map(n=>n.getBoundingClientRect().left+n.offsetWidth/2)")
             self.assertEqual((len(lefts), lefts[0] < min(lefts[1:]), max(lefts[1:])-min(lefts[1:]) < 2), (4, True, True))
             clean(2)
             # the cropped figures reach both picture models, each on a line that can be told apart
             up = page.evaluate("""() => { const q=s=>document.querySelector('#offline '+s);
                 const paths=[...q('.wired').querySelectorAll('path.wire')].map(p=>p.getAttribute('d'));
-                const from=n=>{const e=q(n);return `M${e.offsetLeft+e.offsetWidth} ${e.offsetTop+Math.round(e.offsetHeight/2)}`};
+                const from=n=>{const e=q(n).getBoundingClientRect(),g=q('.wired').getBoundingClientRect();
+                    return `M${Math.round(e.right-g.left)} ${Math.round(e.top-g.top)+Math.round(e.height/2)}`};
                 const turn=d=>+d.slice(0,d.indexOf('V')).match(/(\\d+)\\D*$/)[1];
                 const crop=paths.filter(d=>d.startsWith(from('[data-stage=figures]')));
                 const words=paths.find(d=>d.startsWith(from('[data-branch=pdf][data-stage=chunk]')));
@@ -1368,7 +1409,7 @@ class OcrUi(unittest.TestCase):
             self.assertEqual(up[0], 2)
             self.assertGreater(up[1], 8)
             # three rows: text with its model, pictures with theirs, PDF below both
-            middle = lambda selector: page.eval_on_selector(f"#offline {selector}", "n=>n.offsetTop+n.offsetHeight/2")
+            middle = lambda selector: page.eval_on_selector(f"#offline {selector}", "n=>n.getBoundingClientRect().top+n.offsetHeight/2")
             for tag, stage in (("text", "doc"), ("image", "image")):
                 self.assertLess(abs(middle(f".tag[data-branch={tag}]")-middle(f"[data-stage={stage}]")), 3, tag)
             self.assertLess(middle("[data-stage=doc]"), middle("[data-stage=image]"))
@@ -1425,7 +1466,7 @@ class OcrUi(unittest.TestCase):
             wide = row()
             for width in (1024, 375):
                 page.set_viewport_size(dict(width=width, height=900))
-                self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"), width)
+                page.wait_for_function("document.documentElement.scrollWidth<=innerWidth")  # laid out again
                 self.assertEqual(len(row()), len(wide), width)
                 clean()
 
@@ -1604,6 +1645,7 @@ class OcrUi(unittest.TestCase):
             page = browser.new_page()
             page.set_default_timeout(4000)
             page.route("http://fixture/", lambda r: r.fulfill(content_type="text/html", body=html))
+            serve_chart(page)
             page.route("**/workbench.js", lambda r: r.fulfill(path="workbench.js"))
             page.route("**/deployment.js", lambda r: r.fulfill(content_type="text/javascript", body=""))
             page.route("**/library.js", lambda r: r.fulfill(content_type="text/javascript", body=""))
@@ -1633,12 +1675,12 @@ class OcrUi(unittest.TestCase):
             card = page.locator('[data-stage="ocr"]')
             card.wait_for()
             self.assertEqual(page.locator("#offline article").count(), 6)
-            self.assertEqual(page.locator("#offline svg").count(), 5)
+            page.wait_for_function("document.querySelectorAll('#offline svg').length===5")  # one line each
             self.assertEqual(page.locator("#online article").count(), 8)
             for width, columns in ((1440, 6), (1024, 3), (375, 1)):  # without the library card's PDF tools
                 page.set_viewport_size(dict(width=width, height=900))
-                xs = page.locator("#offline article").evaluate_all("a=>a.map(n=>n.offsetLeft)")
-                self.assertEqual(len(set(xs)), columns)
+                page.wait_for_function("""n=>new Set([...document.querySelectorAll('#offline article')]
+                    .map(e=>Math.round(e.getBoundingClientRect().left))).size===n""", arg=columns)
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
             page.evaluate("preset({det:'CPU',rec:'UHD770'})")  # what the OCR rows of 01 pick
             card.click()

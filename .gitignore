@@ -10,6 +10,12 @@
 !/test_bline.py
 !/test_tts.py
 !/load.js
+!/chart.js
+!/chart.css
+!/ui/
+!/ui/chart.jsx
+!/ui/package.json
+!/ui/package-lock.json
 !/qwen_vl.py
 !/test_qwen_vl.py
 !/test_load.py

@@ -3,6 +3,7 @@ import functools
 import asyncio
 import base64
 import gzip
+import hashlib
 import json
 import logging
 import re
@@ -78,7 +79,12 @@ def page_bytes(server):
         label = "Major Model · " + server.config["llm"]["model"]
     site = json.dumps(site_info.SITE).replace("<", "\\u003c")
     return (page.replace("{{label}}", escape(label)).replace("{{mode}}", server.mode)
-            .replace("{{site}}", site).encode())
+            .replace("{{site}}", site).replace("{{chart}}", chart_version()).encode())
+
+
+def chart_version():
+    """Names the built diagram files in the page, so a browser can keep them until they change."""
+    return hashlib.sha256(Path("chart.js").read_bytes()+Path("chart.css").read_bytes()).hexdigest()[:12]
 
 
 def check_index(session, kind, index, metadata):
@@ -174,7 +180,7 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def send(self, status, data=b"", mime="application/json", download=False):
+    def send(self, status, data=b"", mime="application/json", download=False, cache="no-store"):
         self.send_response(status)
         # the page is several hundred KB of text and polls JSON; a slow link needs it small
         text = mime.startswith("text/") or mime == "application/json"
@@ -185,7 +191,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Encoding", "gzip")
         self.send_header("Content-Type", mime + "; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cache)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
@@ -214,6 +220,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(403)
         if self.path == "/":
             return self.send(200, self.server.page, "text/html")
+        name, _, version = self.path.partition("?v=")
+        if name in ("/chart.js", "/chart.css"):
+            # 300 KB that a slow link should fetch once: the page asks under a new name when they change
+            mime = "text/javascript" if name.endswith(".js") else "text/css"
+            return self.send(200, self.server.chart[name], mime,
+                             cache="private, max-age=31536000, immutable" if version else "no-cache")
         if self.path == "/workbench.js":
             return self.send(200, self.server.javascript, "text/javascript")
         if self.path == "/deployment.js":
@@ -1163,6 +1175,7 @@ if __name__ == "__main__":
         server.config = {} if args.mode == "demo" else tomllib.loads(args.config.read_text("utf-8-sig"))
         if server.config.get("ocr", {}).get("charset"):
             server.config["ocr"]["charset"] = str((args.config.parent / server.config["ocr"]["charset"]).resolve())
+        server.chart = {name: Path(name[1:]).read_bytes() for name in ("/chart.js", "/chart.css")}
         server.javascript = Path("workbench.js").read_bytes()
         server.deployment_js = Path("deployment.js").read_bytes()
         server.library_js = Path("library.js").read_bytes()

@@ -89,6 +89,10 @@ python campus.py ask --mode external --calendar samples/office.json --text "2030
 
 CLI 不加 `--uhd` 即使用原配置。实时面板每秒批量读取最近 30 秒的原始点，CPU 目标 200 ms，GPU 独立约 1 秒；顶栏对齐所选请求。物理核利用率为 SMT 线程平均，核显共享内存值来自驱动，不等于独占显存。IMC 权限不足、驱动未提供带宽或断流均显示 N/A，不自动调整系统权限。历史报告是独立文件，不随当前路由变化。
 
+### 流水线图（React Flow）
+
+02 的建库图和在线图用 React Flow（@xyflow/react 12）画：卡片仍由 `workbench.js` 生成并原地更新，`ui/chart.jsx` 只排版、连线，节点不能拖动，不占用滚轮和触摸滑动。构建产物 `chart.js`、`chart.css` 直接提交，部署机不需要 node，也不访问 CDN；页面按内容哈希引用，浏览器长期缓存，传输时 gzip。改了 `ui/chart.jsx` 后执行 `cd ui && npm ci && npm run build`，并一起提交产物。
+
 ## 离线演示（纯标准库，不代表模型性能）
 
 ```sh

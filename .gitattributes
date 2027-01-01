@@ -1,4 +1,6 @@
 *.sh text eol=lf
+/chart.js -text
+/chart.css -text
 *.pdf binary
 *.jpg binary
 *.png binary

@@ -20,7 +20,7 @@ from campus import Trace
 from unittest.mock import patch
 import testdata
 from ingest import InputError
-from web import Handler, same_instances
+from web import Handler, same_instances, chart_version, page_bytes
 from workbench import Job, load_results, results_csv
 from workbench import Workbench, profile
 
@@ -201,6 +201,7 @@ class HttpWorkflowTests(unittest.TestCase):
             srv.services = Services(srv.catalog)
             srv.desk = Workbench(Path(root), 2)
             srv.health_lock, srv.health = threading.Lock(), None
+            srv.chart = {name: Path(name[1:]).read_bytes() for name in ("/chart.js", "/chart.css")}
             worker = threading.Thread(target=srv.serve_forever, daemon=True)
             worker.start()
             opener = build_opener(ProxyHandler({}))
@@ -247,6 +248,17 @@ class HttpWorkflowTests(unittest.TestCase):
                 with opener.open(wav, timeout=4) as response:
                     self.assertIsNone(response.headers["Content-Encoding"])
                     self.assertIsNone(response.headers["Vary"])
+                # the diagram's script: compressed, and kept under the version the page asks for
+                for name, mime in (("chart.js", "text/javascript"), ("chart.css", "text/css")):
+                    asked = Request(f"http://127.0.0.1:{srv.server_port}/{name}?v=abc", headers={"Accept-Encoding": "gzip"})
+                    with opener.open(asked, timeout=4) as response:
+                        self.assertEqual(response.headers["Content-Type"], mime+"; charset=utf-8")
+                        self.assertIn("immutable", response.headers["Cache-Control"])
+                        self.assertEqual(gzip.decompress(response.read()), Path(name).read_bytes())
+                    with opener.open(f"http://127.0.0.1:{srv.server_port}/{name}", timeout=4) as response:
+                        self.assertEqual(response.headers["Cache-Control"], "no-cache")
+                page = page_bytes(Namespace(mode="demo"))
+                self.assertIn(f'src="/chart.js?v={chart_version()}"'.encode(), page)
                 for path, status in (("asr/zh_10s.wav", 200), ("asr/%2e%2e%2fREADME.md", 404), ("asr/nope.wav", 404)):
                     try:
                         response = opener.open(f"http://127.0.0.1:{srv.server_port}/testdata/{path}", timeout=4)

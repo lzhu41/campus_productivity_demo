@@ -1173,43 +1173,36 @@ function vlCard(){
  node.onclick=()=>openNode('vl_embedding');
  return node;
 }
-function arrow(){
- const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
- svg.setAttribute('viewBox','0 0 20 12');svg.setAttribute('aria-hidden','true');
- const path=document.createElementNS(svg.namespaceURI,'path');
- path.setAttribute('d','M0 6H18 M12 1L18 6L12 11');path.setAttribute('fill','none');
- path.setAttribute('stroke','currentColor');path.setAttribute('stroke-width','1.7');svg.append(path);
- return svg;
-}
 // The build of a library reads from left to right: parsing, the kinds of file, what each goes
 // through, one node per model, the index. It is a grid with the lines drawn over it, and it
 // scrolls sideways rather than wrap. A multimodal build has three rows: text and its model,
 // pictures and theirs, and PDF below, whose text and pictures go up to both. Its one crossing
-// (PDF up to the first row, past the pictures' line) is drawn as a hop.
+// (PDF up to the first row, past the pictures' line) is drawn as a hop. chart.js draws it.
 function wired(make){
  const multimodal=buildState.vl!==undefined,plain=buildState.impl==='none',set=make();
  // one set of cards per place, as a node can only be in one
  const pick=stage=>make().find(n=>n.dataset.stage===stage),last=set.at(-1).dataset.stage;
  const rest=new Set(['parse','chunk','doc','image','figures','index',last,...multimodal?['pdftext']:[]]);
  const reading=plain?[]:set.filter(n=>!rest.has(n.dataset.stage)).map(n=>n.dataset.stage);
- const grid=el('div','','wired'),edges=[],rows=multimodal?4:plain?1:2,top=multimodal?2:rows;
- const put=(node,column,row,branch)=>{
-  node.style.gridColumn=column;node.style.gridRow=row||`1 / span ${top}`;
+ const items=[],edges=[],top=multimodal?2:plain?1:2;
+ // row 0: from the first row across span of them
+ const put=(node,column,row,branch,span=top)=>{
   if(branch){node.dataset.branch=branch;if(buildState.kinds?.[branch]===false)node.classList.add('empty')}
   if(node.tagName==='ARTICLE'){
    node.append(el('i','','lamp'));
    if(node.matches('.empty')){node.classList.add('skipped');node.querySelector('em').textContent='本次无此类文件'}
   }
-  grid.append(node);return node;
+  const item={id:`${branch||''}/${node.dataset.stage||'tag'}`,card:node,col:column,row:row||1,rows:row?1:span};
+  items.push(item);return item;
  };
  const tag=(kind,words,column,row)=>{
-  const node=put(el('div',words,'tag'),column,row,kind);
-  if(node.matches('.empty'))node.append(el('small','本次无此类文件'));
-  return node;
+  const item=put(el('div',words,'tag'),column,row,kind);
+  if(item.card.matches('.empty'))item.card.append(el('small','本次无此类文件'));
+  return item;
  };
- const wire=(from,to,branch,after,under,own)=>edges.push({from,to,branch,after,under,own});
+ const wire=(from,to,branch,after,under,own)=>edges.push({from,to,after,under,own,empty:buildState.kinds?.[branch]===false});
  const pdfRow=multimodal?3:2,first=3;
- const parse=put(pick('parse'),1,`1 / span ${plain?1:pdfRow}`);
+ const parse=put(pick('parse'),1,0,undefined,plain?1:pdfRow);
  const chunks=plain?3:first+reading.length,models=plain?4:chunks+1;
  const text=tag('text','TXT / MD',2,1),chunk=put(pick('chunk'),multimodal||plain?3:chunks,1,'text');
  const doc=put(pick('doc'),models,1),index=put(pick('index'),models+1),save=put(pick(last),models+2);
@@ -1233,48 +1226,10 @@ function wired(make){
   if(multimodal&&pick('figures')){
    const crop=put(pick('figures'),chunks,4,'pdf');
    wire(at,crop,'pdf');wire(crop,doc,'pdf',null,false,true);
-   grid.classList.add('forked');wire(crop,pictures,'pdf',null,true);
+   wire(crop,pictures,'pdf',null,true);
   }
  }
- const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
- svg.setAttribute('class','wires');svg.setAttribute('aria-hidden','true');grid.append(svg);
- const draw=()=>drawWires(svg,edges);
- const watch=new ResizeObserver(draw);
- for(const node of [grid,...grid.querySelectorAll('article,.tag')])watch.observe(node);
- return [grid];
-}
-// Each line leaves a node to the right, turns in the gap after it and enters the next from the left;
-// one that goes under a node turns up below its middle and enters from there. A line with its own
-// rail turns further right and enters lower, so that it does not run along another into the same node.
-function drawWires(svg,edges){
- const shape=(tag,attributes)=>{
-  const node=document.createElementNS(svg.namespaceURI,tag);
-  for(const [k,v] of Object.entries(attributes))node.setAttribute(k,v);
-  return node;
- };
- const middle=n=>n.offsetTop+Math.round(n.offsetHeight/2);
- const parts=[],lines=[],right=n=>n.offsetLeft+n.offsetWidth;
- for(const {from,to,branch,after,under,own} of edges){
-  if(!from.offsetWidth||!to.offsetWidth)continue;  // folded away
-  const x=right(from),turn=under?to.offsetLeft+Math.round(to.offsetWidth/2):right(after||from)+(own?25:11),end=to.offsetLeft;
-  const start=middle(from),stop=under?to.offsetTop+to.offsetHeight:middle(to)+(own?24:0);
-  // a pixel of rounding is no step
-  lines.push({x,turn,end,start,under,stop:Math.abs(stop-start)<3?start:stop,kind:buildState.kinds?.[branch]===false?'wire empty':'wire'});
- }
- const upright=lines.filter(l=>l.start!==l.stop);
- const across=(from,to,y)=>`${upright.filter(l=>l.turn>from&&l.turn<to&&y>Math.min(l.start,l.stop)&&y<Math.max(l.start,l.stop))
-  .map(l=>l.turn).filter((v,i,a)=>a.indexOf(v)===i).sort((a,b)=>a-b).map(v=>`H${v-6}a6 6 0 0 1 12 0`).join('')}H${to}`;
- for(const {x,turn,end,start,under,stop,kind} of lines){
-  if(under){
-   parts.push(shape('path',{class:kind,d:`M${x} ${start}${across(x,turn,start)}V${stop}`}),
-    shape('path',{class:'head',d:`M${turn-4} ${stop+6}L${turn} ${stop}L${turn+4} ${stop+6}Z`}));
-   continue;
-  }
-  const d=start===stop?`M${x} ${start}${across(x,end,start)}`
-   :`M${x} ${start}${across(x,turn,start)}V${stop}${across(turn,end,stop)}`;
-  parts.push(shape('path',{class:kind,d}),shape('path',{class:'head',d:`M${end-6} ${stop-4}L${end} ${stop}L${end-6} ${stop+4}Z`}));
- }
- svg.replaceChildren(...parts);
+ return {items,edges,forked:multimodal&&!plain&&!!pick('figures')};
 }
 function flow(list,nodes={},reuse=false){
  const net=list===online,steps=net?online.slice(0,-1):offlineSteps;
@@ -1343,19 +1298,14 @@ function flow(list,nodes={},reuse=false){
  const at=document.activeElement.dataset.branch;
  const branched=!net&&buildState.pdf!==undefined;
  root.classList.toggle('branched',branched);
- const cards=branched?wired(make):make();
- if(!branched)cards.forEach((node,i)=>{
-  // Longer chains run in rows that turn back, so that each arrow points at the next card.
-  for(const [size,columns] of [['wide',net?8:cards.length>6?5:6],['narrow',net?4:cards.length>6?4:3]]){
-   const row=Math.floor(i/columns),across=i%columns;
-   node.style.setProperty(`--${size}-row`,row+1);
-   node.style.setProperty(`--${size}-column`,row%2?columns-across:across+1);
-   if(i<cards.length-1)node.dataset[size]=across===columns-1?'down':row%2?'left':'right';
-  }
-  node.append(el('i','','lamp'));
-  if(i<cards.length-1)node.append(arrow());
- });
- root.replaceChildren(...cards);
+ if(branched)pipelineChart(root,wired(make));
+ else{
+  const cards=make(),even=n=>Array(n).fill(1);
+  for(const node of cards)node.append(el('i','','lamp'));
+  // Longer chains run in rows that turn back; the OCR card of the offline chain is the wider one.
+  pipelineChart(root,{items:cards.map(card=>({id:`/${card.dataset.stage}`,card})),weights:{
+   wide:net?even(8):cards.length>6?even(5):[1,1.65,1,1,1,1],narrow:even(net?4:cards.length>6?4:3)}});
+ }
  lamps();
  if(focused)(at&&root.querySelector(`[data-branch="${at}"][data-stage="${focused}"]`)
   ||root.querySelector(`[data-stage="${focused}"]`))?.focus({preventScroll:true});

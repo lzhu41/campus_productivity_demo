@@ -1,0 +1,15 @@
+{
+  "name": "campus-chart",
+  "private": true,
+  "scripts": {
+    "build": "esbuild chart.jsx --bundle --minify --format=iife --target=es2020 --jsx=automatic --define:process.env.NODE_ENV=\\\"production\\\" --legal-comments=eof --outfile=../chart.js"
+  },
+  "dependencies": {
+    "@xyflow/react": "^12",
+    "react": "^18",
+    "react-dom": "^18"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25"
+  }
+}
