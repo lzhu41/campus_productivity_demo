@@ -79,12 +79,12 @@ def page_bytes(server):
         label = "Major Model · " + server.config["llm"]["model"]
     site = json.dumps(site_info.SITE).replace("<", "\\u003c")
     return (page.replace("{{label}}", escape(label)).replace("{{mode}}", server.mode)
-            .replace("{{site}}", site).replace("{{chart}}", chart_version()).encode())
+            .replace("{{site}}", site).replace("{{chart}}", chart_version(server.chart)).encode())
 
 
-def chart_version():
-    """Names the built diagram files in the page, so a browser can keep them until they change."""
-    return hashlib.sha256(Path("chart.js").read_bytes()+Path("chart.css").read_bytes()).hexdigest()[:12]
+def chart_version(chart):
+    """Names the built diagram files being served, so a browser can keep them until they change."""
+    return hashlib.sha256(chart["/chart.js"]+chart["/chart.css"]).hexdigest()[:12]
 
 
 def check_index(session, kind, index, metadata):
@@ -224,6 +224,9 @@ class Handler(BaseHTTPRequestHandler):
         if name in ("/chart.js", "/chart.css"):
             # 300 KB that a slow link should fetch once: the page asks under a new name when they change
             mime = "text/javascript" if name.endswith(".js") else "text/css"
+            # another version's name, from a page of before or after a release, must not keep these files
+            if version and version != chart_version(self.server.chart):
+                return self.send(404)
             return self.send(200, self.server.chart[name], mime,
                              cache="private, max-age=31536000, immutable" if version else "no-cache")
         if self.path == "/workbench.js":

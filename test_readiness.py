@@ -250,15 +250,21 @@ class HttpWorkflowTests(unittest.TestCase):
                     self.assertIsNone(response.headers["Vary"])
                 # the diagram's script: compressed, and kept under the version the page asks for
                 for name, mime in (("chart.js", "text/javascript"), ("chart.css", "text/css")):
-                    asked = Request(f"http://127.0.0.1:{srv.server_port}/{name}?v=abc", headers={"Accept-Encoding": "gzip"})
+                    asked = Request(f"http://127.0.0.1:{srv.server_port}/{name}?v={chart_version(srv.chart)}",
+                                    headers={"Accept-Encoding": "gzip"})
                     with opener.open(asked, timeout=4) as response:
                         self.assertEqual(response.headers["Content-Type"], mime+"; charset=utf-8")
                         self.assertIn("immutable", response.headers["Cache-Control"])
                         self.assertEqual(gzip.decompress(response.read()), Path(name).read_bytes())
                     with opener.open(f"http://127.0.0.1:{srv.server_port}/{name}", timeout=4) as response:
                         self.assertEqual(response.headers["Cache-Control"], "no-cache")
-                page = page_bytes(Namespace(mode="demo"))
-                self.assertIn(f'src="/chart.js?v={chart_version()}"'.encode(), page)
+                    with self.assertRaises(HTTPError) as stale:  # another release's name
+                        opener.open(f"http://127.0.0.1:{srv.server_port}/{name}?v=0123456789ab", timeout=4)
+                    with stale.exception as response:
+                        self.assertEqual((response.code, response.headers["Cache-Control"]), (404, "no-store"))
+                page = page_bytes(Namespace(mode="demo", chart=srv.chart))
+                for name in ("chart.js", "chart.css"):
+                    self.assertIn(f'"/{name}?v={chart_version(srv.chart)}"'.encode(), page)
                 for path, status in (("asr/zh_10s.wav", 200), ("asr/%2e%2e%2fREADME.md", 404), ("asr/nope.wav", 404)):
                     try:
                         response = opener.open(f"http://127.0.0.1:{srv.server_port}/testdata/{path}", timeout=4)
