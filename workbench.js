@@ -745,8 +745,8 @@ function alignPicks(){
 }
 // A row with a role is picked in 02; without one it is part of 01's OCR setup.
 const chips=(id,rows)=>$(id).replaceChildren(...rows.map(([name,s,role])=>
- el('span',`${name}：${s?`${s.model} · ${s.precision} · ${deviceName(s.device)}`:role&&!ocrRoles.includes(role)?known()?'01 未部署':'…':'01 未选择'}${s?`（${serviceStates[s.state]}）`:''}`,
-    {online:'lib-on',loading:'lib-loading',fault:'lib-fault'}[s?.state]||'lib-off')));
+ el('span',`${name}：${s?`${s.model} · ${s.precision} · ${deviceName(s.device)}`:role&&!ocrRoles.includes(role)?known()?'01 未部署':'…':'01 未选择'}${s?`（${fresh?serviceStates[s.state]:'状态过期'}）`:''}`,
+    s&&!fresh?'lib-stale':{online:'lib-on',loading:'lib-loading',fault:'lib-fault'}[s?.state]||'lib-off')));
 // The services the question 04 is set to ask would call; they are picked in 02, not here.
 function onlineModels(){
  if(!info||mode==='demo')return;
@@ -1575,6 +1575,16 @@ function llmStats(row){
   el('small',`本轮带了 ${count(llm.turns??0)} 轮历史（最多 6 轮，且不超过上下文上限的 40%）。新 prompt = 系统指令 + 问题 + 日程 + 检索到的资料；需 prefill = 历史 + 新 prompt − 缓存命中。token 数和缓存命中来自服务端；词数由浏览器对发送和生成的文字分词得出，不含对话模板标记。输出 token/s 含首字等待，和 05 一致。`));
  return box;
 }
+// The services a question was warmed on and ran with, whatever is picked or online now.
+function boundModels(job){
+ const bound=Object.values(job.deployment||{}),by=(...roles)=>bound.find(d=>d.roles.some(r=>roles.includes(r)));
+ const pictures=by('vl_embedding','vllm_vl_embedding');
+ const rows=[['语音识别',by('asr')],['大模型',by('answer')],
+  ...pictures?[['多模态向量',pictures],['多模态重排',by('vl_rerank','vllm_vl_rerank')]]
+   :[['查询向量',by('query_embedding')],['重排',by('rerank')]]].filter(([,d])=>d);
+ $('#onlineBound').replaceChildren(...rows.length?[el('b','本次任务绑定的模型：'),
+  ...rows.map(([name,d])=>el('span',`${name}：${d.model} · ${d.precision} · ${deviceName(d.device)}`))]:[]);
+}
 // The answer of a question, shown under the button that asked it.
 function answerView(job,row){
  if(job.kind!=='ask'&&job.kind!=='bench')return;
@@ -1592,6 +1602,7 @@ function answerView(job,row){
  earlier.scrollTop=earlier.scrollHeight;
  const asked=row?.llm?.question;
  $('#onlineAsked').textContent=asked?`第 ${thread.length+1} 轮 · 问：${asked}`:'';
+ boundModels(job);
  $('#onlineStats').replaceChildren(...running?[]:[llmStats(row)]);
 }
 function render(job){

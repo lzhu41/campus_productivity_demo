@@ -614,6 +614,40 @@ class OcrUi(unittest.TestCase):
                     self.assertEqual(row.get_attribute("class"), mark, (box, state))
             self.assertEqual(page.locator("#onlineModels :is(select,button,input)").count(), 0)
             self.assertEqual(page.locator("#onlineModels .lib-on").count(), 3)
+            # a refresh that fails leaves no state standing as the current one, on 03 as on 04
+            page.route("**/services", lambda r: r.fulfill(status=500))
+            page.evaluate("refreshServices()")
+            page.wait_for_function("document.querySelector('#onlineModels').innerText.includes('状态过期')")
+            for box in ("#onlineModels", "#libModels", "#libSearchModels"):
+                row = page.locator(f"{box} span", has_text="vl-embed")
+                self.assertTrue(row.inner_text().endswith("vl-embed · INT8 · CPU（状态过期）"), (box, row.inner_text()))
+                self.assertEqual(row.get_attribute("class"), "lib-stale", box)
+            services[-2]["state"] = "fault"
+            page.route("**/services", lambda r: r.fulfill(json=dict(
+                services=services, observed_at=1700000000000, operator=False)))
+            page.evaluate("refreshServices()")
+            page.wait_for_function("!document.querySelector('#onlineModels').innerText.includes('状态过期')")
+            for box in ("#onlineModels", "#libModels", "#libSearchModels"):
+                self.assertTrue(page.locator(f"{box} span", has_text="vl-embed").inner_text().endswith("（故障）"), box)
+            # an answer names the services its task ran with, not what the form would call next
+            page.select_option("#index", "txt")
+            asked = dict(kind="ask", status="done", options=dict(index="txt"), summary={}, rows=[],
+                         deployment={s["id"]: s for s in services[:4]})
+            page.evaluate("job=>answerView(job,{ok:true,answer:'42',ms:{}})", asked)
+            bound = page.locator("#onlineBound span")
+            expected = ["语音识别：whisper · INT8 · CPU", "大模型：big-llm · INT8 · B70",
+                        "查询向量：text-embed · INT8 · CPU", "重排：text-rank · INT8 · CPU"]
+            self.assertEqual(bound.all_inner_texts(), expected)
+            services[0]["model"] = "other-llm"
+            page.evaluate("refreshServices()")
+            page.wait_for_function("document.querySelector('#onlineModels').innerText.includes('other-llm')")
+            page.select_option("#index", "mm")
+            page.select_option("#onlineMode", "text")
+            self.assertEqual(bound.all_inner_texts(), expected)
+            self.assertNotIn("语音识别", page.inner_text("#onlineModels"))
+            pictures = dict(asked, deployment={s["id"]: s for s in (services[0], *services[-2:])})
+            page.evaluate("job=>answerView(job,{ok:true,answer:'42',ms:{}})", pictures)
+            self.assertEqual([t.split("：")[0] for t in bound.all_inner_texts()], ["大模型", "多模态向量", "多模态重排"])
             browser.close()
 
     def test_h_a_multimodal_library_asks_with_the_runtime_models(self):

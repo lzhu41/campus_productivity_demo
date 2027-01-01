@@ -230,7 +230,7 @@ main[data-load-cols="3"] #plots .charts:has(>:nth-child(4 of figure:not([hidden]
 .lib-grid>div{min-width:0}.lib-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;align-content:start}.lib-form>*{grid-column:1/-1;margin:0;min-width:0}.lib-form>.half{grid-column:span 1}.lib-form>.field{display:flex;flex-direction:column;justify-content:flex-end;gap:2px}.lib-form>.field>select,.lib-form>.field>input{width:100%;box-sizing:border-box;margin:0}.lib-form>[hidden]{display:none}@media(max-width:600px){.lib-form>.half{grid-column:1/-1}}#libImage{max-width:100%}
 #libFolders{max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:6px 8px;margin-bottom:8px}
 .lib-folder{display:flex;gap:6px;align-items:baseline;flex-wrap:wrap}
-.lib-models{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px}.lib-search>h3{margin:0 0 6px}.searchModel{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:2px 8px;margin-bottom:6px}.lib-models>.searchModel{flex-basis:100%}.searchModel>b{grid-column:1/-1;font-weight:400;font-size:inherit}.searchModel>select{width:100%;min-width:0;box-sizing:border-box;margin:0}.searchModel>span{font-size:13px}.searchModel>small{grid-column:1/-1}.lib-on:before{content:"● ";color:#22c55e}.lib-fault{color:var(--alert)}.lib-fault:before{content:"● "}.lib-off{color:var(--muted)}.lib-off:before{content:"○ "}
+.lib-models{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px}.lib-search>h3{margin:0 0 6px}.searchModel{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:2px 8px;margin-bottom:6px}.lib-models>.searchModel{flex-basis:100%}.searchModel>b{grid-column:1/-1;font-weight:400;font-size:inherit}.searchModel>select{width:100%;min-width:0;box-sizing:border-box;margin:0}.searchModel>span{font-size:13px}.searchModel>small{grid-column:1/-1}.lib-on:before{content:"● ";color:#22c55e}.lib-fault{color:var(--alert)}.lib-fault:before{content:"● "}.lib-stale{color:var(--muted)}.lib-stale:before{content:"? "}.lib-off{color:var(--muted)}.lib-off:before{content:"○ "}
 /* a refusal or failure must be seen: red box wherever one is written */
 .bad:not(:empty),#serviceMessage.bad:not(:empty),#endpointError:not(:empty),#nodeError:not(:empty),#libError:not(:empty),#libCutError:not(:empty),#error:not(:empty),.svcNote:not([hidden]){color:#b91c1c;background:#fde8e8;border:1px solid #ef9a9a;border-radius:6px;padding:6px 10px;margin:6px 0;font-weight:600}
 @media(prefers-color-scheme:dark){.bad:not(:empty),#serviceMessage.bad:not(:empty),#endpointError:not(:empty),#nodeError:not(:empty),#libError:not(:empty),#libCutError:not(:empty),#error:not(:empty),.svcNote:not([hidden]){color:#ffc9c9;background:#4c1d1d;border-color:#b45454}}
@@ -454,7 +454,7 @@ main section[id]>.foldHead{min-height:49px}
 <select id="onlineMode" aria-label="在线输入"><option value="text">文本 / Text</option><option value="audio">语音 / ASR</option></select></label>
 <label>资料库 <select id="index"></select></label>
 <a href="#library" id="noIndex">先建库 / Build a library first</a>
-<small>本次问答用到的模型，在 02 选择</small><div class="lib-models" id="onlineModels"></div>
+<small>下一次问答配置的模型，在 02 选择</small><div class="lib-models" id="onlineModels"></div>
 <div class="prepare-actions"><button id="onlinePreview">预览 / Preview</button><button id="onlineTrial" disabled>试跑 / Trial</button><button id="onlineWarm" disabled>链路预热 / Warmup</button></div>
 <small class="next" id="onlineNext"></small><div id="onlinePrep" role="status"></div><ul class="prepare-results" id="onlineSelection"></ul><div class="chainResult" id="onlineResult"></div>
 <div class="execute"><h3>执行 / Run</h3>
@@ -465,7 +465,7 @@ main section[id]>.foldHead{min-height:49px}
 <small id="ttsState" role="status"></small><audio id="ttsAudio" controls hidden></audio></div>
 <div id="benchOptions" hidden><label>并发数 <input type="number" id="parallel" value="4" min="1" max="64"></label> <label>总请求数 <input type="number" id="total" value="4" min="1" max="256"></label> <small>同一个问题共发“总请求数”次，同时在途最多“并发数”个；每次请求互相独立，不带对话历史。</small></div>
 <button class="primary" id="onlineRun" disabled>执行问答 / Ask</button><button type="button" id="newChat" hidden>新对话 / New chat</button>
-<div id="onlineAnswer" role="status" hidden><b id="onlineAsked"></b><b id="onlineAnswerState"></b><div id="onlineAnswerText" tabindex="0"></div><div id="onlineStats"></div></div></div></div></div></section>
+<div id="onlineAnswer" role="status" hidden><b id="onlineAsked"></b><b id="onlineAnswerState"></b><div id="onlineAnswerText" tabindex="0"></div><div class="lib-models" id="onlineBound"></div><div id="onlineStats"></div></div></div></div></div></section>
 <section id="historyPanel" style="grid-column:1/-1"><h2><i>05</i>任务记录 / History</h2><small>在线问答和并发基准的记录；单模型测试的记录在 06，建库记录在 03。</small>
 <select id="history" aria-label="任务记录"></select><span id="historyTools" class="recordTools"></span>
 <button id="export" disabled>下载 JSON</button>
