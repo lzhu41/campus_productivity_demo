@@ -1179,6 +1179,33 @@ class OcrUi(unittest.TestCase):
             self.assertNotIn("断流", page.text_content("#sampleClock"))
             browser.close()
 
+    def test_a_lost_request_is_followed_by_all_30_s_again(self):
+        html = Path("index.html").read_text("utf8").replace("{{mode}}", "external")
+        html = html.replace("{{report}}", "false").replace("{{samples}}", "true")
+        asked = []
+
+        def samples(r):
+            asked.append(r.request.url.partition("?since=")[2])
+            if len(asked) == 2:
+                return r.abort()
+            if len(asked) == 3:
+                time.sleep(5)  # all 30 s over a slow link
+            since = int(asked[-1]) if asked[-1] else None
+            ts = 1700000000000 + len(asked) * 1000
+            r.fulfill(json=dict(now=ts, paused=False, since=since,
+                                points=[dict(source="cpu", ts=ts, cores=[], P={}, E={}, LPE={})]))
+
+        with sync_playwright() as pw:
+            browser, page, _ = self.open(pw, session_for([], []), [])
+            page.route("http://fixture/", lambda r: r.fulfill(content_type="text/html", body=html))
+            page.route("**/samples*", samples)
+            page.goto("http://fixture/")
+            page.wait_for_function("missed")
+            self.assertEqual(page.evaluate("feed.points.length"), 1)  # the curve stays meanwhile
+            page.wait_for_function("feed.now>=1700000004000", timeout=20000)
+            self.assertEqual(asked[:4], ["", "1700000000000", "", "1700000002000"])
+            browser.close()
+
     def test_a_saved_configuration_leaves_the_pdf_handling_of_01_alone(self):
         services = [service("CPU/rr", ["rerank"], "CPU"), service("CPU/det", ["det"], "CPU"),
                     service("CPU/rec", ["rec"], "CPU")]

@@ -2258,10 +2258,11 @@ async function refresh(){
   let data;
   // only a lost request is forgiven here: a fault in drawing has to show as one
   try{
-   // Asking again for the last second catches rows another collector wrote late.
-   const since=feed.points.length?feed.points.reduce((a,p)=>Math.max(a,p.ts),0)-1000:null;
-   // All 30 s, as first or after a lost one, take a slow link longer than the second since the last.
-   const r=await fetch(since==null?'/samples':`/samples?since=${since}`,{signal:AbortSignal.timeout(since==null||missed?20000:3500)});if(!r.ok)throw Error();
+   // Asking again for the last second catches rows another collector wrote late. After a lost
+   // request all 30 s are asked for again, which also brings rows that were later still.
+   const since=!missed&&feed.points.length?feed.points.reduce((a,p)=>Math.max(a,p.ts),0)-1000:null;
+   // All 30 s take a slow link longer than the second since the last.
+   const r=await fetch(since==null?'/samples':`/samples?since=${since}`,{signal:AbortSignal.timeout(since==null?20000:3500)});if(!r.ok)throw Error();
    data=await r.json();
   }catch{}
   missed=!data;
