@@ -582,7 +582,8 @@ class OcrUi(unittest.TestCase):
                               index_models={"txt": ["text-embed", "INT8"], "mm": ["vl-embed", "INT8"]},
                               index_pipelines={"txt": "textpdf", "mm": "multimodal"})
         with sync_playwright() as pw:
-            browser, page, _ = self.open(pw, session, services)
+            browser, page, _ = self.open(pw, session, services, library=True)
+            self.library(page, "multimodal")
             page.goto("http://fixture/")
             page.wait_for_function("document.querySelectorAll('#onlineModels span').length")
 
@@ -598,9 +599,19 @@ class OcrUi(unittest.TestCase):
             page.select_option("#index", "mm")
             self.assertEqual(listed(), [("大模型", "big-llm", False), ("多模态向量", "vl-embed", False),
                                         ("多模态重排", "vl-rank", True)])
-            services[-1]["state"] = "online"
-            page.evaluate("refreshServices()")
-            page.wait_for_function("!document.querySelector('#onlineModels').innerText.includes('未启动')")
+            # the state is the one 01 shows, on 03's build and search lists as on 04's
+            page.select_option("#libPipeline", "multimodal")
+            for state, word, mark in (("loading", "加载中", "lib-loading"), ("fault", "故障", "lib-fault"),
+                                      ("stopped", "未启动", "lib-off"), ("online", "在线", "lib-on")):
+                services[-2]["state"] = services[-1]["state"] = state
+                page.evaluate("refreshServices()")
+                page.wait_for_function("w => document.querySelector('#onlineModels').innerText.includes(w)",
+                                       arg=f"vl-embed · INT8 · CPU（{word}）")
+                for box, name in (("#onlineModels", "vl-rank"), ("#libModels", "vl-embed"),
+                                  ("#libSearchModels", "vl-embed")):
+                    row = page.locator(f"{box} span", has_text=name)
+                    self.assertTrue(row.inner_text().endswith(f"（{word}）"), (box, state, row.inner_text()))
+                    self.assertEqual(row.get_attribute("class"), mark, (box, state))
             self.assertEqual(page.locator("#onlineModels :is(select,button,input)").count(), 0)
             self.assertEqual(page.locator("#onlineModels .lib-on").count(), 3)
             browser.close()
