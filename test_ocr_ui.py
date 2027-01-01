@@ -717,7 +717,8 @@ class OcrUi(unittest.TestCase):
             self.assertIn("…", page.inner_text('#online [data-stage="query_embedding"]'))
             loaded.append(1)
             self.refresh(page)
-            page.wait_for_function("document.querySelector('#online').innerText.includes('01 设备框中没有')")
+            page.wait_for_function("document.querySelector('#online').textContent.includes('01 设备框中没有')")
+            self.assertIn("缺模型", page.inner_text('#online [data-stage="query_embedding"]'))
             self.assertEqual(page.locator("#chainConfig").count(), 0)
             page.click('#online [data-stage="query_embedding"]')
             self.assertTrue(page.is_hidden("#nodeModel"))
@@ -767,7 +768,7 @@ class OcrUi(unittest.TestCase):
             page.wait_for_function("chainService('rerank') && chainService('image')")
             for ident in ("CPU/rr", "siglip:CPU"):
                 page.evaluate("id => changeBoard({action:'remove', id})", ident)
-            page.wait_for_function("document.querySelector('#online [data-stage=rerank]').innerText.includes('01 设备框中没有')")
+            page.wait_for_function("document.querySelector('#online [data-stage=rerank]').textContent.includes('01 设备框中没有')")
             self.assertEqual(page.evaluate("[chainService('rerank'), chainService('image'), draftRoute.rerank ?? null]"),
                              [None, None, None])
             self.assertEqual(page.evaluate("""['rerank' in JSON.parse(localStorage.chainRoute),
@@ -1306,7 +1307,7 @@ class OcrUi(unittest.TestCase):
             self.library(page)
             page.set_viewport_size(dict(width=1200, height=600))
             page.goto("http://fixture/")
-            page.wait_for_selector("#offline path.wire", state="attached")
+            page.wait_for_selector("#offline .react-flow__edge-path", state="attached")
             self.assertEqual(page.locator("#flows .react-flow__attribution").count(), 2)
             for side in ("#offline", "#online"):
                 card = page.locator(side+" article").first
@@ -1351,37 +1352,45 @@ class OcrUi(unittest.TestCase):
                 for(const n of document.querySelectorAll('#offline article[data-branch]'))
                     (found[n.dataset.branch]??=[]).push(n.dataset.stage);
                 return found }"""
-            # the lines as straight pieces: none may cross another or run through a card
-            tangles = """() => { const bad=[],flat=[],up=[],hops=new Set();
+            # the lines as straight pieces: none may run along another or through a card
+            tangles = """() => { const bad=[],flat=[],up=[];let crossings=0;
                 const grid=document.querySelector('#offline .wired');
-                for(const p of grid.querySelectorAll('path.wire')){
-                    let x,y;
-                    for(const [,c,a,b] of p.getAttribute('d').matchAll(/([MHVa])(\\d+)(?: (\\d+))?/g)){
-                        if(c==='M'){x=+a;y=+b}
-                        else if(c==='a'){hops.add(`${x+6} ${y}`);x+=12}
-                        else if(c==='H'){flat.push([Math.min(x,+a),Math.max(x,+a),y]);x=+a}
-                        else{up.push([x,Math.min(y,+a),Math.max(y,+a)]);y=+a}
-                    }
-                }
-                // every crossing is a hop
-                for(const [a,b,y] of flat)for(const [x,c,d] of up)if(a<x&&x<b&&c<y&&y<d)bad.push(['cross',x,y]);
-                const from=grid.getBoundingClientRect();
+                grid.querySelectorAll('.react-flow__edge-path').forEach((p,edge)=>{
+                    const at=p.getScreenCTM(),points=[...p.getAttribute('d').matchAll(/(-?[\\d.]+)[ ,](-?[\\d.]+)/g)]
+                        .map(([,x,y])=>new DOMPoint(+x,+y).matrixTransform(at));
+                    points.slice(1).forEach((b,i)=>{
+                        const a=points[i],dx=Math.abs(a.x-b.x),dy=Math.abs(a.y-b.y);
+                        if(dx>.5&&dy>.5)bad.push(['slant',edge,dx,dy]);
+                        else if(dx>.5)flat.push([Math.min(a.x,b.x),Math.max(a.x,b.x),a.y,edge]);
+                        else if(dy>.5)up.push([a.x,Math.min(a.y,b.y),Math.max(a.y,b.y),edge]);
+                    });
+                });
+                for(const [a,b,y] of flat)for(const [x,c,d] of up)if(a<x-1&&x<b-1&&c<y-1&&y<d-1)crossings++;
+                // pieces of two lines that share a stretch keep apart
+                for(const [name,list] of [['across',flat.map(([a,b,y,e])=>[y,a,b,e])],['down',up]])
+                    for(const [at,a,b,e] of list)for(const [other,c,d,f] of list)
+                        if(e<f&&Math.abs(at-other)<6&&Math.min(b,d)-Math.max(a,c)>8)bad.push([name,e,f,at,other]);
                 for(const n of grid.querySelectorAll('article,.tag')){
-                    const at=n.getBoundingClientRect(),l=at.left-from.left+1,r=l+at.width-2,t=at.top-from.top+1,d=t+at.height-2;
+                    const {left,right,top,bottom}=n.getBoundingClientRect(),l=left+1,r=right-1,t=top+1,d=bottom-1;
                     for(const [a,b,y] of flat)if(a<r&&b>l&&y>t&&y<d)bad.push(['through',n.textContent.slice(0,12),a,b,y]);
                     for(const [x,c,e] of up)if(x>l&&x<r&&c<d&&e>t)bad.push(['through',n.textContent.slice(0,12),x,c,e]);
                 }
-                return [flat.length,bad,hops.size] }"""
+                return [flat.length,bad,crossings] }"""
+            # cards of one size, whose rows share their middles
+            sizes = lambda: page.eval_on_selector_all(
+                "#offline .wired article", "a=>[...new Set(a.map(n=>n.offsetWidth+'x'+n.offsetHeight))]")
             row = lambda: page.eval_on_selector_all(
                 "#offline .wired article",  # the middles, those a pixel apart counted once
                 "a=>a.map(n=>n.getBoundingClientRect().top+n.offsetHeight/2).sort((x,y)=>x-y).filter((v,i,a)=>!i||v-a[i-1]>2)")
 
-            def clean(hops=0):
-                page.wait_for_selector("#offline path.wire", state="attached")
-                page.wait_for_timeout(100)
+            def clean(crossings=0):
+                page.wait_for_selector("#offline .react-flow__edge-path", state="attached")
+                page.wait_for_timeout(300)
                 pieces, bad, found = page.evaluate(tangles)
                 self.assertGreater(pieces, 3)
-                self.assertEqual((bad, found), ([], hops))
+                self.assertEqual(bad, [])
+                self.assertLessEqual(found, crossings)
+                self.assertEqual(len(sizes()), 1)
 
             page.select_option("#libPipeline", "multimodal")
             page.select_option("#libImpl", "vl")
@@ -1397,17 +1406,8 @@ class OcrUi(unittest.TestCase):
             lefts = page.eval_on_selector_all("#offline .tag,#offline [data-stage=parse]", "a=>a.map(n=>n.getBoundingClientRect().left+n.offsetWidth/2)")
             self.assertEqual((len(lefts), lefts[0] < min(lefts[1:]), max(lefts[1:])-min(lefts[1:]) < 2), (4, True, True))
             clean(2)
-            # the cropped figures reach both picture models, each on a line that can be told apart
-            up = page.evaluate("""() => { const q=s=>document.querySelector('#offline '+s);
-                const paths=[...q('.wired').querySelectorAll('path.wire')].map(p=>p.getAttribute('d'));
-                const from=n=>{const e=q(n).getBoundingClientRect(),g=q('.wired').getBoundingClientRect();
-                    return `M${Math.round(e.right-g.left)} ${Math.round(e.top-g.top)+Math.round(e.height/2)}`};
-                const turn=d=>+d.slice(0,d.indexOf('V')).match(/(\\d+)\\D*$/)[1];
-                const crop=paths.filter(d=>d.startsWith(from('[data-stage=figures]')));
-                const words=paths.find(d=>d.startsWith(from('[data-branch=pdf][data-stage=chunk]')));
-                return [crop.length,Math.min(...crop.map(turn))-turn(words)] }""")
-            self.assertEqual(up[0], 2)
-            self.assertGreater(up[1], 8)
+            # the cropped figures reach both picture models
+            self.assertEqual(page.locator('#offline .react-flow__edge[data-id^="pdf/figures>"]').count(), 2)
             # three rows: text with its model, pictures with theirs, PDF below both
             middle = lambda selector: page.eval_on_selector(f"#offline {selector}", "n=>n.getBoundingClientRect().top+n.offsetHeight/2")
             for tag, stage in (("text", "doc"), ("image", "image")):
@@ -1426,18 +1426,18 @@ class OcrUi(unittest.TestCase):
             self.assertEqual(page.eval_on_selector_all("#offline .tag.empty", "a=>a.map(n=>n.dataset.branch)"),
                              ["image", "pdf"])
             card = lambda selector: page.locator("#offline "+selector).first
-            self.assertIn("本次无此类文件", card("[data-branch=pdf][data-stage=render]").inner_text())
-            self.assertNotIn("本次无此类文件", card("[data-branch=text][data-stage=chunk]").inner_text())
+            self.assertIn("无此类文件", card("[data-branch=pdf][data-stage=render]").inner_text())
+            self.assertNotIn("无此类文件", card("[data-branch=text][data-stage=chunk]").inner_text())
             clean(2)
             # at work, finished and failed cards look as they do in the online chain
             page.evaluate("buildState.active=['pdf/chunk','doc'];buildState.ran=['parse','pdf/chunk','doc','text/chunk'];"
                           "buildState.failed=['image'];lamps()")
             state = lambda selector: (card(selector).get_attribute("class"), card(selector).locator("em").inner_text())
             self.assertIn("skipped", state("[data-branch=pdf][data-stage=chunk]")[0])  # no such file
-            self.assertEqual(state("[data-branch=text][data-stage=chunk]"), ("done", "完成 done"))
-            self.assertEqual(state("[data-stage=doc]"), ("running", "运行 running"))
-            self.assertEqual(state("[data-stage=image]"), ("failed", "失败 failed"))
-            self.assertEqual(state("[data-stage=parse]"), ("done", "完成 done"))
+            self.assertEqual(state("[data-branch=text][data-stage=chunk]"), ("done", "完成"))
+            self.assertEqual(state("[data-stage=doc]"), ("running", "运行"))
+            self.assertEqual(state("[data-stage=image]"), ("failed", "失败"))
+            self.assertEqual(state("[data-stage=parse]"), ("done", "完成"))
             online = page.evaluate("""() => { flow(online,{recall:{state:'running'}});
                 const look=n=>{const s=getComputedStyle(n);return [s.outlineStyle,s.outlineColor,s.backgroundColor,s.color]};
                 return [look(document.querySelector('#online .running')),look(document.querySelector('#offline .running'))] }""")
@@ -1451,7 +1451,7 @@ class OcrUi(unittest.TestCase):
 
             # a question left open in 04 does not take the diagram from the build; a replayed build does
             page.evaluate("buildState.active=['doc'];current={kind:'chain',status:'done',options:{},route:{},nodes:{}};lamps()")
-            self.assertEqual(state("[data-stage=doc]"), ("running", "运行 running"))
+            self.assertEqual(state("[data-stage=doc]"), ("running", "运行"))
             page.evaluate("buildState.active=[];lamps();current={kind:'build',status:'done',options:{},route:{}};"
                           "buildState.active=['doc'];lamps()")
             self.assertEqual(state("[data-stage=doc]")[0], "waiting")
@@ -1529,8 +1529,11 @@ class OcrUi(unittest.TestCase):
             page.select_option("#libPipeline", "multimodal")
             self.assertEqual((page.input_value("#libImpl"), enabled()), ("own", [True]*4))
             need = "需要 PaddleOCR-VL，01 当前选的是本项目 PP-OCR"
-            for where in ("#ocrNote", "#libModels", "#offline [data-stage=ocrNeed]"):
+            for where in ("#ocrNote", "#libModels"):
                 self.assertIn(need, page.inner_text(where), where)
+            # the card says it briefly, the rest is read in its details
+            self.assertIn(need, page.text_content("#offline [data-stage=ocrNeed]"))
+            self.assertIn("需要 PaddleOCR-VL", page.inner_text("#offline [data-stage=ocrNeed]"))
             card = page.inner_text("#offline [data-stage=ocrNeed]")
             for words in ("文字检测", "（在线）", "文字识别", "（未启动）"):
                 self.assertIn(words, card)
@@ -1675,9 +1678,9 @@ class OcrUi(unittest.TestCase):
             card = page.locator('[data-stage="ocr"]')
             card.wait_for()
             self.assertEqual(page.locator("#offline article").count(), 6)
-            page.wait_for_function("document.querySelectorAll('#offline svg').length===5")  # one line each
+            page.wait_for_function("document.querySelectorAll('#offline .react-flow__edge').length===5")  # one line each
             self.assertEqual(page.locator("#online article").count(), 8)
-            for width, columns in ((1440, 6), (1024, 3), (375, 1)):  # without the library card's PDF tools
+            for width, columns in ((1440, 6), (1024, 6), (375, 1)):  # without the library card's PDF tools
                 page.set_viewport_size(dict(width=width, height=900))
                 page.wait_for_function("""n=>new Set([...document.querySelectorAll('#offline article')]
                     .map(e=>Math.round(e.getBoundingClientRect().left))).size===n""", arg=columns)
@@ -1744,7 +1747,7 @@ class OcrUi(unittest.TestCase):
             page.evaluate("endpointId='rec-CPU';serviceView()")  # as a click on its OCR row in 01 does
             page.click("#serviceQuick")
             page.wait_for_function("retained && retained.id==='p1' && !current")
-            self.assertNotIn("OTHER-DEVICE", page.inner_text("#offline"))
+            self.assertNotIn("OTHER-DEVICE", page.text_content("#offline"))
             self.assertEqual(page.evaluate("route().rec"), "UHD770")
             page.route("**/session", lambda r: r.fulfill(json=session))
             page.route("**/start", lambda r: r.fulfill(status=409, json={"error": "busy"}))

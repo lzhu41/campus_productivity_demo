@@ -46,7 +46,7 @@ function setPaused(value){
  if(value===paused)return;
  paused=value;serviceView();if(!value)refreshServices();
 }
-let draftRoute={},panelKey=null,working=false;
+let draftRoute={},panelKey=null,panelCard=null,working=false;
 // What library.js knows about a build: the stages at work and broken, and the picture model
 // of a multimodal pipeline (undefined when the pipeline has no picture stage).
 const buildState={active:[],errors:[],image:undefined,vl:undefined,pdf:undefined,chunk:undefined,cut:undefined,impl:undefined,need:'',has:[],std:{},deploy:undefined,service:undefined,running:false};
@@ -172,6 +172,9 @@ const tools={
 const isPick=k=>extraRoles.includes(k)||isModel(k);
 function panel(){
  const k=panelKey,extra=extraRoles.includes(k);
+ const [side,stage,branch]=panelCard||[];
+ const card=side&&document.querySelector(`#${side} ${branch?`[data-branch="${branch}"]`:''}[data-stage="${stage}"]`);
+ $('#editorMore').replaceChildren(...card?[cardDetails(card)[1]]:[]);
  $('#editorTitle').textContent=extra?stepNames[k]:labels[stageKey(k)];
  $('#ocrRoles').hidden=!ocrRoles.includes(k);
  for(const b of document.querySelectorAll('#ocrRoles button'))b.setAttribute('aria-pressed',b.dataset.role===k);
@@ -241,6 +244,9 @@ function openNode(k){
  if(!current&&vlStage[k]&&multimodalNow())k=vlStage[k].slice(5);
  const editor=$('#editor');
  if(!editor.open)opener=document.activeElement?.dataset.stage||stageKey(k);
+ const card=document.activeElement?.closest('.chain article');
+ if(card)panelCard=[card.closest('.chain').id,card.dataset.stage,card.closest('[data-branch]')?.dataset.branch];
+ else if(!editor.open)panelCard=null;
  panelKey=k;
  $('#nodeError').textContent='';
  if(isPick(k))pickView(k);
@@ -942,32 +948,31 @@ function ocrNode(nodes,probe){
 const notStarted=s=>fresh&&(!s||s.state==='stopped'||s.state==='loading');
 function unreadyLabel(key){
  const s=effective(key);
- return `${ocrRoles.includes(key)?key+' · ':''}${fresh?serviceStates[s?.state]||'未部署':'待确认'} / Not ready`;
+ return `${ocrRoles.includes(key)?key+' · ':''}${fresh?serviceStates[s?.state]||'未部署':'待确认'}`;
 }
 function stageMeta(k,profile,nodes,reuse,probe){
  const meta=el('div','','stageMeta');
  for(const key of k==='ocr'?ocrRoles:[k]){
   const [name,precision,,,engine,hardware]=profile[key];
-  const device={[site.cpu+' CPU']:'CPU',['Intel '+site.igpu]:'iGPU '+site.igpu,'Intel Arc Pro B70':'B70'}[hardware]||hardware;
+  const device={[site.cpu+' CPU']:'CPU',['Intel '+site.igpu]:'iGPU '+site.igpu,'Intel Arc Pro B70':'B70'}[hardware]||(/\bNPU\b/.test(hardware)?'NPU':deviceName(hardware));
   const runtime=engine.replace(/ \d+\.\d+\.\d+(\.\d+)?$/,'');
   if(k==='ocr'){
    const n=nodes[key],state=reuse?'skipped':n?.state||(probe===key?current.status:null);
    const part=el('div',`${key==='det'?'文字检测':'文字识别'} · ${name}`,'ocrPart');
-   part.append(el('br',''),`${precision} · ${runtime} · `,el('b',device));
+   part.append(el('br',''),`${precision} · `,el('span',`${runtime} · `,'more'),el('b',device));
    if(state){
     part.dataset.state=state;
     part.append(el('br',''),states[state]+(n?.ms!=null?` · ${num(n.ms)} ms`:''));
    }
    meta.append(part);
   }else{
-   meta.append(el('span',name));
-   if(precision!=='—')meta.append(el('span',precision));
-   meta.append(el('span',runtime),el('b',device));
+   if(known()&&(name===noModel(roleOf(key))||vlStage[key]&&name===noModel(vlStage[key].slice(5))))meta.append(warning(name,'缺模型','issue missing'));
+   else meta.append(modelText(name),specText(precision,runtime,device));
   }
   const stand=vlService(key);  // the library's own model: the route's choice does not apply
   if(stand!==undefined){
    if(stand)meta.append(specLine({spec:stand.id}));
-   if(!current&&stand?.state!=='online')meta.append(el('span','未启动 / Not ready','issue idle'));
+   if(!current&&stand?.state!=='online')meta.append(el('span','未启动','issue idle'));
    continue;
   }
   if(isModel(key)){
@@ -987,6 +992,58 @@ function stageMeta(k,profile,nodes,reuse,probe){
   }
  }
  return meta;
+}
+// what a card's state line says; the English word is kept out of sight
+function said(caption,words,more){
+ caption.replaceChildren(words,el('span',more,'more'));
+ caption.title=words+more;
+}
+// On a card the short words show; the rest is read in its details.
+function warning(full,brief,cls='issue'){
+ const node=el('span','',cls);
+ node.append(el('span',brief,'brief'),el('span',full,'more'));
+ return node;
+}
+// nothing is called missing before the services are known
+function missingModel(role){
+ return known()?warning(noModel(role),'缺模型','issue missing'):el('span','…','model');
+}
+// what a name says in brackets is read in the details
+function modelText(name){
+ const [,short,rest='']=name.match(/^(.+?)(\s*[（(].*)?$/s)||[,name];
+ const line=el('span',short,'model');
+ if(rest)line.append(el('span',rest,'more'));
+ return line;
+}
+// precision · device; the runtime is read in the details
+function specText(precision,runtime,device){
+ const line=el('span','','pd');
+ if(precision&&precision!=='—')line.append(`${precision} · `);
+ if(runtime)line.append(el('span',`${runtime} · `,'more'));
+ line.append(el('b',device));
+ return line;
+}
+function cardDetails(card){
+ const meta=card.querySelector('.stageMeta').cloneNode(true);
+ meta.className='cardText';
+ return [el('strong',`${card.querySelector('strong').textContent} ${card.querySelector('small')?.textContent||''}`),meta];
+}
+// A card that leads to 01 when clicked has its details behind a button of its own.
+function moreButton(card){
+ const button=el('button','ⓘ','moreInfo');
+ button.type='button';button.title='说明 / Details';button.setAttribute('aria-label',button.title);
+ button.onkeydown=e=>e.stopPropagation();
+ button.onclick=e=>{
+  e.stopPropagation();
+  let box=$('#cardMore');
+  if(!box){box=el('div','','cardMore');box.id='cardMore';box.popover='auto';document.body.append(box)}
+  box.replaceChildren(...cardDetails(card));
+  box.showPopover();
+  const at=button.getBoundingClientRect();
+  box.style.left=`${Math.max(8,Math.min(at.right-box.offsetWidth,innerWidth-box.offsetWidth-8))}px`;
+  box.style.top=`${at.bottom+4+box.offsetHeight>innerHeight?Math.max(8,at.top-4-box.offsetHeight):at.bottom+4}px`;
+ };
+ card.append(button);
 }
 // The name a build reports a card's work under: in a branch, with the kind of file in front.
 function buildKey(node){
@@ -1008,7 +1065,10 @@ function buildMark(node){
  }
  const classes=state||node.dataset.base,words=state?`${states[state]} ${state}`:node.dataset.said;
  if(node.className!==classes)node.className=classes;
- if(caption.textContent!==words)caption.textContent=words;
+ if(caption.textContent!==words){
+  if(state)said(caption,states[state],` ${state}`);
+  else caption.textContent=words;
+ }
 }
 function lampState(node){
  const k=node.dataset.stage,side=node.closest('.chain')?.id;
@@ -1096,22 +1156,30 @@ function pdfCards(){
    !light?'本次不需要':layout?'裁出版面分析找到的图和图表：给多模态向量和图像向量':'取出 PDF 里嵌的图片：给图像向量']]
   .map(([stage,cn,en,tool,runs,when])=>{
    const node=el('article','',runs?'waiting':'skipped'),meta=el('div','','stageMeta');
-   meta.append(el('span',tool),el('span',when));
+   meta.append(el('span',tool,'model'),el('span',when,'more'));
    node.dataset.stage=stage;node.tabIndex=0;node.setAttribute('role','button');
    node.onclick=()=>{unfold($('#libPdf'));$('#libPdf').scrollIntoView({block:'center'});$('#libPdf').focus({preventScroll:true})};
    node.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();node.onclick()}};
    node.append(el('strong',cn),el('small',en),meta,el('em',runs?'建库时执行':'跳过 skipped'),el('span','✎ 在 01 选择','nodeAction'));
+   moreButton(node);
    return node;
   });
 }
 // A card for a part of an OCR pipeline; 01 chooses it.
 function stageCard(stage,cn,en,lines,service,target){
  const node=el('article','','waiting'),meta=el('div','','stageMeta');
- for(const text of lines)meta.append(el('span',text));
+ for(const text of lines){
+  if(text.more)meta.append(el('span',text.more,'more'));
+  else meta.append(modelText(text));
+ }
  if(service)meta.append(specLine({spec:service.id}));
  if(service!==undefined){
-  if(service)meta.append(el('b',deviceName(service.device)));
-  if(service?.state!=='online')meta.append(el('span',service?`${serviceStates[service.state]} / Not ready`:'未部署',notStarted(service)?'issue idle':'issue'));
+  if(service){
+   const precision=lines.includes(service.precision)&&[...meta.children].find(n=>n.textContent===service.precision);
+   if(precision)precision.remove();
+   meta.append(specText(precision?service.precision:'','',deviceName(service.device)));
+  }
+  if(service?.state!=='online')meta.append(el('span',service?serviceStates[service.state]:'未部署',notStarted(service)?'issue idle':'issue'));
  }else meta.append(el('b','CPU'));
  node.dataset.stage=stage;node.tabIndex=0;node.setAttribute('role','button');
  node.onclick=()=>{
@@ -1120,27 +1188,32 @@ function stageCard(stage,cn,en,lines,service,target){
  };
  node.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();node.onclick()}};
  node.append(el('strong',cn),el('small',en),meta,el('em','建库时执行'),el('span','✎ 在 01 选择','nodeAction'));
+ moreButton(node);
  return node;
 }
 // The whole OCR pipeline behind one service.
 function wholeCard(){
  const s=buildState.service,official=buildState.impl==='official';
  if(buildState.impl==='vl'||buildState.impl==='vlov')return stageCard('pipeline',buildState.impl==='vl'?'PaddleOCR-VL 官方流水线':'PaddleOCR-VL 优化版','OCR pipeline service',
-  [buildState.impl==='vl'?'版面分析 V4 + 多模态识别':'版面分析 V3 + 成批识别',...s?[s.precision]:[]],s,'#libImpl');
+  [{more:buildState.impl==='vl'?'版面分析 V4 + 多模态识别':'版面分析 V3 + 成批识别'},...s?[s.precision]:[]],s,'#libImpl');
  return stageCard('pipeline',official?'官方 OCR 整条服务':'本项目 OCR 整条服务','OCR pipeline service',
-  [official?'页面渲染 + 5 个模型 + 前后处理':'文字检测 + 识别 + 前后处理',...s?[s.precision]:[]],s,'#libDeploy');
+  [{more:official?'页面渲染 + 5 个模型 + 前后处理':'文字检测 + 识别 + 前后处理'},...s?[s.precision]:[]],s,'#libDeploy');
 }
 // The OCR 01 holds does not fit the pipeline: what is missing, and the state of what is there.
 function needCard(){
  const node=stageCard('ocrNeed','图文识别','OCR',[],undefined,'#libImpl'),meta=node.querySelector('.stageMeta');
- meta.replaceChildren(el('span',buildState.need,'issue'),...buildState.has.map(([name,s])=>
-  el('span',`${name}：${s?`${shortModel(s)}（${fresh?serviceStates[s.state]:'状态过期'}）`:'01 未部署'}`)));
+ meta.replaceChildren(warning(buildState.need,buildState.need.split('，')[0]),...buildState.has.map(([name,s])=>{
+  const line=el('span',name,'has');
+  if(s)line.append(el('span',`：${shortModel(s)}`,'more'),`（${fresh?serviceStates[s.state]:'状态过期'}）`);
+  else line.append('（01 未部署）');
+  return line;
+ }));
  node.querySelector('em').textContent='缺模型 / Missing';
  return node;
 }
 // The official OCR pipeline as it is: rendering and its five models, one card each.
 function officialCards(){
- return [stageCard('render','页面渲染','Render page',['pypdfium2 · 放大 2 倍'],undefined,'#libImpl'),
+ return [stageCard('render','页面渲染','Render page',['pypdfium2',{more:'放大 2 倍'}],undefined,'#libImpl'),
   ...[['std_doc_ori','文档方向分类','Doc orientation'],['std_unwarp','扭曲矫正','Unwarping'],['std_det','文字检测','Detection'],['std_line_ori','行方向分类','Line orientation'],['std_rec','文字识别','Recognition']]
    .map(([kind,cn,en])=>{const s=buildState.std[kind];return stageCard(kind,cn,en,s?[s.model,s.precision]:[],s||null,'#ocrConfig')})];
 }
@@ -1153,9 +1226,9 @@ function vlCards(){
 function imageCard(){
  const s=buildState.image,node=el('article','','waiting');
  const meta=el('div','','stageMeta');
- if(s)meta.append(el('span',s.model),el('span',s.precision),el('b',deviceName(s.device)),specLine({spec:s.id}));
- else meta.append(el('span',noModel('image'),'issue'));
- if(s&&s.state!=='online')meta.append(el('span',`${serviceStates[s.state]} / Not ready`,notStarted(s)?'issue idle':'issue'));
+ if(s)meta.append(modelText(s.model),specText(s.precision,'',deviceName(s.device)),specLine({spec:s.id}));
+ else meta.append(missingModel('image'));
+ if(s&&s.state!=='online')meta.append(el('span',serviceStates[s.state],notStarted(s)?'issue idle':'issue'));
  node.dataset.stage='image';node.tabIndex=0;node.setAttribute('role','button');
  node.onclick=()=>openNode('image');
  node.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();node.onclick()}};
@@ -1166,33 +1239,32 @@ function imageCard(){
 // The multimodal pipeline embeds text and pictures with this one model instead of the text model.
 function vlCard(){
  const s=buildState.vl,node=stageCard('doc','多模态向量','Text + picture embedding',
-  [...s?[s.model,s.precision]:[],'文字和图片进同一个向量空间'],s,'#serviceList');
-  if(!s)node.querySelector('.stageMeta').replaceChildren(el('span',noModel('vl_embedding'),'issue'));
+  [...s?[s.model,s.precision]:[],{more:'文字和图片进同一个向量空间'}],s,'#serviceList');
+ if(!s)node.querySelector('.stageMeta').replaceChildren(missingModel('vl_embedding'));
+ node.querySelector('.moreInfo').remove();  // its click opens the drawer, which has the details
  node.querySelector('em').textContent='建库时执行';
  node.querySelector('.nodeAction').textContent='✎ 选择';
  node.onclick=()=>openNode('vl_embedding');
  return node;
 }
 // The build of a library reads from left to right: parsing, the kinds of file, what each goes
-// through, one node per model, the index. It is a grid with the lines drawn over it, and it
-// scrolls sideways rather than wrap. A multimodal build has three rows: text and its model,
-// pictures and theirs, and PDF below, whose text and pictures go up to both. Its one crossing
-// (PDF up to the first row, past the pictures' line) is drawn as a hop. chart.js draws it.
+// through, one node per model, the index. It is a grid that scrolls sideways rather than wrap.
+// A multimodal build has three rows: text and its model, pictures and theirs, and PDF below,
+// whose text and pictures go up to both. chart.js sizes the cards and draws the lines.
 function wired(make){
  const multimodal=buildState.vl!==undefined,plain=buildState.impl==='none',set=make();
  // one set of cards per place, as a node can only be in one
  const pick=stage=>make().find(n=>n.dataset.stage===stage),last=set.at(-1).dataset.stage;
  const rest=new Set(['parse','chunk','doc','image','figures','index',last,...multimodal?['pdftext']:[]]);
  const reading=plain?[]:set.filter(n=>!rest.has(n.dataset.stage)).map(n=>n.dataset.stage);
- const items=[],edges=[],top=multimodal?2:plain?1:2;
- // row 0: from the first row across span of them
- const put=(node,column,row,branch,span=top)=>{
+ const items=[],edges=[];
+ const put=(node,column,row,branch)=>{
   if(branch){node.dataset.branch=branch;if(buildState.kinds?.[branch]===false)node.classList.add('empty')}
   if(node.tagName==='ARTICLE'){
    node.append(el('i','','lamp'));
-   if(node.matches('.empty')){node.classList.add('skipped');node.querySelector('em').textContent='本次无此类文件'}
+   if(node.matches('.empty')){node.classList.add('skipped');node.querySelector('em').replaceChildren(el('span','本次','more'),'无此类文件')}
   }
-  const item={id:`${branch||''}/${node.dataset.stage||'tag'}`,card:node,col:column,row:row||1,rows:row?1:span};
+  const item={id:`${branch||''}/${node.dataset.stage||'tag'}`,card:node,col:column,row};
   items.push(item);return item;
  };
  const tag=(kind,words,column,row)=>{
@@ -1200,19 +1272,18 @@ function wired(make){
   if(item.card.matches('.empty'))item.card.append(el('small','本次无此类文件'));
   return item;
  };
- const wire=(from,to,branch,after,under,own)=>edges.push({from,to,after,under,own,empty:buildState.kinds?.[branch]===false});
- const pdfRow=multimodal?3:2,first=3;
- const parse=put(pick('parse'),1,0,undefined,plain?1:pdfRow);
+ const wire=(from,to,branch)=>edges.push({from,to,branch,empty:buildState.kinds?.[branch]===false});
+ const pdfRow=multimodal?3:2,first=3,spine=multimodal?2:1;
+ const parse=put(pick('parse'),1,spine);
  const chunks=plain?3:first+reading.length,models=plain?4:chunks+1;
- const text=tag('text','TXT / MD',2,1),chunk=put(pick('chunk'),multimodal||plain?3:chunks,1,'text');
- const doc=put(pick('doc'),models,1),index=put(pick('index'),models+1),save=put(pick(last),models+2);
+ const text=tag('text','TXT / MD',2,1),chunk=put(pick('chunk'),chunks,1,'text');
+ const doc=put(pick('doc'),models,1),index=put(pick('index'),models+1,spine),save=put(pick(last),models+2,spine);
  wire(parse,text,'text');wire(text,chunk,'text');wire(chunk,doc,'text');wire(doc,index);wire(index,save);
  let pictures;
  if(multimodal){
   const image=tag('image','Image',2,2);
   pictures=put(pick('image'),models,2);
-  // pictures fork beyond the chunking of the text files, which they do not go through
-  wire(parse,image,'image');wire(image,doc,'image',chunk);wire(image,pictures,'image',chunk);
+  wire(parse,image,'image');wire(image,doc,'image');wire(image,pictures,'image');
   wire(pictures,index);
  }
  if(!plain){
@@ -1225,11 +1296,11 @@ function wired(make){
   wire(at,words,'pdf');wire(words,doc,'pdf');
   if(multimodal&&pick('figures')){
    const crop=put(pick('figures'),chunks,4,'pdf');
-   wire(at,crop,'pdf');wire(crop,doc,'pdf',null,false,true);
-   wire(crop,pictures,'pdf',null,true);
+   wire(at,crop,'pdf');wire(crop,doc,'pdf');
+   wire(crop,pictures,'pdf');
   }
  }
- return {items,edges,forked:multimodal&&!plain&&!!pick('figures')};
+ return {items,edges};
 }
 function flow(list,nodes={},reuse=false){
  const net=list===online,steps=net?online.slice(0,-1):offlineSteps;
@@ -1257,24 +1328,27 @@ function flow(list,nodes={},reuse=false){
   // With the PDF tools on cards of their own, parsing is what is left of it.
   if(k==='parse'&&!net&&buildState.pdf!==undefined){
    meta=el('div','','stageMeta');
-   meta.append(el('span','读文件、按类型分流'),el('span',buildState.impl==='none'?'TXT / MD 直读':'TXT / MD 直读 · pdfinfo 读页数'),el('b','CPU'));
+   meta.append(el('span','读文件、按类型分流','model'),el('span',buildState.impl==='none'?'TXT / MD 直读':'TXT / MD 直读 · pdfinfo 读页数','more'),el('b','CPU'));
   }
   if(k==='chunk'&&!net&&buildState.chunk!==undefined){
    meta=el('div','','stageMeta');
-   meta.append(el('span',`按空行分段，每块 ≤${buildState.cut[0]} 字 · 重叠 ${buildState.cut[1]} 字`),el('span',buildState.chunk==='merge'?'同页短段落合并':'短段落不合并'),el('b','CPU'));
+   const size=el('span','','model');
+   size.append(el('span','按空行分段，每块 ','more'),el('span',`≤${buildState.cut[0]} 字`,'nw'),' · ',el('span',`重叠 ${buildState.cut[1]} 字`,'nw'));
+   meta.append(size,el('span',buildState.chunk==='merge'?'同页短段落合并':'短段落不合并','more'),el('b','CPU'));
   }
   node.append(el('strong',cn),el('small',en),meta,el('em',caption));
-  if(!single&&!reuse&&n?.ms!=null)node.lastChild.append(el('br',''),`${num(n.ms)} ms`);
+  if(!single&&!text)said(node.lastChild,states[state],` ${state}`);
+  if(!single&&!reuse&&n?.ms!=null)node.lastChild.append(` · ${num(n.ms)} ms`);
   const editable=k==='ocr'?ocrRoles.some(isModel):isModel(k);
-  node.append(el('span',!editable?'ⓘ 说明':current?'查看 / View':k==='ocr'?'查看 · 测试':'选择 · 测试','nodeAction'));
+  node.append(el('span',!editable?'ⓘ 说明':current?'查看 / View':k==='ocr'?'查看 · 测试':'选择 · 测试',editable?'nodeAction':'nodeAction info'));
   // The OCR models are chosen with the rest of the OCR setup in 01.
   if(k==='ocr'&&!net&&!current&&buildState.pdf!==undefined){
-   node.lastChild.textContent='✎ 在 01 选择';node.removeAttribute('aria-haspopup');
+   node.lastChild.textContent='✎ 在 01 选择';node.removeAttribute('aria-haspopup');moreButton(node);
    node.onclick=()=>{unfold($('#ocrConfig'));$('#ocrConfig').scrollIntoView({block:'center'});$('#ocrRows select')?.focus({preventScroll:true})};
    node.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();node.onclick()}};
   }
   // A multimodal library is searched with the multimodal models picked in 02.
-  if(net&&!current&&vlService(k)!==undefined)node.lastChild.textContent='多模态资料库 · 选择';
+  if(net&&!current&&vlService(k)!==undefined)node.lastChild.textContent='资料库模型 · 选择';
   return node;
  });
  if(!net&&buildState.vl!==undefined)cards.splice(offlineSteps.indexOf('doc'),1,vlCard());
@@ -1300,11 +1374,9 @@ function flow(list,nodes={},reuse=false){
  root.classList.toggle('branched',branched);
  if(branched)pipelineChart(root,wired(make));
  else{
-  const cards=make(),even=n=>Array(n).fill(1);
+  const cards=make();
   for(const node of cards)node.append(el('i','','lamp'));
-  // Longer chains run in rows that turn back; the OCR card of the offline chain is the wider one.
-  pipelineChart(root,{items:cards.map(card=>({id:`/${card.dataset.stage}`,card})),weights:{
-   wide:net?even(8):cards.length>6?even(5):[1,1.65,1,1,1,1],narrow:even(net?4:cards.length>6?4:3)}});
+  pipelineChart(root,{chain:true,items:cards.map(card=>({id:`/${card.dataset.stage}`,card}))});
  }
  lamps();
  if(focused)(at&&root.querySelector(`[data-branch="${at}"][data-stage="${focused}"]`)

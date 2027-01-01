@@ -1,29 +1,37 @@
 // The drawing of the two pipeline diagrams of 02, on React Flow. workbench.js makes the cards and
-// keeps updating them in place; here they are only laid out, placed in nodes and joined by lines.
+// keeps updating them in place; here they are sized, placed in nodes and joined by lines.
 // Build: cd ui && npm install && npm run build  (writes ../chart.js and ../chart.css)
-import {useLayoutEffect,useRef} from 'react';
+import {useEffect,useLayoutEffect,useRef} from 'react';
 import {createRoot} from 'react-dom/client';
 import {flushSync} from 'react-dom';
-import {ReactFlow,Handle,Position,applyNodeChanges} from '@xyflow/react';
+import {ReactFlow,Handle,Position,MarkerType,BaseEdge,getSmoothStepPath,useUpdateNodeInternals,applyNodeChanges} from '@xyflow/react';
 import '@xyflow/react/dist/base.css';
 
-function Card({data}){
+// Handles are put where the layout wants a line to leave or enter.
+function Ports({id,ports}){
+  const update=useUpdateNodeInternals();
+  const key=ports.map(p=>`${p.id}:${p.at}`).join();
+  useEffect(()=>{update(id)},[id,key,update]);
+  return ports.map(p=><Handle key={p.id} id={p.id} type={p.type} position={p.side} isConnectable={false}
+    style={p.side===Position.Left||p.side===Position.Right?{top:p.at,left:p.x}:{left:p.at}}/>);
+}
+function Card({id,data}){
   const box=useRef(null);
   useLayoutEffect(()=>{if(box.current.firstChild!==data.card)box.current.replaceChildren(data.card)},[data.card]);
-  // lines are routed below, React Flow only needs each end of an edge to have a handle
-  return <>
-    <Handle type="target" position={Position.Left} isConnectable={false}/>
-    <div ref={box}/>
-    <Handle type="source" position={Position.Right} isConnectable={false}/>
-  </>;
+  return <><div ref={box}/><Ports id={id} ports={data.ports}/></>;
 }
-function Line({data}){
-  return <>
-    <path className={data.kind} d={data.d} transform={data.transform}/>
-    {data.head&&<path className="head" d={data.head}/>}
-  </>;
+// a point where a line of two bends is continued
+function Way({id,data}){
+  // both lines meet at the very same point
+  return <div style={{width:1,height:1}}><Ports id={id} ports={data.ports.map(p=>({...p,x:0,at:0}))}/></div>;
 }
-const nodeTypes={card:Card},edgeTypes={line:Line};
+// React Flow's own right-angled line with rounded corners; the layout says where it turns.
+function Step({data,sourceX,sourceY,sourcePosition,targetX,targetY,targetPosition,markerEnd,style}){
+  const [path]=getSmoothStepPath({sourceX,sourceY,sourcePosition,targetX,targetY,targetPosition,
+    centerX:data.centerX,borderRadius:5,offset:6});
+  return <BaseEdge path={path} markerEnd={markerEnd} style={style} interactionWidth={0}/>;
+}
+const nodeTypes={card:Card,way:Way},edgeTypes={step:Step};
 const still={nodesDraggable:false,nodesConnectable:false,nodesFocusable:false,edgesFocusable:false,
   elementsSelectable:false,panOnDrag:false,panOnScroll:false,zoomOnScroll:false,zoomOnPinch:false,
   zoomOnDoubleClick:false,preventScrolling:false,autoPanOnNodeFocus:false,disableKeyboardA11y:true,
@@ -34,10 +42,10 @@ const charts=new Map();
 
 function render(chart){
   const {items,size}=chart;
-  // a grid is as wide as it has to be, centred; its host scrolls when that is too wide
+  // as wide as it has to be, centred; its host scrolls when that is too wide
   Object.assign(chart.mount.style,{width:size.width?`${size.width}px`:'',margin:'0 auto'});
   chart.root.render(<div style={{width:'100%',height:size.height}}>
-    <ReactFlow {...still} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
+    <ReactFlow id={chart.host.id} {...still} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
       nodes={chart.nodes} edges={chart.edges}
       onNodesChange={changes=>{
         chart.nodes=applyNodeChanges(changes,chart.nodes);
@@ -46,102 +54,117 @@ function render(chart){
   </div>);
 }
 
-// The grid of a build: tracks as wide and high as their largest card, everything centred in its
-// place. An item may span several rows from the first.
-function grid(items){
-  const gapX=22,gapY=10,widths=[],heights=[];
-  for(const i of items){
-    i.ml=parseFloat(getComputedStyle(i.card).marginLeft)||0;
-    i.w=i.card.offsetWidth;i.h=i.card.offsetHeight;
-    widths[i.col]=Math.max(widths[i.col]||0,i.w+i.ml);
-    if(i.rows===1)heights[i.row]=Math.max(heights[i.row]||0,i.h);
-  }
-  for(const i of items)if(i.rows>1){
-    let sum=gapY*(i.rows-1);
-    for(let r=i.row;r<i.row+i.rows;r++)sum+=heights[r]||0;
-    if(i.h>sum)for(let r=i.row;r<i.row+i.rows;r++)heights[r]=(heights[r]||0)+(i.h-sum)/i.rows;
-  }
-  const starts=(sizes,gap)=>{
-    const at=[];let end=0;
-    for(let k=1;k<sizes.length;k++){at[k]=end;end+=(sizes[k]||0)+gap}
-    return [at,end-gap];
-  };
-  const [xs,width]=starts(widths,gapX),[ys,height]=starts(heights,gapY);
-  for(const i of items){
-    const last=i.row+i.rows-1,span=ys[last]+heights[last]-ys[i.row];
-    i.x=Math.round(xs[i.col]+(widths[i.col]-i.w-i.ml)/2);
-    i.y=Math.round(ys[i.row]+(span-i.h)/2);
-  }
-  return {width:Math.ceil(width),height:Math.ceil(height)};
+// One size for every card and one for every tag; columns and rows are evenly spaced.
+const CARD={min:94,wide:128,max:156,height:84},TAG={width:64,height:32},GAP={x:30,y:16},COLORS={text:'#2f6fed',image:'#0f8f83',pdf:'#c2560c'};
+const isTag=i=>i.card.tagName!=='ARTICLE';
+const even=v=>2*Math.ceil(v/2);  // whole pixels at the middles, or a straight line gets a step
+const size=(i,w,h)=>{i.w=w;i.h=h;i.card.style.width=`${w}px`;i.card.style.height=h?`${h}px`:''};
+// every card as high as the one with the most to say
+function same(cards,width){
+  for(const i of cards)size(i,width,0);
+  const height=even(Math.max(CARD.height,...cards.map(i=>i.card.offsetHeight)));
+  for(const i of cards)size(i,width,height);
+  return height;
 }
 
-// A chain runs in rows that turn back, so that each arrow points at the next card.
-function chain(items,weights,width){
-  const phone=matchMedia('(max-width:600px)').matches,wide=matchMedia('(min-width:1201px)').matches;
-  const share=phone?[1]:wide?weights.wide:weights.narrow,columns=share.length,gap=phone?16:18;
-  const unit=(width-gap*(columns-1))/share.reduce((a,b)=>a+b,0);
-  const left=[];share.reduce((at,w,k)=>{left[k]=at;return at+w*unit+gap},0);
-  items.forEach((i,n)=>{
-    const row=Math.floor(n/columns),across=n%columns;
-    i.row=row;i.col=row%2?columns-1-across:across;
-    i.ml=0;i.w=share[i.col]*unit;
-    i.card.style.width=`${i.w}px`;i.card.style.height='';
-  });
-  const heights=[];
-  for(const i of items)heights[i.row]=Math.max(heights[i.row]||0,i.card.offsetHeight);
-  let end=0;
-  const top=heights.map(h=>{const at=end;end+=h+gap;return at});
+// A build: kinds of file and steps in columns, one row per kind of file.
+function grid(items,avail){
+  const cards=items.filter(i=>!isTag(i)),columns=Math.max(...items.map(i=>i.col)),tags=new Set(items.filter(isTag).map(i=>i.col));
+  const room=gap=>even(Math.floor((avail-tags.size*TAG.width-(columns-1)*gap)/(columns-tags.size))-1);
+  // the gaps close a little before the diagram has to scroll
+  const gap=room(GAP.x)<104?22:GAP.x,fit=room(gap);
+  const width=Math.min(CARD.max,fit<CARD.min?CARD.wide:fit),height=same(cards,width);
+  const xs=[];let end=0;
+  for(let c=1;c<=columns;c++){xs[c]=end;end+=(tags.has(c)?TAG.width:width)+gap}
   for(const i of items){
-    i.h=heights[i.row];i.card.style.height=`${i.h}px`;
-    i.x=left[i.col];i.y=top[i.row];
+    if(isTag(i))size(i,TAG.width,TAG.height);
+    i.x=xs[i.col];i.y=(i.row-1)*(height+GAP.y)+(height-i.h)/2;
   }
-  return {height:end-gap};
+  const rows=Math.max(...items.map(i=>i.row));
+  return {width:end-gap,height:rows*(height+GAP.y)-GAP.y,row:height,gap};
 }
 
-const arrow='M0 6H18 M12 1L18 6L12 11';
-function chainLines(items){
-  const phone=matchMedia('(max-width:600px)').matches;
-  return items.slice(1).map((to,n)=>{
-    const from=items[n],cx=from.x+from.w/2,cy=from.y+from.h/2;
-    const [x,y,turn]=from.row!==to.row?[cx,from.y+from.h+(phone?9:10),90]
-      :to.col>from.col?[from.x+from.w+10,cy,0]:[from.x-10,cy,180];
-    return {from,to,data:{kind:'arrow',d:arrow,transform:`translate(${x} ${y}) rotate(${turn}) translate(-10 -6)`}};
-  });
+// A chain runs in one row where it fits, else in rows that turn back.
+function chain(items,avail){
+  const n=items.length,phone=matchMedia('(max-width:600px)').matches;
+  let columns=phone?1:n;
+  while(columns>1&&(avail-(columns-1)*GAP.x)/columns<104)columns=Math.ceil(n/Math.ceil(n/columns+1));
+  const width=even(Math.min(phone?280:CARD.max,Math.floor((avail-(columns-1)*GAP.x)/columns))-1);
+  items.forEach((i,k)=>{i.row=Math.floor(k/columns);const across=k%columns;i.col=i.row%2?columns-1-across:across});
+  const height=same(items,width);
+  for(const i of items){i.x=i.col*(width+GAP.x);i.y=i.row*(height+GAP.y)}
+  return {width:columns*(width+GAP.x)-GAP.x,height:(items[n-1].row+1)*(height+GAP.y)-GAP.y};
 }
 
-// Each line leaves a node to the right, turns in the gap after it and enters the next from the left;
-// one that goes under a node turns up below its middle and enters from there. A line with its own
-// rail turns further right and enters lower, so that it does not run along another into the same node.
-function wires(edges){
-  const middle=i=>i.y+Math.round(i.h/2),left=i=>i.x+i.ml,right=i=>left(i)+i.w;
-  const lines=edges.map(({from,to,after,under,own,empty})=>{
-    const x=right(from),turn=under?left(to)+Math.round(to.w/2):right(after||from)+(own?25:11),end=left(to);
-    const start=middle(from),stop=under?to.y+to.h:middle(to)+(own?24:0);
-    // a pixel of rounding is no step
-    return {from,to,x,turn,end,start,under,stop:Math.abs(stop-start)<3?start:stop,kind:empty?'wire empty':'wire'};
-  });
-  const upright=lines.filter(l=>l.start!==l.stop);
-  const across=(from,to,y)=>`${upright.filter(l=>l.turn>from&&l.turn<to&&y>Math.min(l.start,l.stop)&&y<Math.max(l.start,l.stop))
-    .map(l=>l.turn).filter((v,i,a)=>a.indexOf(v)===i).sort((a,b)=>a-b).map(v=>`H${v-6}a6 6 0 0 1 12 0`).join('')}H${to}`;
-  return lines.map(({from,to,x,turn,end,start,under,stop,kind})=>({from,to,data:under
-    ?{kind,d:`M${x} ${start}${across(x,turn,start)}V${stop}`,head:`M${turn-4} ${stop+6}L${turn} ${stop}L${turn+4} ${stop+6}Z`}
-    :{kind,d:start===stop?`M${x} ${start}${across(x,end,start)}`:`M${x} ${start}${across(x,turn,start)}V${stop}${across(turn,end,stop)}`,
-      head:`M${end-6} ${stop-4}L${end} ${stop}L${end-6} ${stop+4}Z`}}));
+const {Left,Right,Top,Bottom}=Position;
+// The lines of a build. Every line has a place of its own to leave and to enter, so that no two
+// run along each other, and `turn` is the x at which it bends.
+function route(items,edges,rowHeight,gap){
+  const stage=i=>i.card.dataset.stage,mid=i=>i.h/2,lines=[],ways=[];
+  const into=edges.filter(e=>stage(e.to)==='doc').sort((a,b)=>a.from.row-b.from.row);
+  const upward=into.filter(e=>e.from.row>e.to.row);
+  for(const edge of edges){
+    const {from,to}=edge,line={...edge,out:[Right,mid(from)],in:[Left,mid(to)]};
+    if(stage(to)==='figures')line.out=[Bottom,from.w/2];
+    else if(stage(from)==='figures'&&stage(to)==='image'){line.out=[Right,mid(from)+22];line.in=[Bottom,to.w/2]}
+    else if(stage(from)==='parse'){
+      line.out=[Right,mid(from)+Math.sign(to.row-from.row)*16];line.turn=from.x+from.w+gap/2;
+    }else if(stage(to)==='doc'){
+      const offset=(into.indexOf(edge)-(into.length-1)/2)*24,rank=upward.indexOf(edge);
+      line.in=[Left,mid(to)+offset];
+      if(rank<0)line.out=[Right,mid(from)+offset];
+      else{
+        line.turn=to.x-gap+gap*(rank+1)/(upward.length+1);
+        if(stage(from)==='figures')line.out=[Right,mid(from)-22];
+        // pictures go over the row of their own vectors: up between the rows first
+        if(isTag(from)){
+          const way={id:`way:${from.id}`,x:from.x+from.w+4,y:(from.row-1)*(rowHeight+GAP.y)-GAP.y/2,w:0,h:0};
+          ways.push(way);
+          lines.push({...edge,to:way,out:[Top,from.w/2],in:[Left,0],head:false});
+          Object.assign(line,{from:way,out:[Right,0],id:`${way.id}>${to.id}`});
+        }
+      }
+    }else if(stage(from)==='doc'&&from.row<to.row)line.in=[Top,to.w/2];
+    lines.push(line);
+  }
+  return {lines,ways};
+}
+function chainRoute(items){
+  return {ways:[],lines:items.slice(1).map((to,n)=>{
+    const from=items[n],down=from.row!==to.row,back=to.col<from.col;
+    return {from,to,out:down?[Bottom,from.w/2]:[back?Left:Right,from.h/2],in:down?[Top,to.w/2]:[back?Right:Left,to.h/2]};
+  })};
 }
 
 function layout(chart){
   const {items,spec,host}=chart;
   if(!host.clientWidth||!items.every(i=>i.card.offsetWidth))return;  // folded away
-  const size=spec.weights?chain(items,spec.weights,host.clientWidth):grid(items);
-  const lines=spec.weights?chainLines(items):wires(spec.edges);
-  chart.size={width:size.width,height:size.height+18};  // room for the attribution
-  chart.nodes=chart.nodes.map((node,n)=>({...node,position:{x:items[n].x,y:items[n].y}}));
-  chart.edges=lines.map(({from,to,data})=>({id:`${from.id}>${to.id}`,source:from.id,target:to.id,type:'line',data}));
+  const style=getComputedStyle(host),avail=host.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
+  const done=spec.chain?chain(items,avail):grid(items,avail);
+  const {lines,ways}=spec.chain?chainRoute(items):route(items,spec.edges,done.row,done.gap);
+  chart.size={width:done.width,height:done.height+14};  // room for the attribution
+  const ports=new Map([...items,...ways].map(i=>[i.id,[]]));
+  const port=(node,type,[side,at])=>{
+    const id=`${type}-${side}-${Math.round(at)}`,list=ports.get(node.id);
+    if(!list.some(p=>p.id===id))list.push({id,type,side,at:Math.round(at)});
+    return id;
+  };
+  chart.edges=lines.map(line=>{
+    const {from,to,branch,empty,turn,head}=line,color=COLORS[branch]||'var(--wire)';
+    return {id:line.id||`${from.id}>${to.id}`,source:from.id,target:to.id,type:'step',
+      sourceHandle:port(from,'source',line.out),targetHandle:port(to,'target',line.in),
+      markerEnd:head===false?undefined:{type:MarkerType.ArrowClosed,width:12,height:12,color},
+      style:{stroke:color,strokeWidth:1.5,strokeDasharray:empty?'4 4':undefined,opacity:empty?.55:1},
+      data:{centerX:turn}};
+  });
+  chart.nodes=[...chart.nodes.filter(n=>n.type==='card').map((node,n)=>(
+      {...node,position:{x:items[n].x,y:items[n].y},data:{card:items[n].card,ports:ports.get(node.id)}})),
+    ...ways.map(w=>({id:w.id,type:'way',position:{x:w.x,y:w.y},measured:{width:1,height:1},data:{ports:ports.get(w.id)}}))];
   flushSync(()=>render(chart));
 }
 
-// items: [{id,card,col,row,rows}] in order; edges of a grid join items. A chain gives the relative
-// widths of its columns as weights instead.
+// items: [{id,card,col,row}] in order and edges [{from,to,branch,empty}] between them; or `chain`,
+// items that follow one another.
 window.pipelineChart=(host,spec)=>{
   let chart=charts.get(host);
   if(!chart){
@@ -151,8 +174,7 @@ window.pipelineChart=(host,spec)=>{
     chart.watch.observe(host);
     charts.set(host,chart);
   }
-  chart.mount.className=spec.weights?'chart':'chart wired';
-  if(spec.forked)chart.mount.classList.add('forked');
+  chart.mount.className=spec.chain?'chart':'chart wired';
   if(host.firstChild!==chart.mount)host.replaceChildren(chart.mount);
   for(const card of chart.cards)chart.watch.unobserve(card);
   chart.spec=spec;chart.items=spec.items;chart.cards=spec.items.map(i=>i.card);
@@ -160,9 +182,10 @@ window.pipelineChart=(host,spec)=>{
   chart.nodes=spec.items.map(i=>{
     const old=before.get(i.id);
     // taken as measured until React Flow has done so: a hidden node cannot have the focus back
-    return {measured:{width:1,height:1},...old,id:i.id,type:'card',data:{card:i.card},position:old?.position||{x:0,y:0},style:{pointerEvents:'all'}};
+    return {measured:{width:1,height:1},...old,id:i.id,type:'card',data:{card:i.card,ports:old?.data.ports||[]},
+      position:old?.position||{x:0,y:0},style:{pointerEvents:'all'}};
   });
-  chart.edges=chart.edges.filter(e=>spec.items.some(i=>i.id===e.source)&&spec.items.some(i=>i.id===e.target));
+  chart.edges=[];
   flushSync(()=>render(chart));
   layout(chart);
   for(const card of chart.cards)chart.watch.observe(card);
