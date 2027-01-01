@@ -49,7 +49,7 @@ function setPaused(value){
 let draftRoute={},panelKey=null,working=false;
 // What library.js knows about a build: the stages at work and broken, and the picture model
 // of a multimodal pipeline (undefined when the pipeline has no picture stage).
-const buildState={active:[],errors:[],image:undefined,vl:undefined,pdf:undefined,chunk:undefined,cut:undefined,impl:undefined,std:{},deploy:undefined,service:undefined,running:false};
+const buildState={active:[],errors:[],image:undefined,vl:undefined,pdf:undefined,chunk:undefined,cut:undefined,impl:undefined,need:'',has:[],std:{},deploy:undefined,service:undefined,running:false};
 const lampNames={green:'运行中',yellow:'待命',grey:'未启动',loading:'加载中',red:'错误'};
 const steps={offline:{},online:{}};
 let services=[],serviceTime=null,operator=false,fresh=false,endpointId,revision=0,jobs=[];
@@ -744,7 +744,8 @@ function alignPicks(){
  }
 }
 // A row with a role is picked in 02; without one it is part of 01's OCR setup.
-const chips=(id,rows)=>$(id).replaceChildren(...rows.map(([name,s,role])=>
+const chips=(id,rows)=>$(id).replaceChildren(...rows.map(([name,s,role,missing])=>
+ missing?el('span',`${name}：${missing}`,'lib-off'):
  el('span',`${name}：${s?`${s.model} · ${s.precision} · ${deviceName(s.device)}`:role&&!ocrRoles.includes(role)?known()?'01 未部署':'…':'01 未选择'}${s?`（${fresh?serviceStates[s.state]:'状态过期'}）`:''}`,
     s&&!fresh?'lib-stale':{online:'lib-on',loading:'lib-loading',fault:'lib-fault'}[s?.state]||'lib-off')));
 // The services the question 04 is set to ask would call; they are picked in 02, not here.
@@ -837,7 +838,7 @@ function serviceProbe(metric){
 function requestPlan(side){
  const isOffline=side==='offline',modality=$(isOffline?'#offlineKind':'#onlineMode').value;
  const plan={route:route(),kind:isOffline?'build':$('#onlineKind').value,
-  modality:modality==='ocr'&&window.ocrImpl?.()==='none'?'text':modality,index:isOffline?null:$('#index').value};
+  modality,index:isOffline?null:$('#index').value};
  // a multimodal library is searched with the multimodal models picked in 02
  if(!isOffline&&vlIndex(plan.index)&&vlChoice())plan.vl=vlChoice();
  return plan;
@@ -1129,6 +1130,14 @@ function wholeCard(){
  return stageCard('pipeline',official?'官方 OCR 整条服务':'本项目 OCR 整条服务','OCR pipeline service',
   [official?'页面渲染 + 5 个模型 + 前后处理':'文字检测 + 识别 + 前后处理',...s?[s.precision]:[]],s,'#libDeploy');
 }
+// The OCR 01 holds does not fit the pipeline: what is missing, and the state of what is there.
+function needCard(){
+ const node=stageCard('ocrNeed','图文识别','OCR',[],undefined,'#libImpl'),meta=node.querySelector('.stageMeta');
+ meta.replaceChildren(el('span',buildState.need,'issue'),...buildState.has.map(([name,s])=>
+  el('span',`${name}：${s?`${shortModel(s)}（${fresh?serviceStates[s.state]:'状态过期'}）`:'01 未部署'}`)));
+ node.querySelector('em').textContent='缺模型 / Missing';
+ return node;
+}
 // The official OCR pipeline as it is: rendering and its five models, one card each.
 function officialCards(){
  return [stageCard('render','页面渲染','Render page',['pypdfium2 · 放大 2 倍'],undefined,'#libImpl'),
@@ -1221,7 +1230,7 @@ function wired(make){
   });
   const words=put(pick('chunk'),chunks,pdfRow,'pdf');
   wire(at,words,'pdf');wire(words,doc,'pdf');
-  if(multimodal){
+  if(multimodal&&pick('figures')){
    const crop=put(pick('figures'),chunks,4,'pdf');
    wire(at,crop,'pdf');wire(crop,doc,'pdf',null,false,true);
    grid.classList.add('forked');wire(crop,pictures,'pdf',null,true);
@@ -1317,7 +1326,8 @@ function flow(list,nodes={},reuse=false){
  if(!net&&buildState.image!==undefined)cards.splice(offlineSteps.indexOf('doc')+1,0,imageCard());
  if(!net&&buildState.pdf!==undefined){
   const at=offlineSteps.indexOf('ocr'),whole=buildState.deploy==='whole';
-  if(buildState.impl==='official')cards.splice(at,1,...whole?[wholeCard()]:officialCards());
+  if(buildState.need)cards.splice(at,1,needCard());
+  else if(buildState.impl==='official')cards.splice(at,1,...whole?[wholeCard()]:officialCards());
   else{
    if(buildState.impl==='none')cards.splice(at,1);  // text files only: no OCR and no PDF tools
    else{

@@ -308,7 +308,9 @@ class OcrUi(unittest.TestCase):
         able = plain+[service("B70/vl", ["vllm_vl_embedding", "vl_embedding"], "B70", pictures=True),
                       service("B70/rank", ["vl_rerank"], "B70", pictures=True)]
         with sync_playwright() as pw:
+            # only a first visit is steered; a stored choice stays, and no option is ever disabled
             for services, stored, shown in ((able, None, "multimodal"), (plain, None, "textpdf"),
+                                            (plain, "multimodal", "multimodal"),
                                             (able, "light", "textpdf"), (able, "text", "textpdf")):
                 with self.subTest(vl=services is able, stored=stored):
                     browser, page, _ = self.open(pw, session_for(services, ["det", "rec", "doc"]), services,
@@ -318,7 +320,12 @@ class OcrUi(unittest.TestCase):
                     page.wait_for_function(f"document.querySelector('#libPipeline').value==='{shown}'")
                     page.wait_for_selector('#serviceList [data-endpoint]', state="attached")
                     self.assertEqual(page.input_value("#libPipeline"), shown)
-                    self.assertEqual(page.is_disabled('#libPipeline option[value="multimodal"]'), services is plain)
+                    self.assertFalse(page.is_disabled('#libPipeline option[value="multimodal"]'))
+                    self.assertEqual(page.input_value("#libImpl"), "vl" if shown == "multimodal" else "official")
+                    if services is plain:
+                        page.select_option("#libPipeline", "multimodal")
+                        self.assertEqual(page.input_value("#libPipeline"), "multimodal")
+                        self.assertIn("多模态向量：01 未部署", page.inner_text("#libModels"))
                     browser.close()
 
     def test_a_02_offers_only_the_models_of_the_device_boxes(self):
@@ -814,6 +821,7 @@ class OcrUi(unittest.TestCase):
             # the official VL pipeline has two rows: layout on the CPU, the recogniser with its card
             started.clear()
             page.select_option("#libPipeline", "multimodal")
+            page.select_option("#libImpl", "vl")
             both = 'select[data-card="B70/vLLM/ocrvl"]'
             page.wait_for_selector(both)
             self.assertEqual(page.locator("#ocrRows .ocrRow:not(.head) b").all_inner_texts(), ["版面分析", "识别模型"])
@@ -860,6 +868,7 @@ class OcrUi(unittest.TestCase):
                              [("CPU/" if k == "std_det" else "UHD770/") + k for k in kinds])
             # with an integrated GPU the VL pipeline can also be one process there
             page.select_option("#libPipeline", "multimodal")
+            page.select_option("#libImpl", "vl")
             self.assertEqual(page.locator("#libDeploy option").evaluate_all("o => o.map(x => x.value)"),
                              ["whole", "split"])
             page.select_option("#libDeploy", "split")
@@ -899,6 +908,7 @@ class OcrUi(unittest.TestCase):
                 page.goto("http://fixture/")
                 page.wait_for_selector("#serviceList .svcRow")
                 page.select_option("#libPipeline", "multimodal")
+                page.select_option("#libImpl", "vl")
                 page.evaluate("detected.gpus=[{name:'Arc Pro B70',count:2,integrated:false}];serviceView()")
                 # the running one and those the setup needs; std_det is neither
                 self.assertEqual(page.locator("#serviceList [data-endpoint]").evaluate_all(boxed),
@@ -1355,7 +1365,7 @@ class OcrUi(unittest.TestCase):
             clean()
             browser.close()
 
-    def test_the_pipeline_decides_what_ocr_is_offered(self):
+    def test_the_pipeline_never_limits_01(self):
         services = [service("CPU/rr", ["rerank"], "CPU"), service("CPU/det", ["det"], "CPU"),
                     service("CPU/rec", ["rec"], "CPU", "stopped"),
                     service("CPU/doc", ["doc"], "CPU"),
@@ -1386,44 +1396,52 @@ class OcrUi(unittest.TestCase):
             for words in ("（旧）", "OCR 实现：不使用 OCR", "只读文字层"):
                 self.assertIn(words, detail)
             box = lambda ident: page.locator(f'#serviceList .svcRow:has([data-endpoint="{ident}"])')
+            enabled = lambda: [page.is_enabled(f'#libImpl option[value="{i}"]') for i in ("official", "own", "vl", "vlov")]
             page.evaluate("document.querySelector('#offlineKind').value='ocr';syncSteps()")
 
+            page.select_option("#libImpl", "own")
+            page.select_option("#libDeploy", "split")
             page.select_option("#libPipeline", "plain")
-            self.assertTrue(page.is_visible("#ocrPlain"))
-            for hidden in ("#libDeployBox", "#libImplBox", "#libPdfBox", "#ocrRows", "#ocrConfig .ocrActs"):
-                self.assertTrue(page.is_hidden(hidden), hidden)
-            self.assertEqual(page.input_value("#offlineKind"), "text")
+            self.assertIn("不使用 OCR", page.inner_text("#ocrNote"))
+            for shown in ("#libDeployBox", "#libImplBox", "#libPdfBox", "#ocrRows", "#ocrConfig .ocrActs"):
+                self.assertTrue(page.is_visible(shown), shown)
+            self.assertEqual((page.input_value("#libImpl"), enabled()), ("own", [True]*4))
+            self.assertEqual(page.input_value("#offlineKind"), "ocr")
+            self.assertTrue(page.is_enabled('#offlineKind option[value="ocr"]'))
             self.assertEqual(page.locator(
                 "#offline [data-stage=det], #offline [data-stage=pipeline], #offline [data-stage=render]").count(), 0)
-            # a running OCR service stays in the boxes, one the setup merely needed is gone
-            self.assertEqual((box("CPU/det").count(), box("CPU/rec").count()), (1, 0))
-            page.evaluate("ocrJump(services.find(s=>s.id==='CPU/det'))")
-            self.refresh(page)
-            self.assertIn("属于“文本 PDF”流水线", page.inner_text("#ocrForced"))
+            # the boxes keep what 01's setup needs
+            self.assertEqual((box("CPU/det").count(), box("CPU/rec").count()), (1, 1))
 
-            page.select_option("#libPipeline", "textpdf")
-            self.assertTrue(page.is_hidden("#ocrForced"))
-            off = lambda impl: page.is_disabled(f'#libImpl option[value="{impl}"]')
-            self.assertEqual([off(i) for i in ("official", "own", "vl", "vlov")], [False, False, True, True])
-            page.select_option("#libImpl", "own")
-
+            # neither pipeline changes 01's choice; what does not fit is said by 02 and 03
             page.select_option("#libPipeline", "multimodal")
-            self.assertEqual([off(i) for i in ("official", "own", "vl", "vlov")], [True, True, False, False])
-            self.assertEqual(page.input_value("#libImpl"), "vl")
-            self.assertIn("OCR 实现已切换为", page.text_content("#ocrForced"))
-            page.evaluate("ocrJump(services.find(s=>s.id==='CPU/det'))")
-            self.assertIn("属于“文本 PDF”流水线", page.inner_text("#ocrForced"))
-            self.assertEqual(page.input_value("#libImpl"), "vl")
-
+            self.assertEqual((page.input_value("#libImpl"), enabled()), ("own", [True]*4))
+            need = "需要 PaddleOCR-VL，01 当前选的是本项目 PP-OCR"
+            for where in ("#ocrNote", "#libModels", "#offline [data-stage=ocrNeed]"):
+                self.assertIn(need, page.inner_text(where), where)
+            card = page.inner_text("#offline [data-stage=ocrNeed]")
+            for words in ("文字检测", "（在线）", "文字识别", "（未启动）"):
+                self.assertIn(words, card)
+            self.assertNotIn("文字检测", page.inner_text("#libModels"))
+            page.select_option("#libImpl", "vl")
+            self.assertEqual(page.locator("#offline [data-stage=ocrNeed]").count(), 0)
+            self.assertNotIn("需要", page.inner_text("#libModels"))
             page.select_option("#libPipeline", "textpdf")
-            self.assertEqual(page.input_value("#libImpl"), "own")  # each pipeline gets back its own
+            self.assertEqual(page.input_value("#libImpl"), "vl")
+            self.assertIn("需要 PP-OCRv5，01 当前选的是官方 PaddleOCR-VL", page.inner_text("#libModels"))
 
-            # no PDF among what is picked: the OCR is wanted all the same, and it is not running
             page.wait_for_selector("#libFolders input")
             page.check("#libFolders input")
             page.fill("#libName", "plain")
-            self.assertNotIn("无 PDF", page.text_content("body"))
             self.assertTrue(page.is_disabled("#libBuild"))
+            self.assertIn("需要 PP-OCRv5", page.get_attribute("#libBuild", "title"))
+
+            # a status button in the boxes goes to its OCR whatever 02 says, and leaves 02 alone
+            page.select_option("#libPipeline", "multimodal")
+            page.evaluate("ocrJump(services.find(s=>s.id==='CPU/det'))")
+            self.assertEqual((page.input_value("#libImpl"), page.input_value("#libPipeline")), ("own", "multimodal"))
+            self.assertTrue(page.is_visible("#ocrJumped"))
+
             page.select_option("#libPipeline", "plain")
             page.wait_for_selector("#libBuild:enabled")
             page.click("#libBuild")
@@ -1431,6 +1449,23 @@ class OcrUi(unittest.TestCase):
             build = [p for p in posts if p.get("action") == "build"][-1]
             self.assertEqual((build["pipeline"], build["ocr"], build["pdf"]),
                              ("plain", dict(impl="none", deploy=None, steps={}), "text"))
+            self.assertEqual(page.input_value("#libImpl"), "own")
+            browser.close()
+
+    def test_official_ocr_status_button_jumps_under_multimodal(self):
+        services = [service("CPU/std", ["ocr_std"], "CPU"),
+                    service("B70/vl", ["vllm_vl_embedding", "vl_embedding"], "B70", pictures=True),
+                    service("B70/rank", ["vl_rerank"], "B70", pictures=True)]
+        with sync_playwright() as pw:
+            browser, page, _ = self.open(pw, session_for(services, ["rerank"]), services,
+                                         library=True, pipeline="multimodal")
+            self.library(page)
+            page.goto("http://fixture/")
+            page.click('#serviceList [data-endpoint="CPU/std"]')
+            page.wait_for_selector("#ocrJumped:not([hidden])")
+            self.assertEqual([page.input_value(i) for i in ("#libImpl", "#libDeploy", "#libStd", "#libPipeline")],
+                             ["official", "whole", "CPU", "multimodal"])
+            self.assertIn("需要 PaddleOCR-VL", page.inner_text("#ocrNote"))
             browser.close()
 
     def test_a_stopped_container_can_be_started(self):
