@@ -723,18 +723,17 @@ function chipView(){
   chip.append(use,over,rename,drop);return chip;
  }));
 }
-// Applies what a saved configuration says about the build itself; models and OCR stay as 01 has them.
+// Applies what a saved configuration says about the build itself; models, OCR and PDF handling stay as 01 has them.
 function applyPreset(p){
  fail();forgetJump();
  $('#libPipeline').value=localStorage.libraryPipeline=p.pipeline;
- if(normalOcr(p).impl!=='none')$('#libPdf').value=localStorage.libraryPdf=p.pdf||'text';
  $('#libChunk').value=localStorage.libraryChunk=p.chunking||'paragraph';
  [$('#libSize').value,$('#libOverlap').value]=sizeOf(p);localStorage.libraryCut=JSON.stringify(sizeOf(p));
  $('#libMode').value=p.workers?'parallel':'serial';$('#libWorkers').hidden=!p.workers;
  if(p.workers)for(const s of document.querySelectorAll('[data-stage-workers]'))s.value=p.workers[s.dataset.stageWorkers];
  modelView();chipView();
  // a note beside the chips, not an error in 03
- text($('#libPresetNote'),!sameConfig(p,currentConfig())?'提示：此配置保存时用的模型或 OCR 与当前选择不同；建库按当前选择执行，要完全复现请先改选（模型在 02，OCR 在 01）。':'');
+ text($('#libPresetNote'),!sameConfig(p,currentConfig())?'提示：此配置保存时用的模型、OCR 或 PDF 处理与当前选择不同；建库按当前选择执行，要完全复现请先改选（模型在 02，OCR 和 PDF 处理在 01）。':'');
 }
 async function storePreset(name,config,rename){
  fail();

@@ -95,23 +95,13 @@ def takes_pictures(catalog, key, ident):
     return bool(extra) and (extra["key"] == key or extra["key"] == key.removeprefix("vllm_") and extra.get("pictures"))
 
 
-def multimodal_idents(catalog, chosen=None, needed=vllm_pooling.VL):
+def multimodal_idents(catalog, chosen, needed=vllm_pooling.VL):
     """{role: service} of the multimodal models in needed: both to search a library or ask about it,
-    only the embedder to build one. chosen is what 02 picked; without it the B70's vLLM services,
-    else Runtime services that take pictures."""
-    if chosen is not None:
-        if (not isinstance(chosen, dict) or not set(needed) <= set(chosen) <= set(vllm_pooling.VL)
-                or not all(takes_pictures(catalog, key, ident) for key, ident in chosen.items())):
-            raise InputError("请在 02 选择能处理图片的多模态模型（01 需先部署）/ Pick the multimodal models in 02")
-        return dict(chosen)
-    card = {key: "B70/vLLM/"+key.removeprefix("vllm_") for key in needed}
-    if all(ident in catalog.extra for ident in card.values()):
-        return card
-    for device in ("UHD770", "B70", "CPU", "NPU"):
-        own = {key: key.removeprefix("vllm_")+":"+device for key in needed}
-        if all(takes_pictures(catalog, key, ident) for key, ident in own.items()):
-            return own
-    raise InputError("这台机器没有多模态向量/重排模型 / Qwen3-VL models not prepared")
+    only the embedder to build one. chosen is what 02 picked; no default stands in for it."""
+    if (not isinstance(chosen, dict) or not set(needed) <= set(chosen) <= set(vllm_pooling.VL)
+            or not all(takes_pictures(catalog, key, ident) for key, ident in chosen.items())):
+        raise InputError("请在 02 选择能处理图片的多模态模型（01 需先部署）/ Pick the multimodal models in 02")
+    return dict(chosen)
 
 
 def follow_library(catalog, session, kind, index, metadata, chosen=None):
@@ -849,7 +839,8 @@ class Handler(BaseHTTPRequestHandler):
             files, skipped = library.scan(srv.datasets, data.get("dirs"))
             if official and not whole and not (home and std_ocr.Pool.python(home).is_file()):
                 raise InputError("这台机器没有安装官方流水线 / Official pipeline not installed")
-            pdf = data.get("pdf", "ocr") if impl == "own" else "ocr" if ocr else "text"
+            # a plain build reads no PDF; otherwise only this project's OCR can also read the text layer
+            pdf = data.get("pdf", "ocr") if ocr else "text"
             chunking = data.get("chunking", library.CHUNK_MODE)
             if chunking not in library.CHUNK_MODES:
                 raise InputError("无效分块方式 / Unknown chunking")
@@ -858,6 +849,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise InputError("每块 100–500 字，重叠 0 到每块的一半 / Invalid chunk size")
             if pdf not in library.PDF_MODES:
                 raise InputError("无效 PDF 处理方式 / Unknown PDF mode")
+            if ocr and impl != "own" and pdf != "ocr":
+                raise InputError("只有本项目 PP-OCR 能读 PDF 文字层 / This OCR cannot read the PDF text layer")
             keys = library.PIPELINES[pipeline]["build"]
             services, config, metadata, ids, instances, bound, kind, placed = self.library_services(data, keys, swap)
             if impl == "own" and deploy == "split":

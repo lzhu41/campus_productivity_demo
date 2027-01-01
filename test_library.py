@@ -226,10 +226,16 @@ class Build(Folders):
         metadata = dict(query_embedding=["bge", "INT8"], rerank=["bge-r", "INT8"])
         self.assertEqual(web.follow_library(catalog, session, "ask", "t", metadata), {})
         self.assertEqual(web.follow_library(catalog, session, "build", None, metadata), {})
-        fixed = web.follow_library(catalog, session, "ask", "m", metadata)
+        card = {"vllm_vl_embedding": "B70/vLLM/vl_embedding", "vllm_vl_rerank": "B70/vLLM/vl_rerank"}
+        # a question and a benchmark want both models named: no default stands in
+        for kind in ("ask", "bench"):
+            for chosen in (None, {}, {"vllm_vl_embedding": card["vllm_vl_embedding"]}):
+                with self.subTest(kind=kind, chosen=chosen), self.assertRaisesRegex(InputError, "请在 02 选择"):
+                    web.follow_library(catalog, session, kind, "m", dict(metadata), chosen)
+        fixed = web.follow_library(catalog, session, "ask", "m", metadata, card)
         self.assertEqual((metadata["query_embedding"], metadata["rerank"]), (["E", "BF16"], ["R", "BF16"]))
         with self.assertRaises(InputError):
-            web.follow_library(types.SimpleNamespace(extra={}), session, "ask", "m", metadata)
+            web.follow_library(types.SimpleNamespace(extra={}), session, "ask", "m", metadata, card)
         # what 01 picked wins, and a model that reads only words is refused
         picked = {"vllm_vl_embedding": "vl_embedding:CPU", "vllm_vl_rerank": "B70/vLLM/vl_rerank"}
         self.assertEqual(web.follow_library(catalog, session, "ask", "m", dict(metadata), picked), picked)
@@ -243,8 +249,8 @@ class Build(Folders):
         self.assertEqual(web.multimodal_idents(catalog, {only[0]: "vl_embedding:CPU"}, only),
                          {only[0]: "vl_embedding:CPU"})
         self.assertEqual(web.multimodal_idents(catalog, picked, only), picked)
-        self.assertEqual(web.multimodal_idents(types.SimpleNamespace(extra={"B70/vLLM/vl_embedding": 1}), None, only),
-                         {only[0]: "B70/vLLM/vl_embedding"})
+        with self.assertRaises(InputError):
+            web.multimodal_idents(catalog, None, only)
 
         services = readiness.Services.__new__(readiness.Services)
         services.items = dict.fromkeys(fixed.values())
@@ -1496,6 +1502,57 @@ class OcrRequired(unittest.TestCase):
                             self.assertRaisesRegex(InputError, "OCR 未启动"):
                         handler.library_build(dict(name="demo", pipeline=pipeline, impl=impl, std=std,
                                                    deploy="split", dirs=["datasets/"+folder], route={}, image=""))
+            self.assertFalse(handler.server.desk.slot.locked())
+
+
+class BuildTakesWhatItIsAsked(unittest.TestCase):
+    """Through the real library_services: no default model and no silently changed PDF reading."""
+
+    def test_models_and_pdf_mode(self):
+        import types
+        import web
+        embed = "B70/vLLM/vl_embedding"
+        extra = {ident: dict(key=key, profile=["m", "INT8"]) for ident, key in (
+            (embed, "vllm_vl_embedding"), ("siglip:CPU", "siglip"), ("ocr_vl:CPU", "ocr_vl"),
+            ("ocr_vl:UHD770", "ocr_vl"), ("ocr_own:CPU", "ocr_own"), ("ocr_std:CPU", "ocr_std"))}
+        catalog = types.SimpleNamespace(native={}, extra=extra, args=types.SimpleNamespace(weights=None),
+                                        select=lambda route, more: ({}, {"doc": ["m", "INT8"]}))
+
+        class Services:
+            items, last_use = dict.fromkeys([*extra, "CPU/doc"]), {}
+            public = staticmethod(lambda ident, state: dict(device="CPU"))
+            resolve = staticmethod(lambda key, choice: "CPU/doc")
+
+            async def observe(self, wanted):
+                return {ident: ("stopped", None) for ident in wanted}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root/"datasets"/"texts").mkdir(parents=True)
+            (root/"datasets"/"texts"/"a.md").write_bytes(b"x")
+            handler = web.Handler.__new__(web.Handler)
+            handler.server = types.SimpleNamespace(
+                mode="external", catalog=catalog, services=Services(), libraries=root/"libraries",
+                datasets=root/"datasets", desk=types.SimpleNamespace(slot=threading.Lock()))
+
+            def build(said, **asked):
+                data = dict(dict(name="demo", deploy="whole", dirs=["datasets/texts"], route=dict.fromkeys(("doc", "det", "rec"), "d"),
+                            image="siglip:CPU"), **asked)
+                with self.subTest(asked=asked), self.assertRaisesRegex(InputError, said):
+                    handler.library_build(data)
+            mm = dict(pipeline="multimodal", impl="vl", std="UHD770", deploy="split")
+            for missing in ({}, dict(vl=None), dict(vl={}), dict(vl=dict(vllm_vl_rerank="x"))):
+                build("请在 02 选择", **mm, **missing)
+            # complete: on to the next check, the services that are not running
+            build("OCR 未启动", **mm, vl=dict(vllm_vl_embedding=embed))
+            textpdf = lambda impl, std="CPU": dict(pipeline="textpdf", impl=impl, std=std)
+            build("读 PDF 文字层", **textpdf("official"), pdf="text")
+            build("读 PDF 文字层", **mm, vl=dict(vllm_vl_embedding=embed), pdf="text")
+            for bad in ("x", None):
+                build("无效 PDF 处理方式", **textpdf("official"), pdf=bad)
+            for mode in ({}, dict(pdf="ocr")):
+                build("OCR 未启动", **textpdf("official"), **mode)
+            for mode in ({}, dict(pdf="text"), dict(pdf="ocr")):
+                build("OCR 未启动", **textpdf("own"), **mode)
             self.assertFalse(handler.server.desk.slot.locked())
 
 

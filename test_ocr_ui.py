@@ -1,4 +1,5 @@
 """Optional browser regression: install Playwright and Chromium, or set BROWSER_CHANNEL=msedge."""
+import time
 import os
 from pathlib import Path
 import unittest
@@ -1153,6 +1154,49 @@ class OcrUi(unittest.TestCase):
             self.assertIn("更新", page.text_content("#sampleClock"))
             self.assertNotIn("断流", page.text_content("#sampleClock"))
             self.assertIn("DRAM 总计 2", page.text_content("#numbers"))
+            browser.close()
+
+    def test_the_first_samples_may_take_longer_than_the_ones_after(self):
+        html = Path("index.html").read_text("utf8").replace("{{mode}}", "external")
+        html = html.replace("{{report}}", "false").replace("{{samples}}", "true")
+        asked = []
+
+        def samples(r):
+            asked.append(r.request.url.partition("?since=")[2])
+            if len(asked) == 1:
+                time.sleep(5)  # all 30 s over a slow link
+            r.fulfill(json=dict(now=1700000000000, paused=False, since=None,
+                                points=[dict(source="cpu", ts=1700000000000, cores=[], P={}, E={}, LPE={})]))
+
+        with sync_playwright() as pw:
+            browser, page, _ = self.open(pw, session_for([], []), [])
+            page.route("http://fixture/", lambda r: r.fulfill(content_type="text/html", body=html))
+            page.route("**/samples*", samples)
+            page.goto("http://fixture/")
+            page.wait_for_function("feed.points.length>0", timeout=20000)
+            self.assertEqual(asked[0], "")
+            self.assertEqual(len([a for a in asked if not a]), 1)
+            self.assertNotIn("断流", page.text_content("#sampleClock"))
+            browser.close()
+
+    def test_a_saved_configuration_leaves_the_pdf_handling_of_01_alone(self):
+        services = [service("CPU/rr", ["rerank"], "CPU"), service("CPU/det", ["det"], "CPU"),
+                    service("CPU/rec", ["rec"], "CPU")]
+        with sync_playwright() as pw:
+            browser, page, _ = self.open(pw, session_for(services, ["rerank", "det", "rec"]), services,
+                                         library=True)
+            self.library(page)
+            preset = dict(name="all-ocr", route={}, pipeline="textpdf", pdf="ocr", impl="own", deploy="split",
+                          ocr=dict(impl="own", deploy="split", steps={}), chunking="merge", workers=None)
+            page.route("**/library", lambda r: r.fallback() if r.request.method == "POST" else r.fulfill(json=dict(
+                libraries=[], folders=[], datasets="/d", runs=[], presets=[preset], job=dict(status="idle"))))
+            page.add_init_script("localStorage.ocrImpl='own';localStorage.libraryPdf='text'")
+            page.goto("http://fixture/")
+            page.wait_for_selector("#libChips .lib-chip")
+            self.assertEqual(page.input_value("#libPdf"), "text")
+            page.click("#libChips .lib-chip button >> nth=0")
+            self.assertEqual((page.input_value("#libPdf"), page.evaluate("localStorage.libraryPdf")), ("text", "text"))
+            self.assertIn("PDF 处理", page.inner_text("#libPresetNote"))
             browser.close()
 
     def test_nothing_starts_before_the_last_script_has_run(self):
