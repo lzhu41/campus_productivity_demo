@@ -1691,6 +1691,53 @@ class OcrUi(unittest.TestCase):
             self.assertIn("需要 PaddleOCR-VL", page.inner_text("#ocrNote"))
             browser.close()
 
+    def test_no_card_of_a_diagram_is_cut_or_covered(self):
+        services = [service("B70/vl", ["vllm_vl_embedding", "vl_embedding"], "B70", pictures=True),
+                    service("B70/rank", ["vl_rerank"], "B70", pictures=True),
+                    service("UHD770", ["doc", "query_embedding"], "UHD770"), service("CPU/rr", ["rerank"], "CPU")]
+        # what is drawn around a card: the outline of a state is 2 px, of the focus 2 px at 2 px off
+        faults = """(state) => {
+            const bad=[];
+            for(const chain of ['#offline','#online']){
+                const cards=[...document.querySelector(chain).querySelectorAll('article')];
+                const note=document.querySelector(chain+' .react-flow__attribution').getBoundingClientRect();
+                for(const card of cards){
+                    const was=card.className;
+                    if(state==='focus')card.focus({focusVisible:true});else card.classList.add(state);
+                    const style=getComputedStyle(card),r=card.getBoundingClientRect(),name=chain+' '+card.dataset.stage;
+                    const pad=style.outlineStyle==='none'?0:parseFloat(style.outlineWidth)+Math.max(0,parseFloat(style.outlineOffset));
+                    if(!pad&&state!=='done')bad.push(name+' has no outline');
+                    for(let box=card.parentElement;box&&box!==document.body;box=box.parentElement){
+                        const s=getComputedStyle(box);
+                        if(s.overflowX==='visible'&&s.overflowY==='visible')continue;
+                        const c=box.getBoundingClientRect(),left=r.left-pad-c.left+box.scrollLeft;
+                        if(r.top-pad<c.top-.5||r.bottom+pad>c.bottom+.5||left<-.5||left+r.width+2*pad>box.scrollWidth+.5)
+                            bad.push(`${name} cut by ${box.id||box.className}`);
+                    }
+                    if(r.left-pad<note.right&&r.right+pad>note.left&&r.top-pad<note.bottom&&r.bottom+pad>note.top)
+                        bad.push(name+' under the attribution');
+                    card.className=was;card.blur();
+                }
+                if(!cards.length)bad.push(chain+' empty');
+            }
+            return bad}"""
+        with sync_playwright() as pw:
+            browser, page, _ = self.open(pw, session_for(services, ["rerank"]), services,
+                                         library=True, pipeline="multimodal")
+            self.library(page)
+            page.goto("http://fixture/")
+            page.wait_for_selector("#offline [data-stage=parse]")
+            page.select_option("#libImpl", "vl")
+            page.keyboard.press("Tab")
+            for width in (1920, 1600, 1314, 1024, 390):
+                page.set_viewport_size(dict(width=width, height=1000))
+                for split in (True, False):
+                    page.set_checked("#splitView", split)
+                    page.wait_for_timeout(300)
+                    for state in ("running", "done", "failed", "focus"):
+                        self.assertEqual(page.evaluate(faults, state), [], (width, split, state))
+            browser.close()
+
     def test_a_stopped_container_can_be_started(self):
         services = [service("CPU/rr", ["rerank"], "CPU", "stopped"),
                     service("std_det:B70", ["std_det"], "B70", "stopped", cards=2, card=0),

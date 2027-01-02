@@ -146,7 +146,7 @@ function layout(chart){
   const style=getComputedStyle(host),avail=host.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
   const done=spec.chain?chain(items,avail,spec.columns):grid(items,avail,spec.split);
   const {lines,ways}=spec.chain?chainRoute(items):spec.split?splitRoute(spec.edges,done.gap):route(items,spec.edges,done.row,done.gap);
-  chart.size={width:done.width,height:done.height+14};  // room for the attribution
+  chart.size={width:done.width,height:done.height+22};  // the attribution goes below the outline of the last card
   const ports=new Map([...items,...ways].map(i=>[i.id,[]]));
   const port=(node,type,[side,at])=>{
     const id=`${type}-${side}-${Math.round(at)}`,list=ports.get(node.id);

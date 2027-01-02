@@ -69,7 +69,7 @@ aside select option{background:#17405a;color:#eef7fa}
 @media(max-width:600px){#plots figcaption,#plots strong{font-size:13px}.chain article:nth-child(n){display:grid;grid-template-columns:1fr 1fr 1.1fr;align-items:center;min-height:45px;padding:5px}.chain em{margin:0}#memory strong{font-size:14px}#flows h2{flex-wrap:wrap}}
 .chain article{justify-content:flex-start;overflow-wrap:anywhere}
 #flows>div{min-width:0}
-#offline.branched{display:block;overflow-x:auto;padding-bottom:4px}
+#offline.branched{display:block;overflow-x:auto;padding:5px;margin:-5px}
 #offline.branched article{display:flex;flex-direction:column;width:112px;min-height:0;padding:6px 4px;font-size:12px;position:relative}
 #offline.branched .stageSpec{display:none}#offline.branched .stageMeta{flex:none;margin:4px 0;padding:4px 0;gap:1px;font-size:11px}
 #offline.branched article em{margin-top:0;font-size:11px}#offline.branched .nodeAction{font-size:11px}
@@ -77,7 +77,7 @@ aside select option{background:#17405a;color:#eef7fa}
 #offline.branched .tag small{display:block;font-weight:400;font-size:11px}#offline.branched .tag.empty{color:var(--muted);border:1px dashed var(--line);background:none}
 /* The diagrams are React Flow's: they scroll with the page, and nothing of them takes the wheel or a swipe. */
 .chain :is(.react-flow,.react-flow__renderer,.react-flow__pane){overflow:visible!important;touch-action:auto!important;cursor:auto}
-.chain .react-flow{--xy-attribution-background-color:transparent;color:inherit}
+.chain .react-flow{--xy-attribution-background-color:transparent;color:inherit}.chain .react-flow__attribution{line-height:14px}
 .chain .react-flow__node{user-select:text;cursor:auto}.chain .react-flow__handle{opacity:0;pointer-events:none;min-width:0;min-height:0;width:0;height:0;border:0}
 .chain{--wire:var(--muted)}
 .chain .tag[data-branch=image]{color:#0f8f83!important;border-color:#0f8f83!important}.chain .tag[data-branch=pdf]{color:#c2560c!important;border-color:#c2560c!important}.chain .tag[data-branch=text]{color:#2f6fed!important;border-color:#2f6fed!important}
