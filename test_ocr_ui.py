@@ -1472,6 +1472,16 @@ class OcrUi(unittest.TestCase):
             self.assertEqual(page.evaluate(shape)["image"], ["parse", "index", "save", "doc", "image"])
             page.wait_for_timeout(300)
             self.assertEqual([b for b in page.evaluate(tangles)[1] if b[0] in ("slant", "through")], [])
+            # the chunking rules are read whole on the half card
+            for width in (1920, 1600, 1086, 1024):
+                page.set_viewport_size(dict(width=width, height=1000))
+                page.wait_for_timeout(300)
+                if width==1086:  # the cards are as narrow here as beside the sidebar of a 1600 screen
+                    self.assertLess(page.locator("#offline article.mini").first.bounding_box()["width"], 105)
+                self.assertEqual(page.eval_on_selector_all(
+                    "#offline article.mini[data-stage=chunk] .stageMeta>span",
+                    "a=>a.filter(n=>n.scrollHeight>n.clientHeight+1).map(n=>n.textContent)"), [], width)
+            page.set_viewport_size(dict(width=1600, height=1000))
             # a stage every kind goes through lights in each row that has files
             page.evaluate("buildState.active=['doc'];lamps()")
             self.assertIn("running", page.get_attribute("#offline [data-branch=text][data-stage=doc]", "class"))
