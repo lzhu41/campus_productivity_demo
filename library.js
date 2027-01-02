@@ -377,7 +377,8 @@ function modelView(){
  $('#libPdf').value=impl()!=='own'?'ocr':localStorage.libraryPdf==='text'?'text':'ocr';
  // only the official PP-OCRv5 pipeline renders with its own pypdfium2
  text($('#libPdf option[value="ocr"]'),`全部页面做 OCR（${official()?'pypdfium2':'pdftoppm'} 渲染 + ${vl()?'PaddleOCR-VL':'PP-OCRv5'}）`);
- text($('#libPdfSummary'),'PDF 处理：'+$('#libPdf').selectedOptions[0].text);
+ // what the build of the form would do with a PDF, not what 01's hidden list happens to hold
+ text($('#libPdfSummary'),plain()?'不处理 PDF':'PDF 处理：'+(ocrNeed()?'待在 01 选择兼容 OCR':$('#libPdf').selectedOptions[0].text));
  ocrView();
  const steps=ocrSteps(),missing=role&&!devices.length||steps.some(o=>!o.s&&!o.pool)?'本机没有这种 OCR 服务。':'';
  $('#libImplNote').textContent=(vl()

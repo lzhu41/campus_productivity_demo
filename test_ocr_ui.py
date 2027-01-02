@@ -1626,6 +1626,8 @@ class OcrUi(unittest.TestCase):
                 for selector in hidden:
                     self.assertFalse(page.is_visible(selector), selector)
                 self.assertEqual(page.inner_text("#libOcrSummary"), "OCR：不使用")
+                self.assertEqual(page.text_content("#libPdfSummary"),
+                                 "PDF 处理：待在 01 选择兼容 OCR" if builds else "不处理 PDF")
                 # the boxes ask for no OCR service; one that runs is still listed and can be stopped
                 self.assertEqual((box("CPU/det").count(), box("CPU/rec").count()), (1, 0))
                 self.assertTrue(box("CPU/det").locator("button[data-action=stop]").is_visible())
@@ -1648,6 +1650,11 @@ class OcrUi(unittest.TestCase):
             page.wait_for_selector("#libFolders input")
             self.assertEqual(page.input_value("#libImpl"), "none")
             page.select_option("#libImpl", "vl")
+            # a fitting OCR brings the real reading back; one that does not fit is not a reading
+            for pipeline, words in (("multimodal", "全部页面做 OCR"), ("textpdf", "待在 01 选择兼容 OCR"),
+                                    ("plain", "不处理 PDF")):
+                page.select_option("#libPipeline", pipeline)
+                self.assertIn(words, page.text_content("#libPdfSummary"))
             self.assertTrue(box("CPU/det").locator("button[data-action=stop]").is_hidden())
             page.check("#libFolders input")
             page.fill("#libName", "plain")
