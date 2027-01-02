@@ -1637,6 +1637,8 @@ class OcrUi(unittest.TestCase):
                     page.set_checked("#splitView", split)
                     card = page.locator("#offline [data-stage=ocrNeed]").first
                     self.assertIn(need, card.inner_text())
+                    self.assertEqual(set(page.eval_on_selector_all("#offline [data-stage=ocrNeed] .lamp",
+                                                                   "a=>a.map(l=>l.dataset.lamp)")), {"grey"})
                     self.assertEqual(page.locator("#offline article[data-stage=parse]").count() > 1, split)
                     card.click()
                     self.assertEqual(page.evaluate("document.activeElement.id"), "libImpl")

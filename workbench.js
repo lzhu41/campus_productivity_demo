@@ -1017,6 +1017,7 @@ function lampState(node){
  let used;
  if(k==='image')used=[buildState.image];
  else if(k==='doc'&&side==='offline'&&buildState.vl!==undefined)used=[buildState.vl];
+ else if(k==='ocrNeed')used=[null];  // whatever is running, the OCR this pipeline needs is not there
  else if(k==='pipeline')used=[buildState.service];
  else if(k.startsWith('std_'))used=[buildState.std[k]];
  else if(k==='layout'||k==='vlrec')used=[buildState.vlSteps[k]];
