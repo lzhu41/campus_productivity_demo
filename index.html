@@ -66,46 +66,39 @@ aside select option{background:#17405a;color:#eef7fa}
 #cursor{display:block;min-height:24px;font-size:12px;color:#fff}#band{display:block;height:21px;background:transparent}
 @media(max-width:1200px){.task{grid-template-columns:1fr 1fr}.task .actions{grid-area:1/2;justify-self:end}}
 @media(max-width:980px){aside{position:relative;max-height:none;top:auto}main{display:flex;flex-direction:column}main>div{display:contents}header{order:-4}#overview{order:-3}aside{order:-2;width:100%}#flows{order:-1}#plots .charts{gap:8px}}
-@media(max-width:600px){#plots figcaption,#plots strong{font-size:13px}#memory strong{font-size:14px}#flows h2{flex-wrap:wrap}}
+@media(max-width:600px){#plots figcaption,#plots strong{font-size:13px}.chain article:nth-child(n){display:grid;grid-template-columns:1fr 1fr 1.1fr;align-items:center;min-height:45px;padding:5px}.chain em{margin:0}#memory strong{font-size:14px}#flows h2{flex-wrap:wrap}}
+.chain article{justify-content:flex-start;overflow-wrap:anywhere}
 #flows>div{min-width:0}
-/* The two diagrams. Every card has one size and one order of lines: title, model, precision and
-   device, state, action. chart.js sets the size and draws the lines. */
-.chain{--wire:#8a9db2}
-.chain#offline,.chain#online{display:block;overflow-x:auto;overflow-y:hidden;padding:6px 6px 4px}
-.chain article{display:grid;grid-template-columns:minmax(0,1fr) auto auto;grid-template-rows:auto 1fr auto;justify-content:stretch;column-gap:0;position:relative;min-width:0;padding:4px 6px;border:1px solid var(--line);border-radius:8px;background:var(--card);box-shadow:0 1px 3px #10233314;text-align:left;line-height:1.25;overflow-wrap:anywhere}
-.chain article>strong,.chain .stageMeta{grid-column:1/-1}
-.chain article>strong{font-size:12px;font-weight:650;white-space:nowrap}
-.chain article>small,.chain .more,.chain .stageSpec,.chain .binding{display:none}
-.chain .stageMeta{display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:1px;width:100%;margin:1px 0;padding:0;border:0;font-size:11px;text-wrap:pretty}
-.chain .stageMeta>span:first-child{font-weight:550}
-.chain .stageMeta>.model{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
-.chain .stageMeta b{color:var(--muted);font-weight:600}
-.chain .pd{color:var(--muted)}
-.chain .ocrPart{width:100%;font-size:10.5px}
-.chain .issue{display:block;align-self:stretch;padding:0 5px;border-radius:4px;background:var(--warn);color:var(--alert);font-size:10.5px;font-weight:550}
-.chain .issue.idle{background:color-mix(in srgb,var(--idle) 11%,transparent);color:var(--idle)}
-.chain .issue[hidden],.chain .missing~.issue{display:none}.chain .nw{white-space:nowrap}
-.chain article>em{grid-row:3;grid-column:1;align-self:center;min-width:0;min-height:0;margin:0;font-size:10.5px;font-style:normal;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.chain .nodeAction{grid-area:3/2;align-self:center;margin:0;font-size:0;line-height:15px;height:15px;overflow:hidden;width:12px;text-align:center}.chain .nodeAction::before{content:'✎';display:block;font-size:12px;line-height:15px}.chain .nodeAction.info::before{content:'ⓘ'}
-.chain .moreInfo{grid-area:3/3;align-self:center;min-height:0;min-width:0;width:12px;height:15px;margin:0;padding:0;border:0;background:none;color:var(--accent);font-size:12px;line-height:15px}
-.chain .lamp{top:-3px;right:-3px;border:2px solid var(--card);width:11px;height:11px}
-.chain .lamp[data-lamp=grey]{border-color:var(--idle);background:var(--card)}
-.chain .lamp[data-lamp=loading]{border-color:var(--idle)}
-.chain article.running,.chain article.failed{border-color:var(--alert)}
-.chain article.running{background:var(--warn)}.chain article.done{background:var(--tint)}
-.chain article.failed{background:#ffe8e6;color:#a52d20}
-.chain .tag{display:flex;flex-direction:column;align-items:center;justify-content:center;border:1.5px solid var(--branch,var(--accent));border-radius:10px;background:var(--card);color:var(--branch,var(--accent));font-size:12px;font-weight:650;line-height:1.25;white-space:nowrap}
-.chain .tag[data-branch=text]{--branch:#2f6fed}.chain .tag[data-branch=image]{--branch:#0f8f83}.chain .tag[data-branch=pdf]{--branch:#c2560c}
-.chain .tag small{font-size:8.5px;font-weight:400;line-height:1.1;color:var(--muted)}
-.chain .tag.empty{border-style:dashed;background:none;opacity:.7}
-.cardMore{position:fixed;margin:0;width:min(300px,calc(100vw - 16px));padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);box-shadow:0 8px 24px #10233333;font-size:13px}
-.cardText{display:flex;flex-direction:column;gap:3px;margin:6px 0;overflow-wrap:anywhere;white-space:normal}
-.cardText .brief{display:none}.cardText .stageSpec{white-space:pre-line;color:var(--muted)}
-#editorMore:not(:empty){padding:8px 12px;border:1px solid var(--line);border-radius:9px;font-size:13px}
+#offline.branched{display:block;overflow-x:auto;padding-bottom:4px}
+#offline.branched article{display:flex;flex-direction:column;width:112px;min-height:0;padding:6px 4px;font-size:12px;position:relative}
+#offline.branched .stageSpec{display:none}#offline.branched .stageMeta{flex:none;margin:4px 0;padding:4px 0;gap:1px;font-size:11px}
+#offline.branched article em{margin-top:0;font-size:11px}#offline.branched .nodeAction{font-size:11px}
+#offline.branched .tag{font-weight:600;font-size:13px;color:var(--accent);border:1px solid var(--accent);border-radius:8px;padding:5px 9px;background:var(--tint);text-align:center;white-space:nowrap}
+#offline.branched .tag small{display:block;font-weight:400;font-size:11px}#offline.branched .tag.empty{color:var(--muted);border:1px dashed var(--line);background:none}
 /* The diagrams are React Flow's: they scroll with the page, and nothing of them takes the wheel or a swipe. */
 .chain :is(.react-flow,.react-flow__renderer,.react-flow__pane){overflow:visible!important;touch-action:auto!important;cursor:auto}
 .chain .react-flow{--xy-attribution-background-color:transparent;color:inherit}
 .chain .react-flow__node{user-select:text;cursor:auto}.chain .react-flow__handle{opacity:0;pointer-events:none;min-width:0;min-height:0;width:0;height:0;border:0}
+.chain{--wire:var(--muted)}
+.chain .tag[data-branch=image]{color:#0f8f83!important;border-color:#0f8f83!important}.chain .tag[data-branch=pdf]{color:#c2560c!important;border-color:#c2560c!important}.chain .tag[data-branch=text]{color:#2f6fed!important;border-color:#2f6fed!important}
+/* The rows of a build are kept low: little air, two lines at most for each thing said (the card's tooltip has it all). */
+#offline.branched article{padding:4px;line-height:1.25}#offline.branched article small{font-size:11px}
+#offline.branched article .stageMeta{flex:1 0 auto;margin:3px 0;padding:3px 0;gap:0}
+#offline.branched .stageMeta>span:not(.stageSpec){display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+#offline.branched article :is(em,.nodeAction){margin:0;padding:0;border:0;min-height:0;line-height:1.3}
+/* two things done side by side share the place of one card: one line each, and the action is its mark alone */
+#offline.branched article.mini{padding:3px 4px}#offline.branched article.mini strong{font-size:11px}
+#offline.branched article.mini small,#offline.branched article.mini .stageMeta>span:nth-child(3),#offline.branched article.mini[data-stage=figures] .stageMeta>span:nth-child(2){display:none}
+#offline.branched article.mini .stageMeta{flex:0 0 auto;flex-direction:row;flex-wrap:wrap;column-gap:6px;margin:2px 0 0;padding:2px 0 0;border-bottom:0}
+#offline.branched article.mini .stageMeta>span:first-child{flex:0 0 100%;-webkit-line-clamp:2}
+#offline.branched article.mini .nodeAction{position:absolute;left:5px;top:3px;width:1.1em;overflow:hidden;white-space:nowrap}
+#offline.branched article.mini[data-stage=figures] .nodeAction{display:none}
+#offline.branched article.mini:not(.running,.done,.failed) em{display:none}#offline.branched article.mini.skipped:not(.empty) em{display:block}
+#offline.branched .chart .tag[data-branch]{padding:5px 2px}
+.splitPick{display:flex;gap:6px;align-items:center;margin:0 0 6px;font-size:13px}
+.chain .react-flow__edges{color:var(--muted)}.chain .react-flow__edges svg{overflow:visible}.chain .arrow{fill:none;stroke:currentColor;stroke-width:1.7}
+#offline.branched .wire{fill:none;stroke:currentColor;stroke-width:1.6}#offline.branched .wire.empty{stroke-dasharray:4 4;opacity:.6}
+#offline.branched .head{fill:currentColor}
 .stageMeta{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:12px;margin:7px 0;padding:7px 0;border-block:1px solid var(--line);width:100%;text-wrap:balance}
 .stageMeta .stageSpec{font-weight:400;font-size:11px;color:var(--muted);white-space:pre-line;text-wrap:wrap}.stageSpec:empty{display:none}.stageMeta span:first-child{font-weight:550}.stageMeta b,#flowMode{color:var(--accent);font-weight:600}
 .ocrPart{width:100%;font-variant-numeric:tabular-nums}
@@ -114,10 +107,10 @@ aside select option{background:#17405a;color:#eef7fa}
 #ocrRoles [role=group]{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
 #ocrRoles button{margin:0;padding:6px;min-height:44px}
 #ocrRoles [aria-pressed=true]{background:var(--tint);color:var(--accent);border-color:var(--accent)}
-#plots figcaption{flex-wrap:wrap;gap:3px}
-@media(max-width:600px){#plots figcaption{flex-direction:column}}
+.chain em{min-height:32px;margin:0}#plots figcaption{flex-wrap:wrap;gap:3px}
+@media(max-width:600px){.chain article:nth-child(n){grid-template-columns:1fr 1.6fr 1fr;gap:4px}.chain strong{grid-area:1/1;align-self:end}.chain small{grid-area:2/1;align-self:start}.stageMeta{grid-area:1/2/3/3;border:0;padding:3px;margin:0}.chain em{grid-area:1/3/3/4}#plots figcaption{flex-direction:column}}
 .chain article{cursor:pointer}
-.chain article:hover,.chain article:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.chain article:hover,.chain article:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .nodeAction{font-size:12px;color:var(--accent);margin-top:4px;font-weight:550}
 #flows{gap:13px}.presets{border-bottom:1px solid var(--line);padding-bottom:9px}
 .presets [aria-pressed=true]{border-color:var(--accent);color:var(--accent);background:var(--tint)}
@@ -128,7 +121,7 @@ aside select option{background:#17405a;color:#eef7fa}
 #nodeResult:not(:empty){background:var(--tint);border-radius:9px;padding:12px}
 #quick,#minute{background:#2457c2;color:white}
 @media(prefers-reduced-motion:no-preference){#editor[open]{animation:drawer .25s ease-out}@keyframes drawer{from{transform:translateX(100%)}}}
-@media(max-width:600px){#editor{padding:16px}#flows{order:-2}aside{order:-1}}
+@media(max-width:600px){#editor{padding:16px}.nodeAction{grid-area:3/1/4/4}#flows{order:-2}aside{order:-1}}
 [hidden]{display:none!important}
 main:has(aside[hidden]){grid-template-columns:minmax(0,1fr)}
 section,.toolbar>*,.console>*,.tasks>*{min-width:0;overflow-wrap:anywhere}
@@ -400,6 +393,7 @@ main section[id]>.foldHead{min-height:49px}
 <details id="errorBox" hidden><summary></summary><ul id="errorList"></ul><button type="button" id="errorClear">清除记录</button></details>
 <div><h2>离线建库 / Offline <small id="offProgress"></small></h2>
 <label class="pipelinePick">建库流水线 <select id="libPipeline"><option value="plain">纯文本 · 只读 TXT / MD（检索时重排）</option><option value="textpdf">文本 PDF · TXT / MD + PDF 文字（PP-OCRv5，检索时重排）</option><option value="multimodal" selected>多模态 · PaddleOCR-VL + 图文同一向量 + SigLIP2 + 多模态重排</option></select></label>
+<label class="splitPick"><input type="checkbox" id="splitView"> 拆分显示：TXT / Image / PDF 各一行</label>
 <div class="chain" id="offline"></div></div>
 <div><h2>在线问答 / Online <small id="onProgress"></small></h2><div class="chain" id="online"></div></div>
 <details id="optNotes"><summary>优化点说明 / Optimizations：各环节在官方做法之外做了什么</summary>
@@ -516,7 +510,6 @@ main section[id]>.foldHead{min-height:49px}
 </div>
 </div>
 <div id="editorInfo"></div>
-<div id="editorMore"></div>
 <div id="nodePick"><label>模型 / Model<select id="nodeModel"></select></label><span id="nodeText"></span> <button type="button" id="toBoard" hidden></button>
 <small id="constraint"></small></div>
 <div id="nodeSettings">

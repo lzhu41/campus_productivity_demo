@@ -55,45 +55,45 @@ function render(chart){
 }
 
 // One size for every card and one for every tag; columns and rows are evenly spaced.
-const CARD={min:94,wide:128,max:156,height:84},TAG={width:64,height:32},GAP={x:30,y:16},COLORS={text:'#2f6fed',image:'#0f8f83',pdf:'#c2560c'};
+const CARD={min:94,wide:128,max:156,height:84},TAG={width:72,height:32},GAP={x:30,y:16},PAIR=6,COLORS={text:'#2f6fed',image:'#0f8f83',pdf:'#c2560c'};
 const isTag=i=>i.card.tagName!=='ARTICLE';
 const even=v=>2*Math.ceil(v/2);  // whole pixels at the middles, or a straight line gets a step
 const size=(i,w,h)=>{i.w=w;i.h=h;i.card.style.width=`${w}px`;i.card.style.height=h?`${h}px`:''};
 // every card as high as the one with the most to say
 function same(cards,width){
   for(const i of cards)size(i,width,0);
-  const height=even(Math.max(CARD.height,...cards.map(i=>i.card.offsetHeight)));
-  for(const i of cards)size(i,width,height);
+  // two done side by side take the place of one, which is high enough for both
+  const height=even(Math.max(CARD.height,...cards.map(i=>i.half===undefined?i.card.offsetHeight:2*i.card.offsetHeight+PAIR)));
+  for(const i of cards)size(i,width,i.half===undefined?height:(height-PAIR)/2);
   return height;
 }
 
 // A build: kinds of file and steps in columns, one row per kind of file.
-function grid(items,avail){
+function grid(items,avail,tight){
   const cards=items.filter(i=>!isTag(i)),columns=Math.max(...items.map(i=>i.col)),tags=new Set(items.filter(isTag).map(i=>i.col));
   const room=gap=>even(Math.floor((avail-tags.size*TAG.width-(columns-1)*gap)/(columns-tags.size))-1);
   // the gaps close a little before the diagram has to scroll
-  const gap=room(GAP.x)<104?22:GAP.x,fit=room(gap);
+  const gap=tight||room(GAP.x)<104?18:GAP.x,fit=room(gap);
   const width=Math.min(CARD.max,fit<CARD.min?CARD.wide:fit),height=same(cards,width);
   const xs=[];let end=0;
   for(let c=1;c<=columns;c++){xs[c]=end;end+=(tags.has(c)?TAG.width:width)+gap}
   for(const i of items){
     if(isTag(i))size(i,TAG.width,TAG.height);
-    i.x=xs[i.col];i.y=(i.row-1)*(height+GAP.y)+(height-i.h)/2;
+    i.x=xs[i.col];i.y=(i.row-1)*(height+GAP.y)+(i.half===undefined?(height-i.h)/2:i.half*(i.h+PAIR));
   }
   const rows=Math.max(...items.map(i=>i.row));
   return {width:end-gap,height:rows*(height+GAP.y)-GAP.y,row:height,gap};
 }
 
 // A chain runs in one row where it fits, else in rows that turn back.
-function chain(items,avail){
+function chain(items,avail,per){
   const n=items.length,phone=matchMedia('(max-width:600px)').matches;
-  let columns=phone?1:n;
-  while(columns>1&&(avail-(columns-1)*GAP.x)/columns<104)columns=Math.ceil(n/Math.ceil(n/columns+1));
-  const width=even(Math.min(phone?280:CARD.max,Math.floor((avail-(columns-1)*GAP.x)/columns))-1);
+  const columns=phone?1:Math.min(n,matchMedia('(min-width:1201px)').matches?per.wide:per.narrow),gap=phone?16:18;
+  const width=even(Math.floor((Math.min(phone?280:avail,avail)-(columns-1)*gap)/columns))-2;
   items.forEach((i,k)=>{i.row=Math.floor(k/columns);const across=k%columns;i.col=i.row%2?columns-1-across:across});
   const height=same(items,width);
-  for(const i of items){i.x=i.col*(width+GAP.x);i.y=i.row*(height+GAP.y)}
-  return {width:columns*(width+GAP.x)-GAP.x,height:(items[n-1].row+1)*(height+GAP.y)-GAP.y};
+  for(const i of items){i.x=i.col*(width+gap);i.y=i.row*(height+gap)}
+  return {width:columns*(width+gap)-gap,height:(items[n-1].row+1)*(height+gap)-gap};
 }
 
 const {Left,Right,Top,Bottom}=Position;
@@ -129,6 +129,10 @@ function route(items,edges,rowHeight,gap){
   }
   return {lines,ways};
 }
+// One pipeline to a row: lines fork and join in the gap before the card they enter.
+function splitRoute(edges,gap){
+  return {ways:[],lines:edges.map(edge=>({...edge,out:[Right,edge.from.h/2],in:[Left,edge.to.h/2],turn:edge.to.x-gap/2}))};
+}
 function chainRoute(items){
   return {ways:[],lines:items.slice(1).map((to,n)=>{
     const from=items[n],down=from.row!==to.row,back=to.col<from.col;
@@ -140,8 +144,8 @@ function layout(chart){
   const {items,spec,host}=chart;
   if(!host.clientWidth||!items.every(i=>i.card.offsetWidth))return;  // folded away
   const style=getComputedStyle(host),avail=host.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
-  const done=spec.chain?chain(items,avail):grid(items,avail);
-  const {lines,ways}=spec.chain?chainRoute(items):route(items,spec.edges,done.row,done.gap);
+  const done=spec.chain?chain(items,avail,spec.columns):grid(items,avail,spec.split);
+  const {lines,ways}=spec.chain?chainRoute(items):spec.split?splitRoute(spec.edges,done.gap):route(items,spec.edges,done.row,done.gap);
   chart.size={width:done.width,height:done.height+14};  // room for the attribution
   const ports=new Map([...items,...ways].map(i=>[i.id,[]]));
   const port=(node,type,[side,at])=>{
@@ -164,6 +168,7 @@ function layout(chart){
 }
 
 // items: [{id,card,col,row}] in order and edges [{from,to,branch,empty}] between them; or `chain`,
+// with the `columns` a row of it may hold on a wide and a narrow screen,
 // items that follow one another.
 window.pipelineChart=(host,spec)=>{
   let chart=charts.get(host);

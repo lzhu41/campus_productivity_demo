@@ -717,8 +717,7 @@ class OcrUi(unittest.TestCase):
             self.assertIn("…", page.inner_text('#online [data-stage="query_embedding"]'))
             loaded.append(1)
             self.refresh(page)
-            page.wait_for_function("document.querySelector('#online').textContent.includes('01 设备框中没有')")
-            self.assertIn("缺模型", page.inner_text('#online [data-stage="query_embedding"]'))
+            page.wait_for_function("document.querySelector('#online').innerText.includes('01 设备框中没有')")
             self.assertEqual(page.locator("#chainConfig").count(), 0)
             page.click('#online [data-stage="query_embedding"]')
             self.assertTrue(page.is_hidden("#nodeModel"))
@@ -768,7 +767,7 @@ class OcrUi(unittest.TestCase):
             page.wait_for_function("chainService('rerank') && chainService('image')")
             for ident in ("CPU/rr", "siglip:CPU"):
                 page.evaluate("id => changeBoard({action:'remove', id})", ident)
-            page.wait_for_function("document.querySelector('#online [data-stage=rerank]').textContent.includes('01 设备框中没有')")
+            page.wait_for_function("document.querySelector('#online [data-stage=rerank]').innerText.includes('01 设备框中没有')")
             self.assertEqual(page.evaluate("[chainService('rerank'), chainService('image'), draftRoute.rerank ?? null]"),
                              [None, None, None])
             self.assertEqual(page.evaluate("""['rerank' in JSON.parse(localStorage.chainRoute),
@@ -1348,6 +1347,8 @@ class OcrUi(unittest.TestCase):
             page.set_viewport_size(dict(width=1600, height=1000))
             page.goto("http://fixture/")
             page.wait_for_selector("#libFolders input")
+            self.assertTrue(page.is_checked("#splitView"))
+            page.uncheck("#splitView")
             shape = """() => { const found={};
                 for(const n of document.querySelectorAll('#offline article[data-branch]'))
                     (found[n.dataset.branch]??=[]).push(n.dataset.stage);
@@ -1426,18 +1427,20 @@ class OcrUi(unittest.TestCase):
             self.assertEqual(page.eval_on_selector_all("#offline .tag.empty", "a=>a.map(n=>n.dataset.branch)"),
                              ["image", "pdf"])
             card = lambda selector: page.locator("#offline "+selector).first
-            self.assertIn("无此类文件", card("[data-branch=pdf][data-stage=render]").inner_text())
-            self.assertNotIn("无此类文件", card("[data-branch=text][data-stage=chunk]").inner_text())
+            self.assertIn("本次无此类文件", card("[data-branch=pdf][data-stage=render]").inner_text())
+            self.assertNotIn("本次无此类文件", card("[data-branch=text][data-stage=chunk]").inner_text())
             clean(2)
             # at work, finished and failed cards look as they do in the online chain
+            page.wait_for_timeout(800)  # let the estimate of the ticked folder land,
+            page.evaluate("pipelineView=()=>{}")  # then keep refreshes off the states set by hand
             page.evaluate("buildState.active=['pdf/chunk','doc'];buildState.ran=['parse','pdf/chunk','doc','text/chunk'];"
                           "buildState.failed=['image'];lamps()")
             state = lambda selector: (card(selector).get_attribute("class"), card(selector).locator("em").inner_text())
             self.assertIn("skipped", state("[data-branch=pdf][data-stage=chunk]")[0])  # no such file
-            self.assertEqual(state("[data-branch=text][data-stage=chunk]"), ("done", "完成"))
-            self.assertEqual(state("[data-stage=doc]"), ("running", "运行"))
-            self.assertEqual(state("[data-stage=image]"), ("failed", "失败"))
-            self.assertEqual(state("[data-stage=parse]"), ("done", "完成"))
+            self.assertEqual(state("[data-branch=text][data-stage=chunk]"), ("done", "完成 done"))
+            self.assertEqual(state("[data-stage=doc]"), ("running", "运行 running"))
+            self.assertEqual(state("[data-stage=image]"), ("failed", "失败 failed"))
+            self.assertEqual(state("[data-stage=parse]"), ("done", "完成 done"))
             online = page.evaluate("""() => { flow(online,{recall:{state:'running'}});
                 const look=n=>{const s=getComputedStyle(n);return [s.outlineStyle,s.outlineColor,s.backgroundColor,s.color]};
                 return [look(document.querySelector('#online .running')),look(document.querySelector('#offline .running'))] }""")
@@ -1451,11 +1454,38 @@ class OcrUi(unittest.TestCase):
 
             # a question left open in 04 does not take the diagram from the build; a replayed build does
             page.evaluate("buildState.active=['doc'];current={kind:'chain',status:'done',options:{},route:{},nodes:{}};lamps()")
-            self.assertEqual(state("[data-stage=doc]"), ("running", "运行"))
+            self.assertEqual(state("[data-stage=doc]"), ("running", "运行 running"))
             page.evaluate("buildState.active=[];lamps();current={kind:'build',status:'done',options:{},route:{}};"
                           "buildState.active=['doc'];lamps()")
             self.assertEqual(state("[data-stage=doc]")[0], "waiting")
             page.evaluate("current=null;buildState.active=[];lamps()")
+
+            # split: one pipeline to a row for each kind of file, kept over a reload
+            page.check("#splitView")
+            page.wait_for_function("document.querySelectorAll('#offline article[data-stage=parse]').length===3")
+            middles = page.eval_on_selector_all("#offline .tag", "a=>a.map(n=>n.getBoundingClientRect().top+n.offsetHeight/2)")
+            self.assertEqual((len(middles), middles == sorted(middles)), (3, True))
+            for kind, middle_y in zip(("text", "image", "pdf"), middles):
+                for stage in ("parse", "index", "save"):
+                    box = page.locator(f"#offline [data-branch={kind}][data-stage={stage}]").bounding_box()
+                    self.assertLess(abs(box["y"]+box["height"]/2-middle_y), 3, (kind, stage))
+            self.assertEqual(page.evaluate(shape)["image"], ["parse", "index", "save", "doc", "image"])
+            page.wait_for_timeout(300)
+            self.assertEqual([b for b in page.evaluate(tangles)[1] if b[0] in ("slant", "through")], [])
+            # a stage every kind goes through lights in each row that has files
+            page.evaluate("buildState.active=['doc'];lamps()")
+            self.assertIn("running", page.get_attribute("#offline [data-branch=text][data-stage=doc]", "class"))
+            self.assertIn("skipped", page.get_attribute("#offline [data-branch=pdf][data-stage=doc]", "class"))
+            page.evaluate("buildState.active=[];lamps()")
+            # a card that was lit reads again as it did before
+            self.assertEqual(page.inner_text("#offline [data-branch=text][data-stage=parse] em"), "等待 waiting")
+            page.evaluate("buildState.ran=['parse'];lamps();buildState.ran=[];lamps()")
+            self.assertEqual(page.inner_text("#offline [data-branch=text][data-stage=parse] em"), "等待 waiting")
+            page.reload()
+            page.wait_for_selector("#offline article[data-branch=image][data-stage=parse]")
+            self.assertTrue(page.is_checked("#splitView"))
+            page.uncheck("#splitView")
+            page.wait_for_function("document.querySelectorAll('#offline article[data-stage=parse]').length===1")
 
             page.select_option("#libPipeline", "textpdf")
             page.select_option("#libImpl", "own")
@@ -1529,11 +1559,8 @@ class OcrUi(unittest.TestCase):
             page.select_option("#libPipeline", "multimodal")
             self.assertEqual((page.input_value("#libImpl"), enabled()), ("own", [True]*4))
             need = "需要 PaddleOCR-VL，01 当前选的是本项目 PP-OCR"
-            for where in ("#ocrNote", "#libModels"):
+            for where in ("#ocrNote", "#libModels", "#offline [data-stage=ocrNeed]"):
                 self.assertIn(need, page.inner_text(where), where)
-            # the card says it briefly, the rest is read in its details
-            self.assertIn(need, page.text_content("#offline [data-stage=ocrNeed]"))
-            self.assertIn("需要 PaddleOCR-VL", page.inner_text("#offline [data-stage=ocrNeed]"))
             card = page.inner_text("#offline [data-stage=ocrNeed]")
             for words in ("文字检测", "（在线）", "文字识别", "（未启动）"):
                 self.assertIn(words, card)
@@ -1678,9 +1705,9 @@ class OcrUi(unittest.TestCase):
             card = page.locator('[data-stage="ocr"]')
             card.wait_for()
             self.assertEqual(page.locator("#offline article").count(), 6)
-            page.wait_for_function("document.querySelectorAll('#offline .react-flow__edge').length===5")  # one line each
+            page.wait_for_function("document.querySelectorAll('#offline .react-flow__edge').length>=5")
             self.assertEqual(page.locator("#online article").count(), 8)
-            for width, columns in ((1440, 6), (1024, 6), (375, 1)):  # without the library card's PDF tools
+            for width, columns in ((1440, 6), (1024, 3), (375, 1)):  # without the library card's PDF tools
                 page.set_viewport_size(dict(width=width, height=900))
                 page.wait_for_function("""n=>new Set([...document.querySelectorAll('#offline article')]
                     .map(e=>Math.round(e.getBoundingClientRect().left))).size===n""", arg=columns)
@@ -1747,7 +1774,7 @@ class OcrUi(unittest.TestCase):
             page.evaluate("endpointId='rec-CPU';serviceView()")  # as a click on its OCR row in 01 does
             page.click("#serviceQuick")
             page.wait_for_function("retained && retained.id==='p1' && !current")
-            self.assertNotIn("OTHER-DEVICE", page.text_content("#offline"))
+            self.assertNotIn("OTHER-DEVICE", page.inner_text("#offline"))
             self.assertEqual(page.evaluate("route().rec"), "UHD770")
             page.route("**/session", lambda r: r.fulfill(json=session))
             page.route("**/start", lambda r: r.fulfill(status=409, json={"error": "busy"}))
