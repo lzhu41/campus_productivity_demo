@@ -49,7 +49,7 @@ function setPaused(value){
 let draftRoute={},panelKey=null,working=false;
 // What library.js knows about a build: the stages at work and broken, and the picture model
 // of a multimodal pipeline (undefined when the pipeline has no picture stage).
-const buildState={active:[],errors:[],image:undefined,vl:undefined,pdf:undefined,chunk:undefined,cut:undefined,impl:undefined,need:'',has:[],std:{},deploy:undefined,service:undefined,running:false};
+const buildState={active:[],errors:[],image:undefined,vl:undefined,pdf:undefined,chunk:undefined,cut:undefined,impl:undefined,plain:false,need:'',has:[],std:{},deploy:undefined,service:undefined,running:false};
 const lampNames={green:'运行中',yellow:'待命',grey:'未启动',loading:'加载中',red:'错误'};
 const steps={offline:{},online:{}};
 let services=[],serviceTime=null,operator=false,fresh=false,endpointId,revision=0,jobs=[];
@@ -629,8 +629,10 @@ function fillRow(row,s){
  act.style.visibility=s.managed?'':'hidden';
  act.disabled=!!blocked;act.title=blocked;
  text(act,actionOf(s)==='start'?'启动':'停止');
- act.hidden=tools.hidden=ocr;row.lastChild.hidden=!ocr;
- if(ocr)text(row.lastChild,'OCR · 在 OCR 配置中操作');
+ // OCR is run from the table of 01's setup; without one, what still runs is stopped here
+ const tabled=ocr&&!window.ocrOff?.();
+ tools.hidden=ocr;act.hidden=tabled;row.lastChild.hidden=!tabled;
+ if(tabled)text(row.lastChild,'OCR · 在 OCR 配置中操作');
  tools.children[0].hidden=!outside;
  tools.children[1].hidden=isRunning(s);
  const why=!ocr&&startable(s)?failures.get(s.id)||'':'';
@@ -1177,7 +1179,7 @@ function vlCard(){
 // through is drawn in each row; two things done side by side share the place of one card.
 let splitView=localStorage.splitView!=='';
 function splitRows(make){
- const multimodal=buildState.vl!==undefined,plain=buildState.impl==='none',set=make();
+ const multimodal=buildState.vl!==undefined,plain=buildState.plain,set=make();
  const pick=stage=>make().find(n=>n.dataset.stage===stage),last=set.at(-1).dataset.stage;
  const rest=new Set(['parse','chunk','doc','image','figures','index',last,...multimodal?['pdftext']:[]]);
  const reading=plain?[]:set.filter(n=>!rest.has(n.dataset.stage)).map(n=>n.dataset.stage);
@@ -1232,7 +1234,7 @@ function splitRows(make){
  return {items,edges,split:true};
 }
 function wired(make){
- const multimodal=buildState.vl!==undefined,plain=buildState.impl==='none',set=make();
+ const multimodal=buildState.vl!==undefined,plain=buildState.plain,set=make();
  // one set of cards per place, as a node can only be in one
  const pick=stage=>make().find(n=>n.dataset.stage===stage),last=set.at(-1).dataset.stage;
  const rest=new Set(['parse','chunk','doc','image','figures','index',last,...multimodal?['pdftext']:[]]);
@@ -1313,7 +1315,7 @@ function flow(list,nodes={},reuse=false){
   // With the PDF tools on cards of their own, parsing is what is left of it.
   if(k==='parse'&&!net&&buildState.pdf!==undefined){
    meta=el('div','','stageMeta');
-   meta.append(el('span','读文件、按类型分流'),el('span',buildState.impl==='none'?'TXT / MD 直读':'TXT / MD 直读 · pdfinfo 读页数'),el('b','CPU'));
+   meta.append(el('span','读文件、按类型分流'),el('span',buildState.plain?'TXT / MD 直读':'TXT / MD 直读 · pdfinfo 读页数'),el('b','CPU'));
   }
   if(k==='chunk'&&!net&&buildState.chunk!==undefined){
    meta=el('div','','stageMeta');
@@ -1340,7 +1342,7 @@ function flow(list,nodes={},reuse=false){
   if(buildState.need)cards.splice(at,1,needCard());
   else if(buildState.impl==='official')cards.splice(at,1,...whole?[wholeCard()]:officialCards());
   else{
-   if(buildState.impl==='none')cards.splice(at,1);  // text files only: no OCR and no PDF tools
+   if(buildState.plain)cards.splice(at,1);  // text files only: no OCR and no PDF tools
    else{
     if(whole)cards.splice(at,1,wholeCard());
     else if(buildState.impl==='vl')cards.splice(at,1,...vlCards());

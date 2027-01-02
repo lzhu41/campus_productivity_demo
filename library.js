@@ -22,7 +22,9 @@ const stdKinds=[['std_doc_ori','文档方向分类','Doc orientation'],['std_unw
 // 01's own choice. The pipeline of 02 never changes or hides it: 02 and 03 only say what does not fit.
 const impl=()=>$('#libImpl').value,official=()=>impl()==='official';
 const plain=()=>pipeline()==='plain';
-const shortImpl={official:'官方 PP-OCR',own:'本项目 PP-OCR',vl:'官方 PaddleOCR-VL',vlov:'PaddleOCR-VL 优化版'};
+const shortImpl={official:'官方 PP-OCR',own:'本项目 PP-OCR',vl:'官方 PaddleOCR-VL',vlov:'PaddleOCR-VL 优化版',none:'不使用 OCR'};
+// 01 may do without OCR altogether: then it holds no OCR step and asks for no OCR service.
+const ocrOff=()=>impl()==='none';
 const ocrNeed=()=>plain()||ocrImpls[pipeline()].includes(impl())?''
  :`需要 ${pipeline()==='multimodal'?'PaddleOCR-VL':'PP-OCRv5'}，01 当前选的是${shortImpl[impl()]}`;
 // Whether the build of the form runs the OCR picked in 01.
@@ -35,6 +37,7 @@ const stdService=(kind,device)=>services.find(s=>s.roles.includes(kind)&&s.devic
 // How an implementation can be deployed on this machine. The official VL pipeline is one process only on
 // an integrated GPU; zhaohb's calls its models in-process and cannot be split.
 function deployModes(){
+ if(ocrOff())return [];
  if(impl()==='vlov')return ['whole'];
  if(!vl())return ['whole','split'];
  const one=stdService('ocr_vl','UHD770');
@@ -118,6 +121,7 @@ const fieldText=(field,s)=>({model:shortModel(s),precision:shortPrecision(s),fra
 // One entry per step: {step, name, s: its service, device, devices: where it may move}. This demo's own
 // det and rec have instead a pool of services of every model and precision (role, picked in the route).
 function ocrSteps(){
+ if(ocrOff())return [];
  if(whole()){const std=$('#libStd').value;return [{step:'whole',name:'整条 OCR',s:stdService(wholeRole(),std),device:std}]}
  if(official())return stdKinds.map(([kind,name])=>{
   const devices=services.filter(s=>s.roles.includes(kind)).map(s=>s.device),device=pickDevice(kind,devices,['UHD770','CPU']);
@@ -150,7 +154,7 @@ function normalOcr(c){
  return {impl,deploy,steps:Object.fromEntries(names.map(step=>[step,{device:step==='layout'?'CPU':std}]))};
 }
 // The device boxes show, besides what runs, the services the current setup needs.
-window.currentOcr=ocrSetup;window.readOcr=normalOcr;
+window.ocrOff=ocrOff;window.currentOcr=ocrSetup;window.readOcr=normalOcr;
 window.ocrServices=()=>info?ocrSteps().map(o=>o.s).filter(Boolean):[];
 function chooseStep(role,pool,current,field,value){
  // the service with that value which keeps the most of the other choices
@@ -176,7 +180,8 @@ function ocrView(){
   :ocrNeed()&&`02 当前是${pipelineNames[pipeline()]}流水线：${ocrNeed()}`;
  text($('#ocrNote'),note);$('#ocrNote').hidden=!note;
  const where=steps.map(o=>o.s?deviceName(o.s.device):'无');
- $('#libOcrSummary').textContent=`OCR：${deployName(deploy())} · ${implName(impl())} · `
+ for(const id of ['#libDeployBox','#libPdfBox','#libPdfNote','#libImplNote','#ocrRows','#ocrConfig .ocrActs'])$(id).hidden=ocrOff();
+ $('#libOcrSummary').textContent=ocrOff()?'OCR：不使用':`OCR：${deployName(deploy())} · ${implName(impl())} · `
   +(whole()?deviceName($('#libStd').value)||'无此服务':official()&&new Set(where).size===1?where[0]
    :steps.map((o,i)=>`${o.name} ${where[i]}`).join('、'));
  $('#ocrStartAll').disabled=!fresh||working||!!startingCombo||!ocrNeeded.some(s=>startable(s)&&s.managed);
@@ -294,6 +299,7 @@ function setupOf(s){
  return step?{impl:'own',deploy:'split',step}:null;
 }
 function setupText(){
+ if(ocrOff())return implName('none');
  const one=o=>o.s?[...o.pool?[shortModel(o.s),shortPrecision(o.s),shortEngine(o.s)]:[],
   choosesCard(o.s)?cardName(cardOf(o.s)):deviceName(o.s.device)].join(' '):'无此服务';
  const steps=ocrSteps();
@@ -431,6 +437,8 @@ function pipelineView(picture){
  buildState.kinds=folders.length?Object.fromEntries(['text','pdf','image'].map(k=>[k,folders.some(f=>f[k])])):undefined;
  const setup=running?normalOcr(job):buildSetup(),device=step=>setup.steps[step]?.device;
  buildState.impl=setup.impl;
+ // only a plain build has no PDF to read; 01 doing without OCR leaves the others short of it
+ buildState.plain=shown==='plain';
  buildState.need=running?'':ocrNeed();
  // what 01 holds although this pipeline cannot use it, shown with the state of each of its models
  buildState.has=buildState.need?ocrSteps().map(o=>[o.name,o.s]):[];
@@ -438,7 +446,7 @@ function pipelineView(picture){
  buildState.std=Object.fromEntries(stdKinds.map(([kind])=>[kind,stdService(kind,device(kind))]));
  buildState.vlSteps={layout:stdService('ocr_vl','CPU'),vlrec:vlRecogniser(device('vlrec'))};
  buildState.service=setup.deploy==='whole'?stdService(wholeRoles[setup.impl],device('whole'))||null:undefined;
- const signature=JSON.stringify([buildState.impl,buildState.deploy,buildState.service?.choice,buildState.service?.state,Object.values(buildState.std).map(s=>[s?.choice,s?.state]),Object.values(buildState.vlSteps).map(s=>[s?.choice,s?.state]),buildState.need,buildState.has.map(([,s])=>[s?.id,s?.state]),buildState.cut,buildState.chunk,buildState.pdf,running,light,picture?.id,picture?.state,shown,buildState.vl?.id,buildState.vl?.state,buildState.kinds]);
+ const signature=JSON.stringify([buildState.impl,buildState.plain,buildState.deploy,buildState.service?.choice,buildState.service?.state,Object.values(buildState.std).map(s=>[s?.choice,s?.state]),Object.values(buildState.vlSteps).map(s=>[s?.choice,s?.state]),buildState.need,buildState.has.map(([,s])=>[s?.id,s?.state]),buildState.cut,buildState.chunk,buildState.pdf,running,light,picture?.id,picture?.state,shown,buildState.vl?.id,buildState.vl?.state,buildState.kinds]);
  if(signature!==shown02){
   shown02=signature;
   // a build that is running has the diagram, whatever record is left open
@@ -833,7 +841,7 @@ async function search(extra){
 $('#libPipeline').value=!localStorage.libraryPipeline?'multimodal':pipelines.includes(localStorage.libraryPipeline)?localStorage.libraryPipeline:'textpdf';
 $('#libPdf').value=localStorage.libraryPdf==='text'?'text':'ocr';
 // never chosen yet: the one the pipeline on the form starts with, once
-$('#libImpl').value=implNames[localStorage.ocrImpl]&&localStorage.ocrImpl!=='none'?localStorage.ocrImpl:ocrImpls[pipeline()][0]||'official';
+$('#libImpl').value=implNames[localStorage.ocrImpl]?localStorage.ocrImpl:ocrImpls[pipeline()][0]||'official';
 $('#libDeploy').onchange=()=>{localStorage.ocrDeploy=$('#libDeploy').value;modelView();chipView()};
 $('#libImpl').onchange=()=>{localStorage.ocrImpl=impl();modelView();chipView()};
 // The recogniser of the split VL pipeline is started before the layout service that calls it.

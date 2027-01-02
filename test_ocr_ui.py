@@ -1616,6 +1616,42 @@ class OcrUi(unittest.TestCase):
             self.assertTrue(page.is_disabled("#libBuild"))
             self.assertIn("需要 PP-OCRv5", page.get_attribute("#libBuild", "title"))
 
+            # 01 may do without OCR under any pipeline, and nothing of 02 or 03 takes that back
+            page.select_option("#libImpl", "none")
+            hidden = ("#libDeployBox", "#libPdfBox", "#libStdBox", "#ocrRows", "#ocrConfig .ocrActs")
+            offered = lambda: page.eval_on_selector_all("#libImpl option", "a=>a.filter(o=>!o.disabled).length")
+            for pipeline, builds in (("multimodal", "PaddleOCR-VL"), ("textpdf", "PP-OCRv5"), ("plain", None)):
+                page.select_option("#libPipeline", pipeline)
+                self.assertEqual((page.input_value("#libImpl"), offered(), page.is_enabled("#libImpl")), ("none", 5, True))
+                for selector in hidden:
+                    self.assertFalse(page.is_visible(selector), selector)
+                self.assertEqual(page.inner_text("#libOcrSummary"), "OCR：不使用")
+                # the boxes ask for no OCR service; one that runs is still listed and can be stopped
+                self.assertEqual((box("CPU/det").count(), box("CPU/rec").count()), (1, 0))
+                self.assertTrue(box("CPU/det").locator("button[data-action=stop]").is_visible())
+                if not builds:
+                    page.wait_for_selector("#libBuild:enabled")
+                    self.assertEqual(page.locator("#offline [data-stage=ocrNeed]").count(), 0)
+                    continue
+                need = f"需要 {builds}，01 当前选的是不使用 OCR"
+                self.assertTrue(page.is_disabled("#libBuild"))
+                self.assertIn(need, page.get_attribute("#libBuild", "title"))
+                for split in (True, False):
+                    page.set_checked("#splitView", split)
+                    card = page.locator("#offline [data-stage=ocrNeed]").first
+                    self.assertIn(need, card.inner_text())
+                    self.assertEqual(page.locator("#offline article[data-stage=parse]").count() > 1, split)
+                    card.click()
+                    self.assertEqual(page.evaluate("document.activeElement.id"), "libImpl")
+                page.set_checked("#splitView", True)
+            page.reload()
+            page.wait_for_selector("#libFolders input")
+            self.assertEqual(page.input_value("#libImpl"), "none")
+            page.select_option("#libImpl", "vl")
+            self.assertTrue(box("CPU/det").locator("button[data-action=stop]").is_hidden())
+            page.check("#libFolders input")
+            page.fill("#libName", "plain")
+
             # a status button in the boxes goes to its OCR whatever 02 says, and leaves 02 alone
             page.select_option("#libPipeline", "multimodal")
             page.evaluate("ocrJump(services.find(s=>s.id==='CPU/det'))")
