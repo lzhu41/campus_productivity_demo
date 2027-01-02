@@ -36,6 +36,7 @@ import tts
 import vram
 from catalog import Catalog
 from extra_models import KINDS
+from campus import reason
 from chain import exercise
 from deployment_config import defaults, plan, validate_settings
 from monitor import card_memory, pause_flag
@@ -1088,7 +1089,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 chain = asyncio.run(office(srv.mode, config, warm))
             except (OSError, ImportError, RuntimeError, ValueError, TypeError, IndexError, KeyError) as exc:
-                raise InputError("链路失败 / Chain failed: "+type(exc).__name__) from exc
+                raise InputError("链路失败 / Chain failed: "+reason(exc)) from exc
             if not same_instances(asyncio.run(services.observe(ids)), instances):
                 raise InputError("服务已变化 / Service changed")
             if self.path == "/trial":

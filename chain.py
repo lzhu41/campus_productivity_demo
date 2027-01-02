@@ -38,6 +38,7 @@ async def exercise(api, root, kind, mode, index):
                 if not api.assets:
                     raise InputError("缺少合成音频 / No synthetic audio")
                 wav = await asyncio.to_thread((api.assets / "synthetic.wav").read_bytes)
-            args = Namespace(text=QUESTION, audio=None, wav=wav, calendar=Path("samples/office.json"))
+            args = Namespace(text=QUESTION, audio=None, wav=wav, calendar=Path("samples/office.json"),
+                             synthetic=True)
             await ask(args, api, search, trace)
     return dict(ms=dict(trace), counts=trace.counts, internal_ms=trace.internal)

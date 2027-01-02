@@ -16,7 +16,7 @@ from argparse import Namespace
 from collections import deque
 from pathlib import Path
 
-from campus import Trace, ask, load, stage
+from campus import Trace, ask, load, reason, stage
 import sysload
 from ingest import InputError, decode_files, ingest
 import extra_models
@@ -435,7 +435,7 @@ class Job:
                     row["answer"] = answer
                 row["ok"] = True
             except (ValueError, RuntimeError, OSError, KeyError, TypeError, IndexError) as exc:
-                row["error"] = type(exc).__name__
+                row["error"] = reason(exc)
             finally:
                 if self.kind == "ask" and getattr(trace, "sent", None):
                     row["llm"] = await llm_report(api, trace, before)

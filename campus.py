@@ -163,6 +163,12 @@ def stage(metrics, name):
                 metrics.failed = name
 
 
+def reason(exc):
+    """An error as the page may show it: its kind and what it says, without the paths of an OSError."""
+    said = exc.strerror if isinstance(exc, OSError) and exc.filename else str(exc)
+    return type(exc).__name__+(f": {said[:200]}" if said else "")
+
+
 async def ask(args, api, search, ms):
     question = args.text or "2030-04-08 有什么课，要准备什么？"
     if getattr(args, "wav", None):
@@ -207,6 +213,10 @@ async def ask(args, api, search, ms):
             refs = [k for k in refs if k in selected]
             if not refs and not cited:
                 answer += "\n（这一轮的回答没有引用本次检索到的资料）"
+        elif getattr(args, "synthetic", False):
+            # a warm-up asks its own question of whatever library is picked, which may well hold
+            # nothing on it; an answer that says so cites nothing, and the chain has still run
+            refs = [k for k in refs if k in selected]
         elif any(k not in selected for k in refs) or (not refs and not cited):
             raise ValueError("回答缺少有效引用")
         if not looked_up and "[日程]" in answer:

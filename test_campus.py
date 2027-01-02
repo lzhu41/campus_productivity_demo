@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import campus
+import chain
 import monitor
 import report
 from services import Demo, External, Extractive
@@ -60,6 +61,23 @@ class CaseOne(unittest.IsolatedAsyncioTestCase):
             for words in ("没有引用本次检索到的资料", "没有查询日程"):
                 self.assertIn(words, follow)
             self.assertEqual(await ask(looked, "没有安排 [日程]", before), "没有安排 [日程]")
+
+    async def test_a_warm_up_runs_through_on_a_library_that_says_nothing_on_its_question(self):
+        class Api(Demo):
+            async def answer(self, *args, **_):
+                return "资料中没有相关内容，证据不足。[9]"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            await campus.build(Path("samples/docs"), Path(tmp), Demo())
+            trial = await chain.exercise(Api(), Path(tmp).parent, "ask", "text", Path(tmp).name)
+            self.assertIn("answer", trial["ms"])
+            # a question of the user's is still held to its citations, and the page is told why
+            args = Namespace(text="实验", audio=None, calendar=Path("samples/calendar.json"))
+            with self.assertRaises(ValueError) as refused:
+                await campus.ask(args, Api(), campus.load(Path(tmp), Demo()), {})
+            self.assertEqual(campus.reason(refused.exception), "ValueError: 回答缺少有效引用")
+        self.assertEqual(campus.reason(KeyError("choices")), "KeyError: 'choices'")
+        self.assertNotIn("private", campus.reason(FileNotFoundError(2, "No such file", "/private/x")))
 
     def test_reject_write_before_read(self):
         with self.assertRaises(ValueError):
