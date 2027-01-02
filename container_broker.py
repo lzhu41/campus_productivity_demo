@@ -39,7 +39,8 @@ VLLM = "vllm/vllm-openai-xpu:v0.35.0@" + VLLM_ID
 LLM = "Qwen3.6-35B-A3B-AWQ"
 LABEL = "campus.p1.settings"
 # Seconds a running container may stay not ready before it is reported as a fault.
-LOAD_LIMIT = dict(B70=900, CPU=240, UHD770=240)
+LOAD_LIMIT = dict(B70=900, CPU=240, UHD770=240, NPU=240)
+NPU_NODE = Path("/dev/accel/accel0")
 ROLES = {
     "doc": ("embedding", "bge-large-zh-v1.5"),
     "rerank": ("rerank", "bge-reranker-large"),
@@ -84,8 +85,8 @@ def units(prefix="case1", offset=0, igpu_llm=False, weights=None):
                                             f"{prefix}-{role.replace('_', '-')}-{own}")
     for name, item in ovms_extra.VARIANTS.items():
         if weights and ovms_extra.present(weights, name):
-            for device in ovms_extra.OFFSET:
-                if device == "B70" and igpu_llm:
+            for device in item.devices:
+                if device == "B70" and igpu_llm or device == "NPU" and not NPU_NODE.exists():
                     continue
                 own = ovms_extra.port(name, device, offset)
                 result[f"{device}/{name}"] = Unit(device, name, own, name, item.model,
@@ -228,6 +229,10 @@ def nodes(unit, settings):
     """(node, gid) of every GPU a container maps."""
     if unit.device == "CPU":
         return []
+    if unit.device == "NPU":
+        st = NPU_NODE.lstat()
+        require(stat.S_ISCHR(st.st_mode), "Unverified NPU device")
+        return [(NPU_NODE, st.st_gid)]
     if is_bline(unit):  # one or two cards, as many as the machine has
         return [card[:2] for card in renders("B70")[:2]]
     need = parallel(settings) if is_vllm(unit) else 1
@@ -286,6 +291,11 @@ def model_dir(root, unit):
                 and any(g["weights"]["num_bits"] == 4 and g["weights"]["group_size"] == 32
                         for g in q["config_groups"].values())
                 and any(folder.glob("*.safetensors")), "Unexpected B70 model")
+    elif unit.role in ovms_extra.VARIANTS and ovms_extra.VARIANTS[unit.role].graphs:
+        graphs = ovms_extra.VARIANTS[unit.role].graphs
+        require((folder/"config.json").is_file()
+                and all((folder/("image" if g == "pair" else g)/"1"/f).is_file()
+                        for g in graphs for f in ("model.xml", "model.bin")), "Missing model graphs")
     elif is_classic(unit):
         require(all((folder/"1"/f).is_file() for f in ("model.xml", "model.bin")),
                 "Missing OCR IR")
@@ -345,6 +355,8 @@ def command(unit, settings):
                 args += ["--"+key.replace("_", "-"), str(settings[key])]
         return args + ["--language-model-only", "--enforce-eager",
                        "--gpu-memory-utilization", str(settings["gpu_memory_utilization"])]
+    if unit.role in ovms_extra.VARIANTS and ovms_extra.VARIANTS[unit.role].graphs:
+        return ["--config_path", "/model/config.json", "--rest_port", "8000", "--rest_workers", "4"]
     args = ["--model_path", "/model", "--model_name", unit.model]
     if is_classic(unit):
         args += ["--target_device", "CPU" if unit.device == "CPU" else "GPU"]

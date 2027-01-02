@@ -314,7 +314,7 @@ class Services:
         if key in ("det", "rec"):
             api.config = dict(api.config, ocr=dict(api.config["ocr"], **{key: self.items[ident].url}))
             return
-        api.native[key] = ovms_extra.Client(api.client, name, device)
+        api.native[key] = ovms_extra.Client(api.client, name, device, self.catalog.args.weights.resolve())
 
     def resolve(self, key, choice):
         if choice in self.catalog.native or choice in self.catalog.ovms or choice == bline.IDENT or igpu_llm.role_of(choice):

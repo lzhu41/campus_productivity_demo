@@ -159,7 +159,9 @@ def recogniser(worker):
     return read
 
 
-def load(folder, target, kind):
+def load(folder, target, kind, graphs=None):
+    """`graphs(name)` gives the callables of graphs something else serves (ovms_extra), in place of
+    compiling them here; "pair" is the reranker's two-picture graph."""
     if kind in PIPES or kind == "ocrvl_ov":
         return whole_pipeline(Path(folder), target, kind)
     import numpy as np
@@ -179,6 +181,8 @@ def load(folder, target, kind):
             return str(pipeline.generate(audio.astype("float32").tolist(), max_new_tokens=440))
         return transcribe
     def graph(g):
+        if graphs:
+            return graphs(g)
         path = folder/g/"1"/"model.xml"
         if target != "NPU":
             return core.compile_model(str(path), target)
@@ -225,6 +229,8 @@ def load(folder, target, kind):
 
     if kind == "vl_rerank":
         def pair():  # compiled when a picture is first compared with a picture
+            if "pair" not in models and graphs:
+                models["pair"] = graphs("pair")
             if "pair" not in models:
                 graph_ = core.read_model(str(folder/"image"/"1"/"model.xml"))
                 graph_.reshape({port.get_any_name(): [qwen_vl.PAIR_LENGTH if d == qwen_vl.RERANK_LENGTH else d

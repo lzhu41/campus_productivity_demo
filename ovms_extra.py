@@ -6,17 +6,21 @@ A machine offers a variant only when its folder exists under <weights>/ovms, whi
 import argparse
 import asyncio
 import base64
+import json
 import os
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
 import extra_models
+import qwen_vl
 import std_ocr
 
 
 BASE = 39401
-OFFSET = dict(CPU=0, UHD770=100, B70=200)
+OFFSET = dict(CPU=0, UHD770=100, B70=200, NPU=300)
+# a graph model is written for its target, and a model of several graphs names it in its config
+TARGET = dict(CPU="cpu", UHD770="gpu", B70="gpu", NPU="npu")
 
 
 @dataclass(frozen=True)
@@ -27,11 +31,20 @@ class Variant:
     source: str    # "extra:<path>" or "ir:<path>"
     graph: str = ""  # MediaPipe graph copied from this <weights> folder; empty for a plain IR model
     precision: str = "INT8"
+    # a multimodal model: its graphs, all served by one container, in the order OVMS loads them
+    graphs: tuple = ()
+    devices: tuple = ("CPU", "UHD770", "B70")
 
 
-# Qwen3-VL served by OVMS read words only (the picture needs the Runtime's own code around the graphs):
-# no longer offered, but they keep their places so that the ports after them stay where they were.
-RETIRED = dict.fromkeys(("ov_vl_embedding", "ov_vl_rerank"))
+def multimodal(kind, model, graphs, devices=("CPU", "UHD770")):
+    """The static graphs of a multimodal model as classic models; the words and the picture are
+    prepared by extra_models, as for the Runtime. The text graph is named like the model and goes
+    last, so that its answering means every graph is loaded."""
+    name, title, precision, _ = extra_models.MODELS[kind]
+    return Variant(kind, title, model, "extra:"+name, precision=precision, graphs=graphs, devices=devices)
+
+
+# Not on the NPU: the Qwen3-VL language graphs compile there but fail to run on a Core Ultra NPU.
 VARIANTS = {
     "ov_whisper": Variant("asr", "whisper-large-v3-turbo", "whisper-int8", "extra:whisper_int8", "whisper"),
     "ov_rerank_base": Variant("rerank", "BAAI/bge-reranker-base", "bge-reranker-base-int8",
@@ -39,16 +52,17 @@ VARIANTS = {
     **{f"ov_{role}_{size}": Variant(role, f"PP-OCRv5 {size} {role}", f"ppocrv5_{size}_{role}_int8",
                                     f"extra:ppocrv5_{size}_int8/{role}")
        for size in ("mobile", "server") for role in ("det", "rec")},
-    **RETIRED,
+    "ov_vl_embedding": multimodal("vl_embedding", "qwen3-vl-embedding-2b-int8", ("vision", "image", "text")),
+    "ov_vl_rerank": multimodal("vl_rerank", "qwen3-vl-reranker-2b-int8", ("vision", "image", "pair", "text")),
     # the official PaddleOCR pipeline's models; appended last so that no earlier port moves
     **{kind: Variant(kind, title, kind, f"extra:official_ocr/{std_ocr.MODELS[kind][0]}", precision="FP32")
        for kind, title in (("std_doc_ori", "PP-LCNet_x1_0_doc_ori"), ("std_unwarp", "UVDoc"),
                            ("std_det", "PP-OCRv5 mobile det（官方）"), ("std_line_ori", "PP-LCNet_x1_0_textline_ori"),
                            ("std_rec", "PP-OCRv5 mobile rec（官方）"))},
+    **{f"ov_{kind}": multimodal(kind, model, ("vision", "text"), ("CPU", "UHD770", "NPU"))
+       for kind, model in (("siglip", "siglip2-fp16"), ("siglip_int8", "siglip2-int8"))},
 }
 ORDER = list(VARIANTS)
-for name in RETIRED:
-    del VARIANTS[name]
 
 
 def port(name, device, offset=0):
@@ -58,12 +72,15 @@ def port(name, device, offset=0):
 def folder(weights, name, device):
     """Graph models keep one folder per target because the device is written in the graph."""
     root = Path(weights)/"ovms"/name
-    return root/("cpu" if device == "CPU" else "gpu") if VARIANTS[name].graph else root
+    return root/TARGET[device] if VARIANTS[name].graph or VARIANTS[name].graphs else root
 
 
 def present(weights, name):
-    if VARIANTS[name].graph:
-        return all((folder(weights, name, d)/"graph.pbtxt").is_file() for d in OFFSET)
+    item = VARIANTS[name]
+    if item.graph:
+        return all((folder(weights, name, d)/"graph.pbtxt").is_file() for d in item.devices)
+    if item.graphs:
+        return all((folder(weights, name, d)/"config.json").is_file() for d in item.devices)
     return (folder(weights, name, "CPU")/"1"/"model.bin").is_file()
 
 
@@ -74,19 +91,91 @@ def size(weights, name):
 
 def url(name, device, offset=0):
     item = VARIANTS[name]
-    if not item.graph:
+    if not item.graph:  # a multimodal model answers for all its graphs under its text graph's name
         path = f"/v2/models/{item.model}/infer"
     else:
         path = "/v3/audio/transcriptions" if item.key == "asr" else "/v3/rerank"
     return f"http://127.0.0.1:{port(name, device, offset)}{path}"
 
 
+def config(name, device):
+    """What OVMS reads to serve a multimodal model's graphs."""
+    item, models = VARIANTS[name], []
+    for graph in item.graphs:
+        entry = dict(name=item.model if graph == "text" else graph,
+                     base_path="/model/"+("image" if graph == "pair" else graph),
+                     target_device="GPU" if TARGET[device] == "gpu" else device, nireq=1)
+        if item.key.startswith("vl_") and TARGET[device] == "gpu":
+            # with the default hints the iGPU returns wrong vectors and scores (OVMS 2026.5.0)
+            entry["plugin_config"] = dict(EXECUTION_MODE_HINT="ACCURACY")
+        if graph == "pair":  # the picture graph, made long enough for two pictures
+            length = qwen_vl.PAIR_LENGTH
+            entry["shape"] = dict(inputs_embeds=f"(1,{length},{qwen_vl.HIDDEN})", position_ids=f"(3,1,{length})",
+                                  ds=f"(3,{length},{qwen_vl.HIDDEN})", last_idx="(1)")
+        models.append(dict(config=entry))
+    return dict(model_config_list=models)
+
+
+class Graph:
+    """One graph served by OVMS, called like a compiled model (KServe binary tensors)."""
+    TYPES = dict(f32=("FP32", "<f4"), i64=("INT64", "<i8"))
+
+    def __init__(self, client, base, name, path):
+        import openvino as ov
+        model = ov.Core().read_model(str(path))
+        self.client, self.url = client, f"{base}/v2/models/{name}/infer"
+        self.inputs = [(p.get_any_name(), p.element_type.get_type_name()) for p in model.inputs]
+        # OVMS calls an unnamed output out_<i>
+        self.outputs = [p.get_any_name() if p.get_names() else f"out_{i}" for i, p in enumerate(model.outputs)]
+
+    def __call__(self, data):
+        import numpy as np
+        values = [data[name] for name, _ in self.inputs] if isinstance(data, dict) else data
+        head, body = [], []
+        for (name, kind), value in zip(self.inputs, values):
+            datatype, dtype = self.TYPES[kind]
+            tensor = np.ascontiguousarray(value, dtype=dtype)
+            head.append(dict(name=name, datatype=datatype, shape=tensor.shape,
+                             parameters=dict(binary_data_size=tensor.nbytes)))
+            body.append(tensor.tobytes())
+        head = json.dumps(dict(inputs=head, outputs=[dict(name=name, parameters=dict(binary_data=True))
+                                                    for name in self.outputs])).encode()
+        response = self.client.post(self.url, content=b"".join([head, *body]), headers={
+            "Content-Type": "application/octet-stream", "Inference-Header-Content-Length": str(len(head))})
+        response.raise_for_status()
+        start = int(response.headers["Inference-Header-Content-Length"])
+        found = []
+        for out in json.loads(response.content[:start])["outputs"]:
+            shape = [int(size) for size in out["shape"]]
+            array = np.frombuffer(response.content, "<f4", int(np.prod(shape)), start).reshape(shape)
+            found.append(array)
+            start += array.nbytes
+        return found
+
+
+LOADED = {}  # (weights, variant, device) -> the model as extra_models calls it
+
+
+def served(weights, name, device):
+    import httpx
+    key = (str(weights), name, device)
+    if key not in LOADED:
+        item, root = VARIANTS[name], folder(weights, name, device)
+        client = httpx.Client(timeout=120, trust_env=False)
+        base = f"http://127.0.0.1:{port(name, device)}"
+        graphs = lambda g: Graph(client, base, item.model if g == "text" else g,
+                                 root/("image" if g == "pair" else g)/"1"/"model.xml")
+        LOADED[key] = extra_models.load(str(root), None, item.key, graphs)
+    return LOADED[key]
+
+
 class Client:
     """The same call shape as a native worker, over the OVMS HTTP API."""
     concurrent = True  # the server schedules parallel requests itself
 
-    def __init__(self, client, name, device):
+    def __init__(self, client, name, device, weights=None):
         self.client, self.name, self.url = client, name, url(name, device)
+        self.weights, self.device = weights, device
 
     async def post(self, **body):
         return (await self.client.post(self.url, timeout=120, **body)).raise_for_status().json()
@@ -105,6 +194,8 @@ class Client:
     async def infer(self, *args):
         key = VARIANTS[self.name].key
         model = VARIANTS[self.name].model
+        if VARIANTS[self.name].graphs:
+            return await asyncio.to_thread(lambda: served(self.weights, self.name, self.device)(*args))
         if key == "asr":
             data = await self.post(data=dict(model=model),
                                    files=dict(file=("clip.wav", base64.b64decode(args[0]), "audio/wav")))
@@ -138,7 +229,16 @@ def prepare(weights, extra_root, ir_root):
         if not source.is_dir():
             print("skip", name, "- missing", source)
             continue
-        if not item.graph:
+        if item.graphs:
+            if not all((source/("image" if g == "pair" else g)/"1"/"model.bin").is_file() for g in item.graphs):
+                print("skip", name, "- missing graphs in", source)
+                continue
+            for device in item.devices:
+                target = folder(weights, name, device)
+                link(source, target)
+                (target/"config.json").unlink(missing_ok=True)
+                (target/"config.json").write_text(json.dumps(config(name, device), indent=2))
+        elif not item.graph:
             link(source, folder(weights, name, "CPU"))
         else:
             for device in ("CPU", "UHD770"):

@@ -333,8 +333,8 @@ class Catalog:
         for name, item in ovms_extra.VARIANTS.items():
             if not ovms_extra.present(weights, name):
                 continue
-            for device in ovms_extra.OFFSET:
-                if device == "B70" and not card_present():
+            for device in item.devices:
+                if device == "B70" and not card_present() or device == "NPU" and "NPU" not in hardware():
                     continue
                 ident = f"{name}:{device}"
                 if item.key in extra_models.KINDS:
@@ -347,6 +347,8 @@ class Catalog:
                 self.ovms[ident] = (name, device)
                 if item.key in extra_models.KINDS:
                     self.extra[ident] = dict(key=item.key, device=device, profile=meta)
+                    if item.key in extra_models.VL_KINDS:
+                        self.extra[ident]["pictures"] = True
                 else:
                     self.add(item.key, ident, device, meta, "start", True)
             self.inventory[f"{item.title} · {item.precision}"] = "可启动 / On demand"
