@@ -1713,12 +1713,35 @@ function recordActions(list,record,name){
   rename:()=>{const to=prompt('记录名称（留空恢复默认）/ Name',record.label??'');if(to!==null)changeRecord(list,record.id,{label:to.trim()})},
   remove:()=>{if(confirm(`删除记录“${record.label||name}”？\n删除后无法恢复。`))changeRecord(list,record.id,{delete:true})}};
 }
-const kindNames={ask:'问答',bench:'并发基准'};
+const kindNames={ask:'问答',bench:'并发基准',build:'建库'};
+// The records of the builds are the library's (03); 05 lists them beside its own as run:<time>.
+const buildRecords=()=>window.libraryRuns?.()||[];
+let historyRun=null,listedBuilds='';
+function historyBuilds(){
+ const seen=JSON.stringify(buildRecords().map(r=>[r.ts,r.name,r.pinned,r.status]));
+ if(seen===listedBuilds)return;
+ listedBuilds=seen;historyList($('#history').value);
+}
+// The load of a build, under the buttons that keep, rename or delete its record.
+function buildTools(box){
+ const run=buildRecords().find(r=>'run:'+r.ts===$('#history').value);
+ if(!run){
+  if(historyRun===null)return;
+  if(loadShown?.kind==='run'&&loadShown.id===historyRun)hideLoad();
+  historyRun=null;$('#export').disabled=true;return;
+ }
+ const title=`建库 · ${run.name}`,act=window.libraryRunActions;
+ historyRun=run.ts;$('#export').disabled=false;
+ box.replaceChildren(...recordTools(run.name,run.pinned,{pin:()=>act.pin(run),rename:()=>act.rename(run),remove:()=>act.remove(run),
+  chart:()=>showLoad('run',run.ts,title,true)}));
+ if(!openResults.size)showLoad('run',run.ts,title);
+}
 function historyTools(){
  const record=jobs.find(j=>j.id===$('#history').value),box=$('#historyTools');
  const title=record&&(record.label||`${kindNames[record.kind]} · ${record.id.slice(0,6)}`);
  box.replaceChildren(...record&&record.status!=='running'?recordTools(record.label||record.id.slice(0,6),record.pinned,
   {...recordActions('task',record,record.id.slice(0,6)),chart:()=>showLoad('task',record.id,title,true)}):[]);
+ buildTools(box);
  if(openResults.size)return;  // the panel is under the open row of 06
  // the chosen task's load comes up with it
  if(record&&record.status!=='running')showLoad('task',record.id,title);
@@ -1840,8 +1863,9 @@ function resultTable(){
 }
 function historyList(id){
  const history=$('#history');
- const items=jobs.filter(j=>['ask','bench'].includes(j.kind));
- history.replaceChildren(new Option(items.length?'选择记录 / Select result':'本次会话没有记录 / No records',''),...pinnedFirst(items).map(j=>new Option(`${j.pinned?'📌 ':''}${j.label?j.label+' · ':''}${j.ts?new Date(j.ts).toLocaleString()+' · ':''}${kindNames[j.kind]} · ${states[j.status]||j.status} · ${j.id.slice(0,6)}`,j.id)));
+ const items=[...jobs.filter(j=>['ask','bench'].includes(j.kind)),
+  ...buildRecords().map(r=>({id:'run:'+r.ts,kind:'build',status:r.status,ts:r.ts,pinned:r.pinned,label:r.name}))].sort((a,b)=>(b.ts||0)-(a.ts||0));
+ history.replaceChildren(new Option(items.length?'选择记录 / Select result':'本次会话没有记录 / No records',''),...pinnedFirst(items).map(j=>new Option(`${j.pinned?'📌 ':''}${j.label?j.label+' · ':''}${j.ts?new Date(j.ts).toLocaleString()+' · ':''}${kindNames[j.kind]} · ${states[j.status]||j.status}${j.kind==='build'?'':` · ${j.id.slice(0,6)}`}`,j.id)));
  if(id&&items.some(j=>j.id===id))history.value=id;
  historyTools();
  return pinnedFirst(items);
@@ -2042,10 +2066,14 @@ async function init(){
   $('#workers').disabled=single;$('#workers').value=single?1:Math.min(2,info.limit);
  };
  $('#resultModel').onchange=resultTable;$('#resultReload').onclick=loadResults;loadResults();
- $('#history').onchange=e=>{if(openResults.size){openResults.clear();resultTable()}historyTools();if(e.target.value)watch(e.target.value);else describe()};
+ $('#history').onchange=e=>{if(openResults.size){openResults.clear();resultTable()}const value=e.target.value;
+  if(value.startsWith('run:')){if(current)describe();e.target.value=value;historyTools()}
+  else{historyTools();if(value)watch(value);else describe()}};
  $('#stop').onclick=()=>{if(current)post('stop',{id:current.id}).catch(error)};
  $('#export').onclick=async()=>{
   try{
+   const run=buildRecords().find(r=>'run:'+r.ts===$('#history').value);
+   if(run){downloadJob({...run,kind:'build',id:run.ts});return}
    downloadJob((await post('export',{id:(current||retained).id})).job);
   }catch(e){error(e)}
  };

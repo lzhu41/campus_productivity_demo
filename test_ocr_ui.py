@@ -1543,6 +1543,46 @@ class OcrUi(unittest.TestCase):
             clean()
             browser.close()
 
+    def test_05_lists_the_records_of_builds(self):
+        services = [service("CPU/doc", ["doc"], "CPU"), service("CPU/rr", ["rerank"], "CPU")]
+        with sync_playwright() as pw:
+            browser, page, _ = self.open(pw, session_for(services, ["doc", "rerank"]), services, library=True)
+            self.library(page)
+            made = lambda ts, name, status: dict(ts=ts, name=name, status=status, dirs=["sample"], pipeline="plain",
+                                                 mode="serial", seconds=2, files=1, failed=0, skipped=0, reused=0,
+                                                 chunks=1, images=0, models={}, stages=[])
+            runs = [made(1700000000000, "good", "done"), made(1700000100000, "bad", "failed")]
+            asked = []
+
+            def listed(r):
+                if r.request.method == "POST":
+                    asked.append(r.request.post_data_json)
+                    runs.pop(0)
+                r.fulfill(json=dict(libraries=[], folders=[], datasets="/d", runs=runs, presets=[],
+                                    job=dict(status="idle")))
+
+            page.route("**/library", listed)
+            page.route("**/load?*", lambda r: r.fulfill(status=404, json=dict(error="没有这条记录的时间信息")))
+            page.goto("http://fixture/")
+            page.wait_for_function("document.querySelectorAll('#history option').length===3")
+            options = page.locator("#history option").all_inner_texts()
+            self.assertIn("建库 · 失败", options[1])
+            self.assertIn("good", options[2])
+            page.evaluate("unfold($('#historyPanel'))")
+            page.select_option("#history", "run:1700000000000")
+            self.assertEqual(page.locator("#historyTools button").count(), 4)
+            self.assertIn("建库 · good", page.inner_text("#loadTitle"))
+            with page.expect_download() as got:
+                page.click("#export")
+            self.assertEqual(got.value.suggested_filename, "build-1700000000000.json")
+            page.once("dialog", lambda d: d.accept())
+            page.click("#historyTools .run-drop")
+            page.wait_for_function("document.querySelectorAll('#history option').length===2")
+            self.assertEqual(asked, [dict(action="delete_run", ts=1700000000000)])
+            self.assertFalse(page.is_visible("#loadPanel"))
+            self.assertTrue(page.is_disabled("#export"))
+            browser.close()
+
     def test_the_pipeline_never_limits_01(self):
         services = [service("CPU/rr", ["rerank"], "CPU"), service("CPU/det", ["det"], "CPU"),
                     service("CPU/rec", ["rec"], "CPU", "stopped"),

@@ -614,7 +614,10 @@ function runDetail(r){
  }
  return box;
 }
+window.libraryRuns=()=>data?.runs;
+window.libraryRunActions={pin:r=>pinRun(r),rename:r=>renameRun(r),remove:r=>deleteRun(r)};
 function runsView(){
+ historyBuilds();
  const box=$('#libRunsBox');box.hidden=!data.runs.length;
  box.querySelector('summary').textContent=`建库记录 / Build history（${count(data.runs.length)}，清库后保留）`;
  const device=v=>v?.split(' · ').pop().replace(/^Intel (Core .+ (?=CPU$))?/,'')||'—';

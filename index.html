@@ -477,7 +477,7 @@ main section[id]>.foldHead{min-height:49px}
 <div id="benchOptions" hidden><label>并发数 <input type="number" id="parallel" value="4" min="1" max="64"></label> <label>总请求数 <input type="number" id="total" value="4" min="1" max="256"></label> <small>同一个问题共发“总请求数”次，同时在途最多“并发数”个；每次请求互相独立，不带对话历史。</small></div>
 <button class="primary" id="onlineRun" disabled>执行问答 / Ask</button><button type="button" id="newChat" hidden>新对话 / New chat</button>
 <div id="onlineAnswer" role="status" hidden><b id="onlineAsked"></b><b id="onlineAnswerState"></b><div id="onlineAnswerText" tabindex="0"></div><div class="lib-models" id="onlineBound"></div><div id="onlineStats"></div></div></div></div></div></section>
-<section id="historyPanel" style="grid-column:1/-1"><h2><i>05</i>任务记录 / History</h2><small>在线问答和并发基准的记录；单模型测试的记录在 06，建库记录在 03。</small>
+<section id="historyPanel" style="grid-column:1/-1"><h2><i>05</i>任务记录 / History</h2><small>在线问答、并发基准和建库的记录；单模型测试的记录在 06。</small>
 <select id="history" aria-label="任务记录"></select><span id="historyTools" class="recordTools"></span>
 <button id="export" disabled>下载 JSON</button>
 <div id="loadPanel" hidden>
