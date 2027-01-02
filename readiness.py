@@ -61,6 +61,7 @@ class Service:
     url: str
     model: str
     profile: tuple
+    graphs: tuple = ()  # names that must each answer, for a multimodal model in OVMS
 
     @property
     def port(self):
@@ -93,6 +94,10 @@ class Service:
                 ready = await client.get(base+"/v2/health/ready")
             ready.raise_for_status()
             response = (await client.get(base+path, headers=headers)).raise_for_status().json()
+            for name in self.graphs:
+                other = (await client.get(f"{base}/v2/models/{name}", headers=headers)).raise_for_status().json()
+                if other["name"] != name:
+                    return ("fault", identity)
             if u.path.endswith("/infer"):
                 valid = response["name"] == self.model
             else:
@@ -170,7 +175,8 @@ class Services:
             variant = ovms_extra.VARIANTS[name]
             option = catalog.extra.get(ident) or catalog.options[variant.key][ident]
             self.items[ident] = Service(ident, variant.key, device, ovms_extra.url(name, device), variant.model,
-                                        tuple(option["profile"]))
+                                        tuple(option["profile"]),
+                                        tuple(ovms_extra.graph_name(name, g) for g in variant.graphs))
             if self.broker:
                 self.managed[ident] = f"{device}/{name}"
         for ident, (_, _, kind) in catalog.native.items():
@@ -377,10 +383,18 @@ class Services:
         async with httpx.AsyncClient(timeout=2, trust_env=False) as client:
             results = await asyncio.gather(*(one(id) for id in chosen))
         after = listener_ids()
-        return {id: (state, inode) if id in self.catalog.native or state != "online" or before == after or
+        found = {id: (state, inode) if id in self.catalog.native or state != "online" or before == after or
                 (before is not None and after is not None and
                  before.get(self.items[id].port) == after.get(self.items[id].port))
                 else ("fault", None) for id, (state, inode) in zip(chosen, results)}
+        for ident, (state, instance) in found.items():
+            if ident in self.catalog.ovms and self.items[ident].graphs:
+                name, device = self.catalog.ovms[ident]
+                lost = ovms_extra.missing(self.catalog.args.weights.resolve(), name, device)
+                if lost and state == "online":
+                    found[ident] = state, instance = "fault", None
+                ovms_extra.observed(name, device, instance if state == "online" else None)
+        return found
 
     def plan(self, route, kind, mode, fixed=None):
         """fixed = {multimodal key: service} takes the places of query embedding and rerank."""

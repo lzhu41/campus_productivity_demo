@@ -258,6 +258,10 @@ def is_classic(unit):
     return unit.role in ("det", "rec")
 
 
+def is_multimodal(unit):
+    return unit.role in ovms_extra.VARIANTS and bool(ovms_extra.VARIANTS[unit.role].graphs)
+
+
 def base_dir(root, unit):
     """CPU graphs and the LLM weights sit in the root; GPU graphs of small models in uhd."""
     if is_extra_llm(unit):
@@ -291,11 +295,9 @@ def model_dir(root, unit):
                 and any(g["weights"]["num_bits"] == 4 and g["weights"]["group_size"] == 32
                         for g in q["config_groups"].values())
                 and any(folder.glob("*.safetensors")), "Unexpected B70 model")
-    elif unit.role in ovms_extra.VARIANTS and ovms_extra.VARIANTS[unit.role].graphs:
-        graphs = ovms_extra.VARIANTS[unit.role].graphs
-        require((folder/"config.json").is_file()
-                and all((folder/("image" if g == "pair" else g)/"1"/f).is_file()
-                        for g in graphs for f in ("model.xml", "model.bin")), "Missing model graphs")
+    elif is_multimodal(unit):
+        lost = ovms_extra.missing(root, unit.role, unit.device)
+        require(not lost, ovms_extra.lacking(lost))
     elif is_classic(unit):
         require(all((folder/"1"/f).is_file() for f in ("model.xml", "model.bin")),
                 "Missing OCR IR")
@@ -355,7 +357,7 @@ def command(unit, settings):
                 args += ["--"+key.replace("_", "-"), str(settings[key])]
         return args + ["--language-model-only", "--enforce-eager",
                        "--gpu-memory-utilization", str(settings["gpu_memory_utilization"])]
-    if unit.role in ovms_extra.VARIANTS and ovms_extra.VARIANTS[unit.role].graphs:
+    if is_multimodal(unit):
         return ["--config_path", "/model/config.json", "--rest_port", "8000", "--rest_workers", "4"]
     args = ["--model_path", "/model", "--model_name", unit.model]
     if is_classic(unit):
@@ -407,9 +409,14 @@ def verify(info, cpus):
 def ready(unit, headers=None):
     llm = is_vllm(unit) or is_pooling(unit) or is_bline(unit)
     ocr = is_classic(unit)
-    path = "/v2/models/"+unit.model if ocr else ("/v1/models" if llm else "/v3/models")
+    paths = ["/v2/models/"+unit.model if ocr else ("/v1/models" if llm else "/v3/models")]
+    names = [unit.model]
+    if is_multimodal(unit):  # every graph must answer, not only the one named like the model
+        names = [ovms_extra.graph_name(unit.role, g) for g in ovms_extra.VARIANTS[unit.role].graphs]
+        paths = ["/v2/models/"+name for name in names]
     try:
-        for endpoint in ("/health" if llm else "/v2/health/ready", path):
+        found = []
+        for endpoint in ("/health" if llm else "/v2/health/ready", *paths):
             conn = http.client.HTTPConnection("127.0.0.1", unit.port, timeout=.6)
             try:
                 conn.request("GET", endpoint, headers=headers or {})
@@ -419,10 +426,12 @@ def ready(unit, headers=None):
                 data = response.read(65537)
                 if len(data) > 65536:
                     return False
+                found.append(data)
             finally:
                 conn.close()
-        meta = json.loads(data)
-        return meta["name"] == unit.model if ocr else any(r["id"] == unit.model for r in meta["data"])
+        if ocr:
+            return [json.loads(data)["name"] for data in found[1:]] == names
+        return any(r["id"] == unit.model for r in json.loads(found[-1])["data"])
     except TimeoutError:
         return None  # it took the connection and did not answer in time: a server at full load does
     except (OSError, http.client.HTTPException, ValueError, TypeError, KeyError):
@@ -655,6 +664,11 @@ class Broker:
             verify(info, cpus)
             item["cpus"] = cpus
             item["memory"] = monitor.container_memory(info["State"]["Pid"])
+            if is_multimodal(unit):
+                lost = ovms_extra.missing(self.root, unit.role, unit.device)
+                if lost:
+                    item["reason"] = ovms_extra.lacking(lost)
+                    return item
             answer = ready(unit, bline.headers(bline.key_file(self.root)) if is_bline(unit) else None)
             # A probe that times out says nothing new about a container that has answered before.
             if answer or answer is None and self.answered.get(unit) == info["Id"]:

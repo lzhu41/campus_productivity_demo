@@ -1,12 +1,16 @@
 import asyncio
 import json
 import tempfile
+import threading
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import container_broker as broker
+import extra_models
 import ovms_extra
+import readiness
 import vllm_pooling
 from services import External
 
@@ -57,7 +61,10 @@ class MultimodalTest(unittest.TestCase):
                 (extra/name/graph/"1").mkdir(parents=True)
                 for f in ("model.xml", "model.bin"):
                     (extra/name/graph/"1"/f).write_bytes(b"x")
+            (extra/name/"tokenizer.json").write_text("{}")
+        (extra/"qwen3vl_reranker/embed_tokens_fp16.npy").write_bytes(b"x")
         self.weights.mkdir()
+        self.extra, self.ir = extra, root/"ir"
         ovms_extra.prepare(self.weights, extra, root/"ir")
 
     def test_one_container_serves_every_graph_with_the_text_graph_last(self):
@@ -81,6 +88,110 @@ class MultimodalTest(unittest.TestCase):
         self.assertNotIn("plugin_config", ovms_extra.config("ov_siglip", "UHD770")["model_config_list"][0]["config"])
         self.assertEqual(entries[2]["base_path"], "/model/image")
         self.assertIn("800", entries[2]["shape"]["ds"])
+
+    def test_a_missing_asset_is_named_and_the_model_is_not_served(self):
+        with patch.object(broker, "NPU_NODE", Path(__file__)):
+            unit = broker.units(weights=self.weights)["CPU/ov_vl_rerank"]
+        (ovms_extra.folder(self.weights, "ov_vl_rerank", "CPU")/"embed_tokens_fp16.npy").unlink()
+        self.assertEqual(ovms_extra.missing(self.weights, "ov_vl_rerank", "CPU"), ["embed_tokens_fp16.npy"])
+        with self.assertRaisesRegex(broker.Refused, "embed_tokens_fp16.npy"):
+            broker.model_dir(self.weights, unit)
+        with self.assertRaisesRegex(ValueError, "embed_tokens_fp16.npy"):
+            ovms_extra.served(self.weights, "ov_vl_rerank", "CPU")("q", ["words"])
+        # and preparing from a source without it makes no folder at all
+        (self.extra/"qwen3vl_reranker/embed_tokens_fp16.npy").unlink()
+        fresh = self.weights.parent/"fresh"
+        ovms_extra.prepare(fresh, self.extra, self.ir)
+        self.assertFalse(ovms_extra.present(fresh, "ov_vl_rerank"))
+
+    def test_preparing_again_takes_a_replaced_file(self):
+        source = self.extra/"qwen3vl_reranker/tokenizer.json"
+        source.unlink()
+        source.write_text('{"new": 1}')
+        ovms_extra.prepare(self.weights, self.extra, self.ir)
+        made = ovms_extra.folder(self.weights, "ov_vl_rerank", "CPU")/"tokenizer.json"
+        self.assertEqual(made.read_text(), '{"new": 1}')
+
+    def test_ready_needs_every_graph_and_the_pair_on_its_own(self):
+        unit = broker.units(weights=self.weights)["CPU/ov_vl_rerank"]
+        dead = set()
+
+        class Connection:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def request(self, method, path, headers):
+                self.path = path
+
+            def getresponse(self):
+                name = self.path.rsplit("/", 1)[-1]
+                return SimpleNamespace(status=404 if name in dead else 200,
+                                       read=lambda limit: json.dumps(dict(name=name)).encode())
+
+            def close(self):
+                pass
+
+        with patch.object(broker.http.client, "HTTPConnection", Connection):
+            self.assertTrue(broker.ready(unit))
+            dead.add("pair")
+            self.assertFalse(broker.ready(unit))
+
+        import httpx
+        names = tuple(ovms_extra.graph_name("ov_vl_rerank", g) for g in ("vision", "image", "pair", "text"))
+        item = readiness.Service("CPU/x", "vl_rerank", "CPU", ovms_extra.url("ov_vl_rerank", "CPU"),
+                                 unit.model, (), names)
+
+        def answer(request):
+            name = request.url.path.rsplit("/", 1)[-1]
+            return httpx.Response(404 if name in dead else 200, json=dict(name=name))
+
+        async def look():
+            async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
+                return (await item.observe(client, None))[0]
+        self.assertEqual(asyncio.run(look()), "fault")
+        dead.clear()
+        self.assertEqual(asyncio.run(look()), "online")
+
+    def test_the_adapter_is_built_once_and_goes_with_its_container(self):
+        built, closed, entered, leave = [], [], threading.Event(), threading.Event()
+
+        def load(folder, target, kind, graphs):
+            def model(wait=False):
+                if wait:
+                    entered.set()
+                    leave.wait(5)
+                return len(built)
+            built.append(kind)
+            return model
+
+        class Http:
+            def __init__(self, **kwargs):
+                pass
+
+            def close(self):
+                closed.append(self)
+
+        self.addCleanup(ovms_extra.release, "ov_vl_rerank", "CPU")
+        with patch.object(extra_models, "load", load), patch("httpx.Client", Http):
+            call = ovms_extra.served(self.weights, "ov_vl_rerank", "CPU")
+            ovms_extra.observed("ov_vl_rerank", "CPU", ("socket", "one"))
+            threads = [threading.Thread(target=call) for _ in range(8)]
+            [t.start() for t in threads]
+            [t.join() for t in threads]
+            self.assertEqual(len(built), 1)
+            busy = threading.Thread(target=call, args=(True,))
+            busy.start()
+            self.assertTrue(entered.wait(5))
+            ovms_extra.observed("ov_vl_rerank", "CPU", None)  # stopped while a call is inside
+            self.assertFalse(closed)
+            leave.set()
+            busy.join()
+            self.assertEqual(len(closed), 1)
+            ovms_extra.observed("ov_vl_rerank", "CPU", ("socket", "two"))
+            call()
+            self.assertEqual(len(built), 2)
+            ovms_extra.observed("ov_vl_rerank", "CPU", ("socket", "three"))  # replaced unseen
+            self.assertEqual(len(closed), 2)
 
     def test_places_of_earlier_ports_are_kept(self):
         self.assertEqual(ovms_extra.port("std_doc_ori", "CPU")-ovms_extra.port("ov_whisper", "CPU"),

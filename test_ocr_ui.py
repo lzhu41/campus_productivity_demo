@@ -1575,6 +1575,12 @@ class OcrUi(unittest.TestCase):
             with page.expect_download() as got:
                 page.click("#export")
             self.assertEqual(got.value.suggested_filename, "build-1700000000000.json")
+            page.evaluate("busy(true)")
+            self.assertTrue(page.is_disabled("#export"))
+            page.evaluate("busy(false)")  # something unrelated ended; the build is still chosen
+            with page.expect_download() as again:
+                page.click("#export")
+            self.assertEqual(again.value.suggested_filename, "build-1700000000000.json")
             page.once("dialog", lambda d: d.accept())
             page.click("#historyTools .run-drop")
             page.wait_for_function("document.querySelectorAll('#history option').length===2")

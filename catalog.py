@@ -347,7 +347,7 @@ class Catalog:
                 self.ovms[ident] = (name, device)
                 if item.key in extra_models.KINDS:
                     self.extra[ident] = dict(key=item.key, device=device, profile=meta)
-                    if item.key in extra_models.VL_KINDS:
+                    if item.key in extra_models.VL_KINDS and not ovms_extra.missing(weights, name, device):
                         self.extra[ident]["pictures"] = True
                 else:
                     self.add(item.key, ident, device, meta, "start", True)

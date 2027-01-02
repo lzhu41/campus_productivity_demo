@@ -9,6 +9,7 @@ import base64
 import json
 import os
 import shutil
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -84,6 +85,32 @@ def present(weights, name):
     return (folder(weights, name, "CPU")/"1"/"model.bin").is_file()
 
 
+def graph_name(name, graph):
+    """What OVMS calls a graph of a multimodal model."""
+    return VARIANTS[name].model if graph == "text" else graph
+
+
+def assets(name):
+    """Every file one device of a multimodal model needs: the container reads the graphs, the page
+    process the tokenizer and, for the reranker, the token table that pictures are joined with."""
+    item = VARIANTS[name]
+    files = ["config.json", "tokenizer.json"]
+    if item.key == "vl_rerank":
+        files.append("embed_tokens_fp16.npy")
+    return files+[f"{'image' if g == 'pair' else g}/1/{f}"
+                  for g in item.graphs if g != "pair" for f in ("model.xml", "model.bin")]
+
+
+def missing(weights, name, device):
+    """The assets this device's folder lacks; with any, the model is not served at all."""
+    root = folder(weights, name, device)
+    return [f for f in assets(name) if not (root/f).is_file() or (root/f).is_symlink()]
+
+
+def lacking(files):
+    return "缺少模型文件 / Missing model files: "+", ".join(files)
+
+
 def size(weights, name):
     return sum(p.stat().st_size for p in folder(weights, name, "CPU").rglob("*.bin")
                if "token" not in p.name) / 1e9
@@ -102,7 +129,7 @@ def config(name, device):
     """What OVMS reads to serve a multimodal model's graphs."""
     item, models = VARIANTS[name], []
     for graph in item.graphs:
-        entry = dict(name=item.model if graph == "text" else graph,
+        entry = dict(name=graph_name(name, graph),
                      base_path="/model/"+("image" if graph == "pair" else graph),
                      target_device="GPU" if TARGET[device] == "gpu" else device, nireq=1)
         if item.key.startswith("vl_") and TARGET[device] == "gpu":
@@ -153,20 +180,86 @@ class Graph:
         return found
 
 
-LOADED = {}  # (weights, variant, device) -> the model as extra_models calls it
+LOADED = {}  # (weights, variant, device) -> Adapter
+LOADING = threading.Lock()
+SEEN = {}  # (variant, device) -> the instance last seen online
+
+
+class Adapter:
+    """The page process's side of one served model: tokenizer, token table and connections. It is
+    built once, and closed when its container or files are gone and no call is still inside."""
+
+    def __init__(self, weights, name, device, version):
+        self.where, self.version = (weights, name, device), version
+        self.lock, self.users, self.retired = threading.Lock(), 0, False
+        self.client = self.model = None
+
+    def build(self):
+        import httpx
+        weights, name, device = self.where
+        root = folder(weights, name, device)
+        client = httpx.Client(timeout=120, trust_env=False)
+        base = f"http://127.0.0.1:{port(name, device)}"
+        graphs = lambda g: Graph(client, base, graph_name(name, g), root/("image" if g == "pair" else g)/"1"/"model.xml")
+        self.client, self.model = client, extra_models.load(str(root), None, VARIANTS[name].key, graphs)
+
+    def close(self):
+        if self.client:
+            self.client.close()
+        self.client = self.model = None
+
+
+def retire(adapter):
+    """With LOADING held."""
+    adapter.retired = True
+    if not adapter.users:
+        adapter.close()
+
+
+def release(name, device):
+    with LOADING:
+        for key in [k for k in LOADED if k[1:] == (name, device)]:
+            retire(LOADED.pop(key))
+
+
+def observed(name, device, instance):
+    """What a look at the service found: None unless it is online. A stopped or replaced container
+    takes its adapter with it."""
+    with LOADING:
+        changed = instance is None or SEEN.get((name, device), instance) != instance
+        SEEN[name, device] = instance
+    if changed:
+        release(name, device)
 
 
 def served(weights, name, device):
-    import httpx
-    key = (str(weights), name, device)
-    if key not in LOADED:
-        item, root = VARIANTS[name], folder(weights, name, device)
-        client = httpx.Client(timeout=120, trust_env=False)
-        base = f"http://127.0.0.1:{port(name, device)}"
-        graphs = lambda g: Graph(client, base, item.model if g == "text" else g,
-                                 root/("image" if g == "pair" else g)/"1"/"model.xml")
-        LOADED[key] = extra_models.load(str(root), None, item.key, graphs)
-    return LOADED[key]
+    """The model as extra_models calls it, answered by the OVMS container."""
+    def call(*args):
+        lost = missing(weights, name, device)
+        if lost:
+            release(name, device)
+            raise ValueError(lacking(lost))
+        root = folder(weights, name, device)
+        version = tuple((s.st_ino, s.st_mtime_ns, s.st_size) for s in ((root/f).stat() for f in assets(name)))
+        key = (str(weights), name, device)
+        with LOADING:
+            adapter = LOADED.get(key)
+            if adapter is None or adapter.version != version:
+                if adapter:
+                    retire(adapter)
+                adapter = LOADED[key] = Adapter(weights, name, device, version)
+            adapter.users += 1
+        try:
+            with adapter.lock:
+                if adapter.model is None:
+                    adapter.build()
+            return adapter.model(*args)
+        finally:
+            with LOADING:
+                adapter.users -= 1
+                if adapter.retired and not adapter.users:
+                    adapter.close()
+    return call
 
 
 class Client:
@@ -209,16 +302,25 @@ class Client:
 
 
 def link(source, target):
-    """Hard links where possible: containers refuse symlinks and copies waste disk."""
+    """Hard links where possible: containers refuse symlinks and copies waste disk. A file that
+    changed at the source replaces the old one; a running container keeps what it has open."""
     target.mkdir(parents=True, exist_ok=True)
     for item in Path(source).iterdir():
+        made = target/item.name
         if item.is_dir():
-            link(item, target/item.name)
-        elif not (target/item.name).exists():
-            try:
-                os.link(item, target/item.name)
-            except OSError:
-                shutil.copy2(item, target/item.name)
+            link(item, made)
+            continue
+        if made.exists():
+            new, old = item.stat(), made.stat()
+            if os.path.samestat(new, old) or (new.st_size, new.st_mtime_ns) == (old.st_size, old.st_mtime_ns):
+                continue
+        fresh = made.with_name(made.name+".new")
+        fresh.unlink(missing_ok=True)
+        try:
+            os.link(item, fresh)
+        except OSError:
+            shutil.copy2(item, fresh)
+        os.replace(fresh, made)
 
 
 def prepare(weights, extra_root, ir_root):
@@ -230,8 +332,9 @@ def prepare(weights, extra_root, ir_root):
             print("skip", name, "- missing", source)
             continue
         if item.graphs:
-            if not all((source/("image" if g == "pair" else g)/"1"/"model.bin").is_file() for g in item.graphs):
-                print("skip", name, "- missing graphs in", source)
+            lost = [f for f in assets(name) if f != "config.json" and not (source/f).is_file()]
+            if lost:
+                print("skip", name, "- missing", ", ".join(lost), "in", source)
                 continue
             for device in item.devices:
                 target = folder(weights, name, device)

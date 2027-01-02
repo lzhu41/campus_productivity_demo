@@ -1385,6 +1385,11 @@ function details(list,row){
   return tr;
  }));
 }
+// What 05 has chosen decides whether there is anything to download.
+function exportReason(){
+ const build=buildRecords().some(r=>'run:'+r.ts===$('#history').value);
+ return working?pending:build||current||retained?'':'请选择记录 / Select a result';
+}
 function busy(active){
  working=active;
  for(const b of document.querySelectorAll('.run,#history'))b.disabled=active;
@@ -1392,7 +1397,7 @@ function busy(active){
   $('#'+id).disabled=active;
  }
  gate('stop',active?'':'无运行任务 / No active job');
- gate('export',active?pending:current||retained?'':'请选择记录 / Select a result');
+ gate('export',exportReason());
  if(info&&panelKey)panel();
  syncSteps();endpointView();
 }
@@ -1731,7 +1736,7 @@ function buildTools(box){
   historyRun=null;$('#export').disabled=true;return;
  }
  const title=`建库 · ${run.name}`,act=window.libraryRunActions;
- historyRun=run.ts;$('#export').disabled=false;
+ historyRun=run.ts;gate('export',exportReason());
  box.replaceChildren(...recordTools(run.name,run.pinned,{pin:()=>act.pin(run),rename:()=>act.rename(run),remove:()=>act.remove(run),
   chart:()=>showLoad('run',run.ts,title,true)}));
  if(!openResults.size)showLoad('run',run.ts,title);
