@@ -94,6 +94,8 @@ aside select option{background:#17405a;color:#eef7fa}
 #offline.branched article.mini .nodeAction{position:absolute;left:5px;top:3px;width:1.1em;overflow:hidden;white-space:nowrap}
 #offline.branched article.mini[data-stage=figures] .nodeAction{display:none}
 #offline.branched article.mini[data-stage=chunk] .stageMeta>span:first-child{font-size:10px;letter-spacing:-.3px}
+/* a state takes a line of its own on a half card: the rule above it gives up its space, the time joins the line */
+#offline.branched article.mini:is(.running,.done,.failed) .stageMeta{margin:0;padding:0;border:0}#offline.branched article.mini em br,#offline.branched article.mini[data-stage=chunk]:is(.running,.done,.failed) .stageMeta>:not(:first-child){display:none}
 #offline.branched article.mini:not(.running,.done,.failed) em{display:none}#offline.branched article.mini.skipped:not(.empty) em{display:block}
 #offline.branched .chart .tag[data-branch]{padding:5px 2px}
 .splitPick{display:flex;gap:6px;align-items:center;margin:0 0 6px;font-size:13px}
@@ -414,9 +416,6 @@ main section[id]>.foldHead{min-height:49px}
 <div id="libError" role="alert"></div>
 <div class="lib-grid">
 <div class="lib-form"><h3>建库 / Build</h3>
-<div class="lib-note"><span id="libPipelineName"></span> <a href="#flows">在 02 修改</a></div>
-<div class="lib-note" id="libOcr"><span id="libOcrSummary"></span> <a href="#ocrConfig">在 01 修改</a></div>
-<div class="lib-note"><span id="libPdfSummary"></span> <a href="#ocrConfig">在 01 修改</a></div>
 <label class="field">分块 <select id="libChunk"><option value="paragraph">按空行分段，不合并</option><option value="merge" selected>同页短段落合并到一块</option></select></label>
 <label class="field half">每块最多字数（100–500）<input id="libSize" type="number" min="100" max="500" value="450"></label>
 <label class="field half"><span>相邻重叠字数（<span id="libOverlapRange">0–250</span>）</span><input id="libOverlap" type="number" min="0" max="250" value="50"></label>

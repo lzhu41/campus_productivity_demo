@@ -1322,7 +1322,7 @@ function flow(list,nodes={},reuse=false){
    meta.append(el('span',`按空行分段，每块 ≤${buildState.cut[0]} 字 · 重叠 ${buildState.cut[1]} 字`),el('span',buildState.chunk==='merge'?'同页短段落合并':'短段落不合并'),el('b','CPU'));
   }
   node.append(el('strong',cn),el('small',en),meta,el('em',caption));
-  if(!single&&!reuse&&n?.ms!=null)node.lastChild.append(el('br',''),`${num(n.ms)} ms`);
+  if(!single&&!reuse&&n?.ms!=null)node.lastChild.append(el('br',''),` ${num(n.ms)} ms`);
   const editable=k==='ocr'?ocrRoles.some(isModel):isModel(k);
   node.append(el('span',!editable?'ⓘ 说明':current?'查看 / View':k==='ocr'?'查看 · 测试':'选择 · 测试','nodeAction'));
   // The OCR models are chosen with the rest of the OCR setup in 01.

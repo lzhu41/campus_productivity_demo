@@ -1271,14 +1271,12 @@ class OcrUi(unittest.TestCase):
                 self.assertTrue(page.is_disabled("#libPdf"))
                 self.assertIn(model, page.text_content(locked))
                 self.assertIn("当前实现每页都做 OCR", page.text_content("#libPdfNote"))
-                self.assertIn(model, page.text_content("#libPdfSummary"))
                 self.assertNotIn("在 03", page.text_content("#flows"))
             self.assertNotIn("PP-OCRv5", page.text_content(locked))
             page.select_option("#libPipeline", "textpdf")
             page.select_option("#libImpl", "own")
             self.assertTrue(page.is_enabled("#libPdf"))
             page.select_option("#libPdf", "text")
-            self.assertIn("读文字层", page.text_content("#libPdfSummary"))
             self.assertNotIn("在 03", page.text_content("#flows"))
             self.assertEqual(page.locator("#offline [data-stage=figures]").count(), 0)  # P2 takes none
             for stage in ("pdftext", "render"):
@@ -1471,8 +1469,8 @@ class OcrUi(unittest.TestCase):
                 const out=[read()];
                 for(let i=0;i<2;i++){document.querySelector('#splitView').click();out.push(read())}
                 current=null;flow(offline);buildState.active=was;return out}"""
-            for kind, role, reuse, state, said in (("build", None, False, "done", "完成 done5.0 ms"),
-                                                   ("probe", "det", False, "done", "完成 done5.0 ms"),
+            for kind, role, reuse, state, said in (("build", None, False, "done", "完成 done 5.0 ms"),
+                                                   ("probe", "det", False, "done", "完成 done 5.0 ms"),
                                                    ("build", None, True, "skipped", "跳过 skipped")):
                 merged, split, again = page.evaluate(replay, [kind, role, reuse])
                 self.assertEqual((merged, again), ([[state, said]], [[state, said]]), (kind, reuse))
@@ -1625,9 +1623,6 @@ class OcrUi(unittest.TestCase):
                 self.assertEqual((page.input_value("#libImpl"), offered(), page.is_enabled("#libImpl")), ("none", 5, True))
                 for selector in hidden:
                     self.assertFalse(page.is_visible(selector), selector)
-                self.assertEqual(page.inner_text("#libOcrSummary"), "OCR：不使用")
-                self.assertEqual(page.text_content("#libPdfSummary"),
-                                 "PDF 处理：待在 01 选择兼容 OCR" if builds else "不处理 PDF")
                 # the boxes ask for no OCR service; one that runs is still listed and can be stopped
                 self.assertEqual((box("CPU/det").count(), box("CPU/rec").count()), (1, 0))
                 self.assertTrue(box("CPU/det").locator("button[data-action=stop]").is_visible())
@@ -1650,11 +1645,8 @@ class OcrUi(unittest.TestCase):
             page.wait_for_selector("#libFolders input")
             self.assertEqual(page.input_value("#libImpl"), "none")
             page.select_option("#libImpl", "vl")
-            # a fitting OCR brings the real reading back; one that does not fit is not a reading
-            for pipeline, words in (("multimodal", "全部页面做 OCR"), ("textpdf", "待在 01 选择兼容 OCR"),
-                                    ("plain", "不处理 PDF")):
-                page.select_option("#libPipeline", pipeline)
-                self.assertIn(words, page.text_content("#libPdfSummary"))
+            self.assertEqual(page.locator("#library .lib-form a").count(), 0)
+            self.assertNotIn("在 01 修改", page.inner_text("#library .lib-form"))
             self.assertTrue(box("CPU/det").locator("button[data-action=stop]").is_hidden())
             page.check("#libFolders input")
             page.fill("#libName", "plain")
@@ -1716,6 +1708,9 @@ class OcrUi(unittest.TestCase):
                     }
                     if(r.left-pad<note.right&&r.right+pad>note.left&&r.top-pad<note.bottom&&r.bottom+pad>note.top)
                         bad.push(name+' under the attribution');
+                    const text=card.querySelector('em');
+                    if(text.getClientRects().length&&text.offsetTop+text.scrollHeight>card.clientHeight+1)
+                        bad.push(name+' text over the bottom');
                     card.className=was;card.blur();
                 }
                 if(!cards.length)bad.push(chain+' empty');
@@ -1736,6 +1731,14 @@ class OcrUi(unittest.TestCase):
                     page.wait_for_timeout(300)
                     for state in ("running", "done", "failed", "focus"):
                         self.assertEqual(page.evaluate(faults, state), [], (width, split, state))
+                    # a replayed record adds the time of each stage to its card
+                    over = page.evaluate("""() => {
+                        current={kind:'build',status:'done',options:{},route:{},profile:visibleProfile()};
+                        flow(offline,Object.fromEntries(offlineSteps.concat('ocr','image').map(k=>[k,{state:'done',ms:123456}])),false);
+                        const out=[...document.querySelectorAll('#offline article')].filter(n=>{const e=n.querySelector('em');
+                            return e.getClientRects().length&&e.offsetTop+e.scrollHeight>n.clientHeight+1}).map(n=>n.dataset.stage);
+                        current=null;flow(offline);return out}""")
+                    self.assertEqual(over, [], (width, split, "replayed"))
             browser.close()
 
     def test_a_stopped_container_can_be_started(self):

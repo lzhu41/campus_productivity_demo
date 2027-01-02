@@ -179,11 +179,7 @@ function ocrView(){
  const note=plain()?'02 当前是纯文本流水线，建库不使用 OCR；这里的选择照常保留'
   :ocrNeed()&&`02 当前是${pipelineNames[pipeline()]}流水线：${ocrNeed()}`;
  text($('#ocrNote'),note);$('#ocrNote').hidden=!note;
- const where=steps.map(o=>o.s?deviceName(o.s.device):'无');
  for(const id of ['#libDeployBox','#libPdfBox','#libPdfNote','#libImplNote','#ocrRows','#ocrConfig .ocrActs'])$(id).hidden=ocrOff();
- $('#libOcrSummary').textContent=ocrOff()?'OCR：不使用':`OCR：${deployName(deploy())} · ${implName(impl())} · `
-  +(whole()?deviceName($('#libStd').value)||'无此服务':official()&&new Set(where).size===1?where[0]
-   :steps.map((o,i)=>`${o.name} ${where[i]}`).join('、'));
  $('#ocrStartAll').disabled=!fresh||working||!!startingCombo||!ocrNeeded.some(s=>startable(s)&&s.managed);
  $('#ocrStartAll').textContent=startingCombo||'全部启动';
  $('#ocrStopAll').disabled=!fresh||working||!!startingCombo||!ocrNeeded.some(s=>s.state!=='stopped'&&s.managed);
@@ -377,8 +373,6 @@ function modelView(){
  $('#libPdf').value=impl()!=='own'?'ocr':localStorage.libraryPdf==='text'?'text':'ocr';
  // only the official PP-OCRv5 pipeline renders with its own pypdfium2
  text($('#libPdf option[value="ocr"]'),`全部页面做 OCR（${official()?'pypdfium2':'pdftoppm'} 渲染 + ${vl()?'PaddleOCR-VL':'PP-OCRv5'}）`);
- // what the build of the form would do with a PDF, not what 01's hidden list happens to hold
- text($('#libPdfSummary'),plain()?'不处理 PDF':'PDF 处理：'+(ocrNeed()?'待在 01 选择兼容 OCR':$('#libPdf').selectedOptions[0].text));
  ocrView();
  const steps=ocrSteps(),missing=role&&!devices.length||steps.some(o=>!o.s&&!o.pool)?'本机没有这种 OCR 服务。':'';
  $('#libImplNote').textContent=(vl()
@@ -391,7 +385,6 @@ function modelView(){
  const split=buildsOcr()&&ownSplit(),need=ocrNeed();
  const used=(split?buildRoles:['doc']).map(k=>[labels[k].replace('↳ ',''),effective(k),k]);
  if(buildsOcr()&&!split)used.unshift(...steps.map(o=>[whole()?'OCR 服务':o.name,o.s]));
- text($('#libPipelineName'),'流水线：'+pipelineNames[pipeline()]);
  const multimodal=pipeline()==='multimodal',light=hasImage(pipeline());
  if(multimodal){
   const at=used.findIndex(([name])=>name===labels.doc.replace('↳ ',''));
