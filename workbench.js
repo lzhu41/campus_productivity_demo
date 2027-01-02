@@ -1189,8 +1189,8 @@ function splitRows(make){
    if(empty)node.classList.add('empty');
    if(half!==undefined)node.classList.add('mini');
    if(node.tagName==='ARTICLE'){
-    // a build reports a shared stage under its own name, not under a kind of file
-    if(!['chunk','figures'].includes(node.dataset.stage)&&!reading.includes(node.dataset.stage))node.dataset.shared='';
+    // the index and saving are done once for the whole build; every other stage is reported by kind of file
+    if(['index',last].includes(node.dataset.stage))node.dataset.shared='';
     node.append(el('i','','lamp'));
     if(empty){node.classList.add('skipped');node.querySelector('em').replaceChildren(el('span','本次','more'),'无此类文件')}
    }
@@ -1282,11 +1282,12 @@ function wired(make){
  }
  return {items,edges};
 }
+// what the build diagram was last drawn from: the switch draws the same again, a replayed record included
+let drawn=[];
 $('#splitView').checked=splitView;
-$('#splitView').onchange=()=>{splitView=$('#splitView').checked;localStorage.splitView=splitView?'1':'';flow(offline)};
-$('#splitView').checked=splitView;
-$('#splitView').onchange=()=>{splitView=$('#splitView').checked;localStorage.splitView=splitView?'1':'';flow(offline)};
+$('#splitView').onchange=()=>{splitView=$('#splitView').checked;localStorage.splitView=splitView?'1':'';flow(offline,...drawn)};
 function flow(list,nodes={},reuse=false){
+ if(list===offline)drawn=[nodes,reuse];
  const net=list===online,steps=net?online.slice(0,-1):offlineSteps;
  const probe=current?.kind==='probe'&&ocrRoles.includes(current.options.role)?current.options.role:null;
  const profile=visibleProfile();

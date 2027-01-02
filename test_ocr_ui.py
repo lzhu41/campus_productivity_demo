@@ -1431,33 +1431,52 @@ class OcrUi(unittest.TestCase):
             self.assertNotIn("本次无此类文件", card("[data-branch=text][data-stage=chunk]").inner_text())
             clean(2)
             # at work, finished and failed cards look as they do in the online chain
-            page.wait_for_timeout(800)  # let the estimate of the ticked folder land,
-            page.evaluate("pipelineView=()=>{}")  # then keep refreshes off the states set by hand
-            page.evaluate("buildState.active=['pdf/chunk','doc'];buildState.ran=['parse','pdf/chunk','doc','text/chunk'];"
-                          "buildState.failed=['image'];lamps()")
-            state = lambda selector: (card(selector).get_attribute("class"), card(selector).locator("em").inner_text())
-            self.assertIn("skipped", state("[data-branch=pdf][data-stage=chunk]")[0])  # no such file
-            self.assertEqual(state("[data-branch=text][data-stage=chunk]"), ("done", "完成 done"))
-            self.assertEqual(state("[data-stage=doc]"), ("running", "运行 running"))
-            self.assertEqual(state("[data-stage=image]"), ("failed", "失败 failed"))
-            self.assertEqual(state("[data-stage=parse]"), ("done", "完成 done"))
-            online = page.evaluate("""() => { flow(online,{recall:{state:'running'}});
+            # The states are set and read in one go: the page reads its own state again every two seconds.
+            def after(script, *selectors):
+                return page.evaluate("""([script,selectors])=>{eval(script);lamps();return selectors.map(s=>{
+                    const n=document.querySelector('#offline '+s),e=n.querySelector('em');
+                    return [n.className,e.textContent,n.querySelector('.lamp').dataset.lamp]})}""", [script, selectors])
+            got = after("buildState.active=['pdf/chunk','doc'];buildState.ran=['parse','pdf/chunk','doc','text/chunk'];"
+                        "buildState.failed=['image']", "[data-branch=pdf][data-stage=chunk]",
+                        "[data-branch=text][data-stage=chunk]", "[data-stage=doc]", "[data-stage=image]", "[data-stage=parse]")
+            self.assertIn("skipped", got[0][0])  # no such file
+            self.assertEqual([g[:2] for g in got[1:]], [["done", "完成 done"], ["running", "运行 running"],
+                                                        ["failed", "失败 failed"], ["done", "完成 done"]])
+            online = page.evaluate("""() => { buildState.active=['doc'];lamps();flow(online,{recall:{state:'running'}});
                 const look=n=>{const s=getComputedStyle(n);return [s.outlineStyle,s.outlineColor,s.backgroundColor,s.color]};
                 return [look(document.querySelector('#online .running')),look(document.querySelector('#offline .running'))] }""")
             self.assertEqual(online[0], online[1])
-            page.evaluate("buildState.active=[];buildState.ran=[];buildState.failed=[];lamps()")
-            self.assertEqual(state("[data-stage=doc]"), ("waiting", "建库时执行"))
+            clear = "buildState.active=[];buildState.ran=[];buildState.failed=[]"
+            self.assertEqual(after(clear, "[data-stage=doc]")[0][:2], ["waiting", "建库时执行"])
             # a stage at work lights only in the branch of the file
-            page.evaluate("buildState.active=['pdf/chunk'];lamps()")
-            lamp = lambda kind: card(f"[data-branch={kind}][data-stage=chunk] .lamp").get_attribute("data-lamp")
-            self.assertEqual((lamp("pdf"), lamp("text") == "green"), ("green", False))
+            got = after("buildState.active=['pdf/chunk']", "[data-branch=pdf][data-stage=chunk]",
+                        "[data-branch=text][data-stage=chunk]")
+            self.assertEqual((got[0][2], got[1][2] == "green"), ("green", False))
 
             # a question left open in 04 does not take the diagram from the build; a replayed build does
-            page.evaluate("buildState.active=['doc'];current={kind:'chain',status:'done',options:{},route:{},nodes:{}};lamps()")
-            self.assertEqual(state("[data-stage=doc]"), ("running", "运行 running"))
-            page.evaluate("buildState.active=[];lamps();current={kind:'build',status:'done',options:{},route:{}};"
-                          "buildState.active=['doc'];lamps()")
-            self.assertEqual(state("[data-stage=doc]")[0], "waiting")
+            got = after("buildState.active=['doc'];current={kind:'chain',status:'done',options:{},route:{},nodes:{}}",
+                        "[data-stage=doc]")
+            self.assertEqual(got[0][:2], ["running", "运行 running"])
+            got = after("buildState.active=[];lamps();current={kind:'build',status:'done',options:{},route:{}};"
+                        "buildState.active=['doc']", "[data-stage=doc]")
+            self.assertEqual(got[0][0], "waiting")
+
+            # switching between split and merged draws the replayed record as it was, its times included
+            replay = """([kind,role,reuse])=>{
+                const was=buildState.active; buildState.active=[];
+                current=null; current={kind,status:'done',options:{role},route:{},profile:visibleProfile()};
+                flow(offline,{parse:{state:'done',ms:5},chunk:{state:'done',ms:7}},reuse);
+                const read=()=>[...document.querySelectorAll('#offline [data-stage=parse]')]
+                    .map(n=>[n.className.split(' ')[0],n.querySelector('em').textContent]);
+                const out=[read()];
+                for(let i=0;i<2;i++){document.querySelector('#splitView').click();out.push(read())}
+                current=null;flow(offline);buildState.active=was;return out}"""
+            for kind, role, reuse, state, said in (("build", None, False, "done", "完成 done5.0 ms"),
+                                                   ("probe", "det", False, "done", "完成 done5.0 ms"),
+                                                   ("build", None, True, "skipped", "跳过 skipped")):
+                merged, split, again = page.evaluate(replay, [kind, role, reuse])
+                self.assertEqual((merged, again), ([[state, said]], [[state, said]]), (kind, reuse))
+                self.assertEqual((len(split), split[0]), (3, [state, said]), (kind, reuse))
             page.evaluate("current=null;buildState.active=[];lamps()")
 
             # split: one pipeline to a row for each kind of file, kept over a reload
@@ -1482,11 +1501,20 @@ class OcrUi(unittest.TestCase):
                     "#offline article.mini[data-stage=chunk] .stageMeta>span",
                     "a=>a.filter(n=>n.scrollHeight>n.clientHeight+1).map(n=>n.textContent)"), [], width)
             page.set_viewport_size(dict(width=1600, height=1000))
-            # a stage every kind goes through lights in each row that has files
-            page.evaluate("buildState.active=['doc'];lamps()")
-            self.assertIn("running", page.get_attribute("#offline [data-branch=text][data-stage=doc]", "class"))
-            self.assertIn("skipped", page.get_attribute("#offline [data-branch=pdf][data-stage=doc]", "class"))
-            page.evaluate("buildState.active=[];lamps()")
+            # all three kinds of file: what one kind is at, or failed at, shows in its row alone
+            rows = """script=>{const was=buildState.kinds;buildState.kinds={text:true,image:true,pdf:true};
+                buildState.active=[];buildState.failed=[];buildState.ran=[];eval(script);flow(offline);
+                const out=[...document.querySelectorAll('#offline article')].filter(n=>/^(running|failed|done)/.test(n.className))
+                    .map(n=>`${n.dataset.branch}/${n.dataset.stage} ${n.className.split(' ')[0]} ${n.querySelector('.lamp').dataset.lamp}`).sort();
+                buildState.kinds=was;buildState.active=[];buildState.failed=[];flow(offline);return out}"""
+            self.assertEqual(page.evaluate(rows, "buildState.active=['parse','pdf/parse','doc','pdf/doc'];"
+                                                 "buildState.failed=['image','pdf/image']"),
+                             ["pdf/doc running green", "pdf/image failed red", "pdf/parse running green"])
+            got = page.evaluate(rows, "buildState.active=['doc','image/doc'];buildState.ran=['image','image/image']")
+            self.assertEqual([r.rsplit(" ", 1)[0] for r in got], ["image/doc running", "image/image done"])
+            # the index and saving are done once for the whole build
+            self.assertEqual([r.rsplit(" ", 1)[0] for r in page.evaluate(rows, "buildState.active=['index']")],
+                             ["image/index running", "pdf/index running", "text/index running"])
             # a card that was lit reads again as it did before
             self.assertEqual(page.inner_text("#offline [data-branch=text][data-stage=parse] em"), "等待 waiting")
             page.evaluate("buildState.ran=['parse'];lamps();buildState.ran=[];lamps()")
